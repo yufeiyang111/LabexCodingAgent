@@ -49,6 +49,7 @@ class ToolExposurePlannerTest {
         assertFalse(exposure.scopedTools().containsKey("mcp_shared"));
         assertFalse(exposure.definitions().stream().map(ToolDefinition::getName).anyMatch("mcp_shared"::equals));
         assertFalse(exposure.definitions().stream().map(ToolDefinition::getName).anyMatch("edit_file"::equals));
+        assertFalse(exposure.definitions().stream().map(ToolDefinition::getName).anyMatch("run_tests"::equals));
         assertTrue(exposure.definitions().stream().map(ToolDefinition::getName).anyMatch("apply_patch"::equals));
         verify(mcp).getAvailableTools(7);
     }

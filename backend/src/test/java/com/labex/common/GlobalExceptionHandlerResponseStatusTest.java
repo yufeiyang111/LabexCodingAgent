@@ -8,6 +8,7 @@ import com.labex.monitor.auth.MonitorRoleService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.server.ResponseStatusException;
@@ -51,6 +52,18 @@ class GlobalExceptionHandlerResponseStatusTest {
 
         assertThat(response.getStatus()).isEqualTo(500);
         assertThat(result.getMessage()).contains("服务器内部错误");
+    }
+
+    @Test
+    void accessDeniedExceptionKeeps403AndDoesNotExposeInternalMessage() {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AccessDeniedException exception = new AccessDeniedException("internal authorization detail");
+
+        Result<Void> result = handler.handleAccessDenied(exception, response);
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(result.getMessage()).isEqualTo("无权访问");
+        assertThat(result.getMessage()).doesNotContain("internal authorization detail");
     }
 
     @Test

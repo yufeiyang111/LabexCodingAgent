@@ -4,8 +4,9 @@
 //            最终拿到的文件数必须等于数据库里的真实条数（不漏、不重复、不卡死）。
 // 它不证明什么：不代表浏览器端（选目录/写本地文件）已经可用——那部分还没接线。
 //
-// 用法（需要后端已在 8080 运行、且 design/_tok.json 里有有效 token）：
+// 用法（需要后端已在本机 8081 运行、且 design/_tok.json 里有有效 token）：
 //   node scripts/verify-sync-feed.mjs --project 2 --after 339 --tail 2026-07-10T00:00:00 --expect 137
+// 后端不在默认端口时用 --base 覆盖，例如 --base http://localhost:8080/api
 // 退出码 0 = 通过，1 = 失败（并打印失败原因）。
 
 import { readFileSync } from 'node:fs'
@@ -20,7 +21,7 @@ const tail = args.get('tail') ?? ''
 const expectRaw = args.get('expect')
 const tokenFile = args.get('token-file') ?? 'design/_tok.json'
 const maxPages = Number(args.get('max-pages') ?? 2000)
-const base = args.get('base') ?? 'http://localhost:8080/api'
+const base = args.get('base') ?? 'http://localhost:8081/api'
 
 let token
 try {

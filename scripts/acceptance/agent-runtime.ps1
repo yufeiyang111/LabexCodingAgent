@@ -28,8 +28,16 @@ $workspaceRoot = Join-Path $repoRoot "workspaces\acceptance-$runId"
 $databaseRoot = Join-Path $workspaceRoot '.acceptance-db'
 $h2SchemaPath = Join-Path $databaseRoot 'schema-h2.sql'
 $h2DataPath = Join-Path $databaseRoot 'data-h2.sql'
+$h2NoOpPath = Join-Path $databaseRoot 'no-op-h2.sql'
 $h2JarPath = Join-Path $databaseRoot 'h2.jar'
 $h2ServerProcess = $null
+$script:acceptanceRedisStarted = $false
+$redisPortProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$redisPortProbe.Start()
+$acceptanceRedisPort = ([Net.IPEndPoint]$redisPortProbe.LocalEndpoint).Port
+$redisPortProbe.Stop()
+$acceptanceRedisPidPath = "/tmp/labex-agent-acceptance-$runId.pid"
+$acceptanceRedisLogPath = "/tmp/labex-agent-acceptance-$runId.log"
 $h2PortProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $h2PortProbe.Start()
 $h2ServerPort = ([Net.IPEndPoint]$h2PortProbe.LocalEndpoint).Port
@@ -59,6 +67,7 @@ $h2DataText = [regex]::Replace($dataText, $mysqlUpsertPattern, { param($match) $
 $h2DataText = $h2DataText -replace '(?i)\bIF\s*\(', 'CASE WHEN '
 if ($h2DataText -match '(?i)ON DUPLICATE KEY') { throw 'H2 acceptance data translation left MySQL upsert syntax behind.' }
 [IO.File]::WriteAllText($h2DataPath, $h2DataText, [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($h2NoOpPath, 'SELECT 1;' + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 $backendProcess = $null
 $token = $null
 $projectId = $null
@@ -90,7 +99,7 @@ $evidence = [ordered]@{
     staticContextBlocked = $false
     contextWindowUnconfigured = $false
     completionEvidence = $false
-    unverifiedEditRejected = $false
+    workspacePostconditionCompletion = $false
     normalProfileProviderIsolation = $false
     lifecycleTransitionAudit = $false
     singleAuthoritativeTerminalEvent = $false
@@ -167,6 +176,22 @@ function Start-AcceptanceDatabase {
     throw "Isolated H2 server did not listen on port $h2ServerPort within 20 seconds."
 }
 
+function Initialize-AcceptanceDatabase {
+    foreach ($scriptPath in @($h2SchemaPath, $h2DataPath)) {
+        $previousErrorAction = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $output = @(& java -cp $h2JarPath org.h2.tools.RunScript -url $h2JdbcUrl -user sa -script $scriptPath 2>&1)
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousErrorAction
+        }
+        if ($exitCode -ne 0) {
+            throw "Isolated H2 initialization failed for $scriptPath with exitCode=$exitCode`n$($output -join "`n")"
+        }
+    }
+}
+
 function Invoke-AcceptanceSql {
     param([Parameter(Mandatory)][string]$Sql)
     $previousErrorAction = $ErrorActionPreference
@@ -221,6 +246,30 @@ function Stop-AcceptanceDatabase {
     }
 }
 
+function Start-AcceptanceRedis {
+    Assert-PortFree -Port $acceptanceRedisPort
+    & wsl.exe -d Debian -e sh -lc "redis-server --bind 127.0.0.1 --port $acceptanceRedisPort --save '' --appendonly no --daemonize yes --pidfile $acceptanceRedisPidPath --logfile $acceptanceRedisLogPath"
+    if ($LASTEXITCODE -ne 0) {
+        throw '无法启动本次 acceptance 专用 Redis（WSL Debian）。'
+    }
+    $script:acceptanceRedisStarted = $true
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        & wsl.exe -d Debian -e sh -lc "redis-cli -h 127.0.0.1 -p $acceptanceRedisPort ping 2>/dev/null" | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            return
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "本次 acceptance 专用 Redis 未在 20 秒内就绪：$acceptanceRedisPort"
+}
+
+function Stop-AcceptanceRedis {
+    if (-not $script:acceptanceRedisStarted) { return }
+    & wsl.exe -d Debian -e sh -lc "redis-cli -h 127.0.0.1 -p $acceptanceRedisPort shutdown nosave >/dev/null 2>&1 || true" | Out-Null
+    $script:acceptanceRedisStarted = $false
+}
+
 function Remove-OwnedWorkspace {
     $workspaceBase = [IO.Path]::GetFullPath((Join-Path $repoRoot 'workspaces'))
     $resolved = [IO.Path]::GetFullPath($workspaceRoot)
@@ -250,14 +299,17 @@ function Start-AcceptanceBackend {
         "--labex-agent.instance-id=acceptance-$runId-$Profile",
         "--labex-agent.process-host-id=acceptance-host-$runId",
         '--labex-agent.auth.invite-code-enabled=false',
+        "--spring.data.redis.url=redis://127.0.0.1:$acceptanceRedisPort",
+        "--labex-agent.auth.redis-url=redis://127.0.0.1:$acceptanceRedisPort",
+        '--spring.sql.init.mode=always',
+        "--spring.sql.init.schema-locations=file:$($h2NoOpPath.Replace('\', '/'))",
+        "--spring.sql.init.data-locations=file:$($h2NoOpPath.Replace('\', '/'))",
         '--labex-agent.execution-lease-duration-ms=15000',
         '--labex-agent.execution-heartbeat-interval-ms=1000',
         '--spring.datasource.driver-class-name=org.h2.Driver',
         "--spring.datasource.url=$h2JdbcUrl",
         '--spring.datasource.username=sa',
-        '--spring.datasource.password=',
-        "--spring.sql.init.schema-locations=file:$($h2SchemaPath.Replace('\', '/'))",
-        "--spring.sql.init.data-locations=file:$($h2DataPath.Replace('\', '/'))"
+        '--spring.datasource.password='
     )
     $script:backendProcess = Start-Process -FilePath 'java' -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -266,7 +318,7 @@ function Start-AcceptanceBackend {
             throw "后端进程提前退出，exitCode=$($script:backendProcess.ExitCode)，日志目录：$logRoot"
         }
         try {
-            $response = Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/auth/login" -Method Post -ContentType 'application/json' -Body '{}' -TimeoutSec 3
+            $response = Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/auth/config" -Method Get -TimeoutSec 3
             if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) { return }
         } catch {
             Start-Sleep -Milliseconds 350
@@ -400,25 +452,23 @@ function Invoke-AgentStream {
     return ConvertFrom-AgentSse -Text $response.Content
 }
 
-function Get-NextContextPreviewSectionContent {
-    param(
-        [Parameter(Mandatory)][string]$ConversationId,
-        [string]$Key = 'conversationMemory'
-    )
-    $preview = Invoke-ApiData -Path "/student/projects/$projectId/agent/conversations/$ConversationId/context-preview" -Method POST -Body @{
-        modelConfigId = $script:configId
-        activePath = ''
-        agentMode = 'build'
-        draftMessage = ''
+function Get-DurableConversationHistoryContent {
+    param([Parameter(Mandatory)][string]$ConversationId)
+    $history = Invoke-ApiData -Path "/student/projects/$projectId/agent/conversations/$ConversationId/messages?limit=50"
+    if ([string]$history.projectionVersion -ne 'durable-task-history-v1') {
+        throw "Conversation $ConversationId did not expose durable task history."
     }
-    $section = @($preview.previewSections | Where-Object { [string]$_.key -eq $Key }) | Select-Object -First 1
-    if (-not $section) {
-        throw "Context preview for conversation $ConversationId did not expose section $Key."
+    $turnContent = @($history.turns | ForEach-Object {
+        @([string]$_.userContent, [string]$_.summary) + @(
+            $_.runMessages | ForEach-Object { [string]$_.content }
+        ) + @(
+            $_.parts | ForEach-Object { [string]$_.output }
+        )
+    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($turnContent.Count -eq 0) {
+        throw "Durable history for conversation $ConversationId contained no task content."
     }
-    if ([bool]$section.truncated) {
-        throw "Context preview section $Key for conversation $ConversationId was truncated; isolation evidence would be incomplete."
-    }
-    return [string]$section.content
+    return ($turnContent -join "`n")
 }
 
 function Get-RequiredEvent {
@@ -507,6 +557,26 @@ function Get-TaskEvents {
     return ConvertFrom-AgentSse -Text $response.Content
 }
 
+function Wait-TaskEvent {
+    param(
+        [Parameter(Mandatory)][long]$TaskId,
+        [Parameter(Mandatory)][string]$Type,
+        [int]$Seconds = 30
+    )
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    do {
+        $events = Get-TaskEvents -TaskId $TaskId
+        $matching = @($events | Where-Object { [string]$_.type -eq $Type })
+        if ($matching.Count -gt 0) { return $events }
+        $terminal = @($events | Where-Object { $_.type -in @('RUN_STATE_FAILED', 'RUN_STATE_CANCELLED', 'RUN_STATE_TIMED_OUT') })
+        if ($terminal.Count -gt 0) {
+            throw "Task $TaskId reached a terminal event before ${Type}: $($terminal[0].type)"
+        }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Task $TaskId did not persist $Type within $Seconds seconds."
+}
+
 function Assert-SameTaskContinuation {
     param([long]$TaskId, [string]$RequiredType)
     $task = Wait-TaskTerminal -TaskId $TaskId
@@ -524,7 +594,9 @@ function Restart-AcceptanceBackend {
 }
 
 try {
+    Start-AcceptanceRedis
     Start-AcceptanceDatabase
+    Initialize-AcceptanceDatabase
     Start-AcceptanceBackend -Profile 'acceptance,local'
     $evidence.isolatedDatabase = $true
 
@@ -599,8 +671,12 @@ try {
     if ($textFallbackVisible -match '(?i)<\s*(?:minimax:)?(?:tool_call|invoke)\b') {
         throw 'Explicit text tool-call envelope leaked into visible FINAL_DELTA projection.'
     }
+    $textFallbackExposure = Get-RequiredEvent -Events $textFallbackEvents -Type 'TOOL_EXPOSURE'
+    if (-not (@($textFallbackExposure.data.definitions | Where-Object { [string]$_.name -eq 'read_file' }).Count -eq 1)) {
+        throw 'Strict text fallback scenario does not match the task durable TOOL_EXPOSURE snapshot.'
+    }
     $textFallbackCall = Get-RequiredEvent -Events $textFallbackEvents -Type 'TOOL_CALL'
-    if ([string]$textFallbackCall.data.tool -ne 'list_files') {
+    if ([string]$textFallbackCall.data.tool -ne 'read_file') {
         throw "Strict text fallback executed the wrong tool: $($textFallbackCall.data.tool)"
     }
     if ([string]$textFallbackCall.data.toolCallId -notlike 'recovered:v1:*') {
@@ -610,10 +686,10 @@ try {
         throw 'Read-only strict text fallback unexpectedly requested approval.'
     }
     $textFallbackObserve = $textFallbackEvents | Where-Object {
-        $_.type -eq 'OBSERVE' -and [string]$_.data.tool -eq 'list_files' -and [bool]$_.data.success
+        $_.type -eq 'OBSERVE' -and [string]$_.data.tool -eq 'read_file' -and [bool]$_.data.success
     } | Select-Object -First 1
     if (-not $textFallbackObserve) {
-        throw 'Strict text fallback did not execute list_files through the production tool pipeline.'
+        throw 'Strict text fallback did not execute read_file through the production tool pipeline.'
     }
     $textFallbackTaskId = [long]$textFallbackCall.data.taskId
     $textFallbackTask = Wait-TaskTerminal -TaskId $textFallbackTaskId
@@ -624,7 +700,7 @@ try {
     $textFallbackPart = @($textFallbackSnapshot.parts) | Where-Object {
         [string]$_.partType -eq 'tool' -and
         [string]$_.toolCallId -eq [string]$textFallbackCall.data.toolCallId -and
-        [string]$_.tool -eq 'list_files' -and [string]$_.status -eq 'completed'
+        [string]$_.tool -eq 'read_file' -and [string]$_.status -eq 'completed'
     } | Select-Object -First 1
     if (-not $textFallbackPart) {
         throw 'Strict text fallback has no completed durable Tool Part with the recovered identity.'
@@ -640,6 +716,13 @@ try {
     if ([string]$nativeCalls[0].data.toolCallId -ne 'acceptance-native-invalid' -or
         [string]$nativeCalls[1].data.toolCallId -ne 'acceptance-native-valid') {
         throw 'Native input gate did not preserve original batch identities and order.'
+    }
+    if ([string]$nativeCalls[0].data.tool -ne 'read_file' -or [string]$nativeCalls[1].data.tool -ne 'read_file') {
+        throw 'Native input gate scenario does not match the task read_file tool exposure.'
+    }
+    $nativeInputExposure = Get-RequiredEvent -Events $nativeInputEvents -Type 'TOOL_EXPOSURE'
+    if (-not (@($nativeInputExposure.data.definitions | Where-Object { [string]$_.name -eq 'read_file' }).Count -eq 1)) {
+        throw 'Native input gate scenario does not match the task durable TOOL_EXPOSURE snapshot.'
     }
     if ($nativeInputEvents | Where-Object { $_.type -in @('COMMAND_APPROVAL_REQUIRED', 'PERMISSION_ASK') }) {
         throw 'Rejected read-only native input unexpectedly requested approval.'
@@ -660,8 +743,40 @@ try {
     }
     $nativeTaskId = [long]$nativeCalls[0].data.taskId
     $nativeTask = Wait-TaskTerminal -TaskId $nativeTaskId
-    if ($nativeTask.status -ne 'completed') {
-        throw "Native input gate task ended as $($nativeTask.status)."
+    if ($nativeTask.status -ne 'failed') {
+        throw "Native input gate did not preserve the unresolved malformed-call failure: $($nativeTask.status)."
+    }
+    $nativeCompletionEvidence = Get-RequiredEvent -Events $nativeInputEvents -Type 'COMPLETION_EVIDENCE'
+    if ([bool]$nativeCompletionEvidence.data.satisfied) {
+        throw 'Native input gate incorrectly marked completion evidence satisfied after a malformed call.'
+    }
+    if (@($nativeCompletionEvidence.data.unresolvedToolFailures).Count -lt 1) {
+        throw 'Native input gate completion evidence omitted the unresolved malformed-call failure.'
+    }
+    $failedToolCriterion = @($nativeCompletionEvidence.data.criteria | Where-Object {
+        [string]$_.code -eq 'tool_execution_failures' -and -not [bool]$_.satisfied
+    })
+    if ($failedToolCriterion.Count -ne 1) {
+        throw 'Native input gate completion evidence did not mark the tool execution failure criterion unsatisfied.'
+    }
+    if (-not ($nativeInputEvents | Where-Object { $_.type -eq 'RUN_STATE_FAILED' })) {
+        throw 'Native input gate did not persist the authoritative failed terminal state.'
+    }
+    $directNativeFailure = $nativeInputEvents | Where-Object { $_.type -eq 'RUN_STATE_FAILED' } | Select-Object -First 1
+    $nativeDurableEvents = Get-TaskEvents -TaskId $nativeTaskId
+    $durableNativeFailures = @($nativeDurableEvents | Where-Object { $_.type -eq 'RUN_STATE_FAILED' })
+    if ($durableNativeFailures.Count -ne 1 -or
+        [string]$directNativeFailure.eventId -ne [string]$durableNativeFailures[0].eventId) {
+        throw 'Malformed native batch direct and durable failure projections do not identify the same single event.'
+    }
+    $nativeFailureTransition = $durableNativeFailures[0].data.transition
+    if (-not $nativeFailureTransition -or $nativeFailureTransition.previousState -ne 'running' -or
+        $nativeFailureTransition.nextState -ne 'failed' -or
+        $nativeFailureTransition.actor -ne 'agent_run_lifecycle' -or
+        $nativeFailureTransition.reason -ne 'RUN_STATE_FAILED' -or
+        -not $nativeFailureTransition.stateChanged -or
+        [long]$nativeFailureTransition.executionEpoch -lt 1) {
+        throw 'Malformed native batch failure is missing the canonical lifecycle transition audit.'
     }
     $nativeSnapshot = Invoke-ApiData -Path "/student/projects/$projectId/agent/tasks/$nativeTaskId"
     $invalidPart = @($nativeSnapshot.parts) | Where-Object {
@@ -678,6 +793,9 @@ try {
     if (-not $validPart -or [string]$validPart.status -ne 'completed') {
         throw 'Valid native call did not produce a completed Tool Part.'
     }
+    if ([string]$invalidPart.tool -ne 'read_file' -or [string]$validPart.tool -ne 'read_file') {
+        throw 'Native input gate durable Tool Parts do not preserve the exposed read_file identity.'
+    }
     $invalidPartJson = $invalidPart | ConvertTo-Json -Depth 8 -Compress
     if ($invalidPartJson -like '*{\"path\":*') {
         throw 'Malformed raw native arguments leaked into the durable public Tool Part.'
@@ -685,10 +803,19 @@ try {
     if ([long]$invalidPart.partId -ge [long]$validPart.partId) {
         throw 'Native tool batch durable insertion order no longer matches the provider toolCallIndex order.'
     }
+    $evidence.authoritativeFailureProjection = $true
     $evidence.nativeToolInputGate = $true
 
     $completionStreamEvents = Invoke-AgentStream -Message '[acceptance:evidence] persist completion evidence'
     $completionTaskId = [long](($completionStreamEvents | Where-Object { $_.data.taskId } | Select-Object -First 1).data.taskId)
+    $completionExposure = Get-RequiredEvent -Events $completionStreamEvents -Type 'TOOL_EXPOSURE'
+    $completionExposedTools = @($completionExposure.data.definitions | ForEach-Object { [string]$_.name })
+    if ($completionExposure.data.runtimeProfile -ne 'labex-native' -or
+        $completionExposure.data.mode -ne 'build' -or
+        $completionExposedTools -notcontains 'shell' -or
+        $completionExposedTools -contains 'run_tests') {
+        throw "Completion evidence scenario does not match durable labex-native build exposure: $($completionExposedTools -join ', ')"
+    }
     $completionApproval = $completionStreamEvents | Where-Object { $_.type -eq 'COMMAND_APPROVAL_REQUIRED' } | Select-Object -First 1
     if ($completionApproval) {
         $completionApprovalId = [string]$completionApproval.data.approvalId
@@ -739,6 +866,18 @@ try {
     }
     $persistedEvidence = Invoke-ApiData -Path "/student/projects/$projectId/agent/tasks/$completionTaskId/completion-evidence"
     if (-not [bool]$persistedEvidence.satisfied) { throw 'Completion evidence API did not return satisfied evidence.' }
+    if (@($persistedEvidence.successfulVerifications | Where-Object { [string]$_ -match '^npm test \(exit 0\)$' }).Count -ne 1) {
+        throw "Completion evidence did not contain the successful npm test result: $($persistedEvidence.successfulVerifications -join ', ')"
+    }
+    $completionSnapshot = Invoke-ApiData -Path "/student/projects/$projectId/agent/tasks/$completionTaskId"
+    $completionShellParts = @($completionSnapshot.parts | Where-Object {
+        [string]$_.partType -eq 'tool' -and [string]$_.tool -eq 'shell' -and
+        [string]$_.status -eq 'completed' -and [string]$_.input -match 'npm test' -and
+        [string]$_.output -match 'exit=0'
+    })
+    if ($completionShellParts.Count -ne 1) {
+        throw "Expected one completed durable npm test shell Tool Part, found $($completionShellParts.Count)."
+    }
     $evidence.completionEvidence = $true
 
     # 人为删除一个已发布生命周期事件的 transcript 投影，再复用原 outbox 验证真实调度器能够幂等修复。
@@ -841,46 +980,65 @@ WHERE run_event.task_id = $completionTaskId
     }
     $evidence.outboxSequenceFence = $true
 
-    $unverifiedEvents = Invoke-AgentStream -Message '[acceptance:unverified] reject false completion'
-    if ($unverifiedEvents | Where-Object { $_.type -eq 'RUN_STATE_COMPLETED' }) { throw 'Unverified edit incorrectly entered completed state.' }
-    $unverifiedTaskId = [long](($unverifiedEvents | Where-Object { $_.data.taskId } | Select-Object -First 1).data.taskId)
-    $unverifiedTask = Wait-TaskTerminal -TaskId $unverifiedTaskId
-    if ($unverifiedTask.status -eq 'completed') { throw 'Unverified edit task incorrectly completed.' }
-    $directFailedState = $unverifiedEvents | Where-Object { $_.type -eq 'RUN_STATE_FAILED' } | Select-Object -First 1
-    $directFailedTransition = $null
-    if ($directFailedState -and $directFailedState.data -and
-        $directFailedState.data.PSObject.Properties['transition']) {
-        $directFailedTransition = $directFailedState.data.transition
+    $postconditionEvents = Invoke-AgentStream -Message '[acceptance:workspace-postcondition] preserve server evidence'
+    $postconditionTaskId = [long](($postconditionEvents | Where-Object { $_.data.taskId } | Select-Object -First 1).data.taskId)
+    $postconditionTask = Wait-TaskTerminal -TaskId $postconditionTaskId
+    if ($postconditionTask.status -ne 'completed') {
+        throw "Server-observed workspace postcondition did not permit completion: $($postconditionTask.status)."
     }
-    if (-not $directFailedState -or -not $directFailedTransition -or -not $directFailedState.eventId) {
-        throw 'Direct failure stream did not project the authoritative persisted RUN_STATE_FAILED event.'
+    $postconditionEvidence = Get-RequiredEvent -Events $postconditionEvents -Type 'COMPLETION_EVIDENCE'
+    if (-not [bool]$postconditionEvidence.data.satisfied -or
+        @($postconditionEvidence.data.changedFiles | Where-Object { [string]$_ -eq 'postcondition-acceptance.txt' }).Count -ne 1 -or
+        @($postconditionEvidence.data.successfulVerifications | Where-Object { [string]$_ -match 'workspace postcondition' }).Count -ne 0) {
+        throw 'Completion evidence did not distinguish server-observed postcondition from command verification.'
     }
-    $durableUnverifiedEvents = Get-TaskEvents -TaskId $unverifiedTaskId
-    $durableFailedStates = @($durableUnverifiedEvents | Where-Object { $_.type -eq 'RUN_STATE_FAILED' })
-    if ($durableFailedStates.Count -ne 1) {
-        throw "Expected exactly one durable RUN_STATE_FAILED event, found $($durableFailedStates.Count)."
+    $postconditionCompleted = @($postconditionEvents | Where-Object { $_.type -eq 'RUN_STATE_COMPLETED' })
+    if ($postconditionCompleted.Count -ne 1) {
+        throw "Expected one authoritative completed event after workspace postcondition, found $($postconditionCompleted.Count)."
     }
-    $durableFailedState = $durableFailedStates[0]
-    if ([string]$directFailedState.eventId -ne [string]$durableFailedState.eventId) {
-        throw "Direct and durable failure events use different sequence IDs: direct=$($directFailedState.eventId), durable=$($durableFailedState.eventId)."
+    $postconditionDurableEvents = Get-TaskEvents -TaskId $postconditionTaskId
+    $postconditionDurableCompleted = @($postconditionDurableEvents | Where-Object { $_.type -eq 'RUN_STATE_COMPLETED' })
+    $postconditionDurableEvidence = Get-RequiredEvent -Events $postconditionDurableEvents -Type 'COMPLETION_EVIDENCE'
+    if ($postconditionDurableCompleted.Count -ne 1 -or
+        [string]$postconditionCompleted[0].eventId -ne [string]$postconditionDurableCompleted[0].eventId -or
+        [array]::IndexOf(@($postconditionDurableEvents | ForEach-Object { $_.type }), 'COMPLETION_EVIDENCE') -gt
+            [array]::IndexOf(@($postconditionDurableEvents | ForEach-Object { $_.type }), 'RUN_STATE_COMPLETED') -or
+        -not [bool]$postconditionDurableEvidence.data.satisfied) {
+        throw 'Direct and durable workspace postcondition completion evidence is inconsistent.'
     }
-    $failedTransition = $durableFailedState.data.transition
-    if (-not $failedTransition -or $failedTransition.previousState -ne 'running' -or
-        $failedTransition.nextState -ne 'failed' -or $failedTransition.actor -ne 'agent_run_lifecycle' -or
-        $failedTransition.reason -ne 'RUN_STATE_FAILED' -or -not $failedTransition.stateChanged -or
-        [long]$failedTransition.executionEpoch -lt 1) {
-        throw "Failed state event is missing canonical lifecycle transition audit: $($durableFailedState.data | ConvertTo-Json -Compress -Depth 8)"
+    $postconditionSnapshot = Invoke-ApiData -Path "/student/projects/$projectId/agent/tasks/$postconditionTaskId"
+    $postconditionPart = @($postconditionSnapshot.parts | Where-Object {
+        [string]$_.partType -eq 'tool' -and
+        [string]$_.toolCallId -eq 'acceptance-workspace-postcondition-write'
+    }) | Select-Object -First 1
+    if (-not $postconditionPart -or [string]$postconditionPart.status -ne 'completed') {
+        throw 'Server-observed workspace write is missing its completed durable Tool Part.'
     }
-    $unverifiedTypes = @($unverifiedEvents | ForEach-Object { $_.type })
-    if ([array]::IndexOf($unverifiedTypes, 'RUN_STATE_FAILED') -gt [array]::IndexOf($unverifiedTypes, 'DONE')) {
-        throw 'RUN_STATE_FAILED must precede DONE in the direct stream.'
+    $postconditionPartMetadata = [string]$postconditionPart.metadata | ConvertFrom-Json
+    $postconditionMutation = $postconditionPartMetadata.workspaceMutation
+    $postconditionTarget = @($postconditionMutation.targets | Where-Object {
+        [string]$_.path -eq 'postcondition-acceptance.txt'
+    }) | Select-Object -First 1
+    $postconditionVerification = $postconditionPartMetadata.workspaceVerification
+    if ($postconditionMutation.state -ne 'applied' -or
+        $postconditionVerification.state -ne 'verified' -or
+        -not $postconditionTarget -or
+        -not [bool]$postconditionTarget.after.verified -or
+        [string]$postconditionTarget.after.sha256 -notmatch '^[0-9a-f]{64}$' -or
+        [long]$postconditionTarget.after.bytes -le 0) {
+        throw 'Durable Tool Part omitted server-observed workspace postcondition hash/byte evidence.'
     }
-    $evidence.authoritativeFailureProjection = $true
-    $evidence.unverifiedEditRejected = $true
+    $evidence.workspacePostconditionCompletion = $true
 
     $questionEvents = Invoke-AgentStream -Message '[acceptance:question] restart recovery'
+    $questionTask = $questionEvents | Where-Object {
+        $dataProperty = $_.PSObject.Properties['data']
+        $dataProperty -and $dataProperty.Value -and $dataProperty.Value.PSObject.Properties['taskId']
+    } | Select-Object -First 1
+    if (-not $questionTask) { throw 'Question stream did not identify its task.' }
+    $questionTaskId = [long]$questionTask.data.taskId
+    $questionEvents = Wait-TaskEvent -TaskId $questionTaskId -Type 'USER_QUESTION' -Seconds $TimeoutSeconds
     $question = Get-RequiredEvent -Events $questionEvents -Type 'USER_QUESTION'
-    $questionTaskId = [long]$question.data.taskId
     Restart-AcceptanceBackend
     Invoke-ApiData -Path "/student/projects/$projectId/agent/question/reply" -Method POST -Body @{
         requestId = [string]$question.data.requestId; action = 'answer'; answer = '继续真实验收'
@@ -889,11 +1047,19 @@ WHERE run_event.task_id = $completionTaskId
     $evidence.questionRestart = $true
 
     $durablePlanEvents = Invoke-AgentStream -Message '[acceptance:durable-plan] restart recovery'
-    $durablePlanQuestion = Get-RequiredEvent -Events $durablePlanEvents -Type 'USER_QUESTION'
+    $durablePlanQuestion = $durablePlanEvents | Where-Object { $_.data.taskId } | Select-Object -First 1
+    if (-not $durablePlanQuestion) { throw 'Durable plan stream did not identify its task.' }
     $durablePlanTaskId = [long]$durablePlanQuestion.data.taskId
+    $durablePlanEvents = Wait-TaskEvent -TaskId $durablePlanTaskId -Type 'USER_QUESTION' -Seconds $TimeoutSeconds
+    $durablePlanQuestion = Get-RequiredEvent -Events $durablePlanEvents -Type 'USER_QUESTION'
     $durablePlanTaskBeforeRestart = Invoke-ApiData -Path "/student/projects/$projectId/agent/tasks/$durablePlanTaskId"
     if ([string]$durablePlanTaskBeforeRestart.status -ne 'waiting_user') {
         throw "Durable plan task $durablePlanTaskId was $($durablePlanTaskBeforeRestart.status) before restart."
+    }
+    $durablePlanExposure = Get-RequiredEvent -Events $durablePlanEvents -Type 'TOOL_EXPOSURE'
+    if (-not (@($durablePlanExposure.data.definitions | Where-Object { [string]$_.name -eq 'todo_write' }).Count -eq 1) -or
+        @($durablePlanExposure.data.definitions | Where-Object { [string]$_.name -eq 'create_plan' }).Count -ne 0) {
+        throw 'Durable plan scenario does not match the exposed todo_write tool contract.'
     }
     $durablePlanEpochBefore = Get-AcceptanceSqlScalar -Sql "SELECT execution_epoch FROM t_agent_task WHERE task_id = $durablePlanTaskId"
     $durablePlanRowsBefore = Get-AcceptanceSqlScalar -Sql (
@@ -966,7 +1132,8 @@ WHERE run_event.task_id = $completionTaskId
     $durableProgressEpochBefore = Get-AcceptanceSqlScalar -Sql "SELECT execution_epoch FROM t_agent_task WHERE task_id = $durableProgressTaskId"
     $durableWriteParts = Get-AcceptanceSqlScalar -Sql (
         "SELECT COUNT(*) FROM t_agent_run_part WHERE task_id = $durableProgressTaskId " +
-        "AND part_type = 'tool' AND tool_name = 'write_file' AND status = 'completed'")
+        "AND part_type = 'tool' AND tool_name = 'write_file' AND status = 'completed' " +
+        "AND output_text LIKE '%durable-progress.txt%'")
     $durableWaitingQuestions = Get-AcceptanceSqlScalar -Sql (
         "SELECT COUNT(*) FROM t_agent_run_part WHERE task_id = $durableProgressTaskId " +
         "AND part_type = 'tool' AND tool_name = 'question' AND status = 'waiting_user'")
@@ -1050,6 +1217,11 @@ WHERE run_event.task_id = $completionTaskId
         $approval = Get-RequiredEvent -Events $commandEvents -Type 'COMMAND_APPROVAL_REQUIRED'
         $commandTaskId = [long]$approval.data.taskId
         $approvalId = [string]$approval.data.approvalId
+        $commandExposure = Get-RequiredEvent -Events $commandEvents -Type 'TOOL_EXPOSURE'
+        if (-not (@($commandExposure.data.definitions | Where-Object { [string]$_.name -eq 'shell' }).Count -eq 1) -or
+            @($commandExposure.data.definitions | Where-Object { [string]$_.name -eq 'list_files' }).Count -ne 0) {
+            throw 'Command approval scenario does not match the exposed shell tool contract.'
+        }
         $beforeRestart = Invoke-ApiData -Path "/student/projects/$projectId/agent/tasks/$commandTaskId"
         if ([string]$beforeRestart.status -ne 'waiting_approval') {
             throw "Command approval task $commandTaskId was $($beforeRestart.status) before restart."
@@ -1087,6 +1259,9 @@ WHERE run_event.task_id = $completionTaskId
             if ($missingPart -or $statusMismatch -or $toolMismatch -or $detailMismatch) {
                 throw "Compatibility toolCalls diverged from durable Tool Part for task $commandTaskId."
             }
+        }
+        if (@($toolParts | Where-Object { [string]$_.tool -eq 'list_files' }).Count -ne 0) {
+            throw "Command approval scenario invoked list_files outside its durable tool exposure for task $commandTaskId."
         }
         if ($action -eq 'approve') { $evidence.commandApproveRestart = $true } else { $evidence.commandRejectRestart = $true }
     }
@@ -1459,12 +1634,24 @@ WHERE run_event.task_id = $completionTaskId
     $compactionCancelQuestion = Get-RequiredEvent -Events $compactionCancelEvents -Type 'USER_QUESTION'
     $compactionCancelTaskId = [long]$compactionCancelQuestion.data.taskId
     $compactionCancelRequestId = [string]$compactionCancelQuestion.data.requestId
+    $compactionCancelExposure = Get-RequiredEvent -Events $compactionCancelEvents -Type 'TOOL_EXPOSURE'
+    if (-not (@($compactionCancelExposure.data.definitions | Where-Object { [string]$_.name -eq 'glob' }).Count -eq 1) -or
+        @($compactionCancelExposure.data.definitions | Where-Object { [string]$_.name -eq 'list_files' }).Count -ne 0) {
+        throw 'Compaction cancellation scenario does not match the exposed glob tool contract.'
+    }
     Invoke-ApiData -Path "/student/projects/$projectId/agent/question/reply" -Method POST -Body @{
         requestId = $compactionCancelRequestId; action = 'answer'; answer = 'continue then cancel compaction'
     } | Out-Null
     $runningCompaction = Wait-TaskCompactionState -TaskId $compactionCancelTaskId -Status 'running' -Seconds 60
     if ([string]$runningCompaction.task.status -notin @('running', 'preparing')) {
         throw "Compaction cancellation task was not active while its compaction was running: $($runningCompaction.task.status)"
+    }
+    $completedLargeGlob = Get-AcceptanceSqlScalar -Sql (
+        "SELECT COUNT(*) FROM t_agent_run_part WHERE task_id = $compactionCancelTaskId " +
+        "AND part_type = 'tool' AND tool_name = 'glob' AND status = 'completed' " +
+        "AND tool_call_id = 'acceptance-compaction-large-tool-call'")
+    if ($completedLargeGlob -ne 1) {
+        throw 'Compaction cancellation did not follow the completed large exposed glob call.'
     }
     $compactionCancelTimer = [Diagnostics.Stopwatch]::StartNew()
     Invoke-ApiData -Path "/student/projects/$projectId/agent/interrupt" -Method POST -Body @{
@@ -1686,15 +1873,15 @@ WHERE compaction_id = (
     $fifthSeedTaskId = [long](($fifthSeedEvents | Where-Object { $_.data.taskId } | Select-Object -First 1).data.taskId)
     $fifthSeedTask = Wait-TaskTerminal -TaskId $fifthSeedTaskId
 
-    $forkInheritedPreview = Get-NextContextPreviewSectionContent -ConversationId $forkConversationId
+    $forkInheritedHistory = Get-DurableConversationHistoryContent -ConversationId $forkConversationId
     foreach ($expectedMarker in @('compaction-seed-1', 'compaction-seed-2', 'compaction-seed-3')) {
-        if (-not $forkInheritedPreview.Contains($expectedMarker)) {
-            throw "Fork durable preview did not inherit boundary marker $expectedMarker without any legacy projection copy."
+        if (-not $forkInheritedHistory.Contains($expectedMarker)) {
+            throw "Fork durable history did not inherit boundary marker $expectedMarker without any legacy projection copy."
         }
     }
     foreach ($forbiddenMarker in @('compaction-seed-4', 'compaction-seed-5')) {
-        if ($forkInheritedPreview.Contains($forbiddenMarker)) {
-            throw "Fork durable preview leaked post-boundary parent marker $forbiddenMarker."
+        if ($forkInheritedHistory.Contains($forbiddenMarker)) {
+            throw "Fork durable history leaked post-boundary parent marker $forbiddenMarker."
         }
     }
     $evidence.durableForkBoundary = $true
@@ -1709,15 +1896,15 @@ WHERE compaction_id = (
     $secondForkChildTaskId = [long](($secondForkChildEvents | Where-Object { $_.data.taskId } | Select-Object -First 1).data.taskId)
     $secondForkChildTask = Wait-TaskTerminal -TaskId $secondForkChildTaskId
 
-    $forkCombinedPreview = Get-NextContextPreviewSectionContent -ConversationId $forkConversationId
+    $forkCombinedHistory = Get-DurableConversationHistoryContent -ConversationId $forkConversationId
     foreach ($expectedMarker in @('compaction-seed-1', 'compaction-seed-2', 'compaction-seed-3', 'fork-child-1', 'fork-child-2')) {
-        if (-not $forkCombinedPreview.Contains($expectedMarker)) {
-            throw "Fork durable preview did not contain expected inherited/child marker $expectedMarker."
+        if (-not $forkCombinedHistory.Contains($expectedMarker)) {
+            throw "Fork durable history did not contain expected inherited/child marker $expectedMarker."
         }
     }
     foreach ($forbiddenMarker in @('compaction-seed-4', 'compaction-seed-5')) {
-        if ($forkCombinedPreview.Contains($forbiddenMarker)) {
-            throw "Fork durable preview leaked post-boundary parent marker $forbiddenMarker after child execution."
+        if ($forkCombinedHistory.Contains($forbiddenMarker)) {
+            throw "Fork durable history leaked post-boundary parent marker $forbiddenMarker after child execution."
         }
     }
 
@@ -1732,7 +1919,7 @@ WHERE compaction_id = (
         "AND conversation_id = '$forkConversationId' AND scope = 'conversation' AND status = 'completed' " +
         "AND source_max_task_id = $secondForkChildTaskId " +
         "AND compacted_head LIKE '%compaction-seed-1%' AND compacted_head LIKE '%compaction-seed-3%' " +
-        "AND retained_tail LIKE '%fork-child-1%' AND retained_tail LIKE '%fork-child-2%'")
+        "AND compacted_head LIKE '%fork-child-1%' AND retained_tail LIKE '%fork-child-2%'")
     if ($forkCompactionAuthorityCount -ne 1) {
         throw 'Fork compaction did not persist inherited parent history in its head and child history in its retained tail.'
     }
@@ -1740,29 +1927,30 @@ WHERE compaction_id = (
     $evidence.durableForkChildSourceMaxTaskId = $secondForkChildTaskId
 
     Restart-AcceptanceBackend
-    $forkRestartPreview = Get-NextContextPreviewSectionContent -ConversationId $forkConversationId
-    if (-not $forkRestartPreview.Contains('<conversation-checkpoint') -or
-        -not $forkRestartPreview.Contains('fork-child-1') -or
-        -not $forkRestartPreview.Contains('fork-child-2')) {
-        throw 'Fork context preview did not recover its completed compaction checkpoint and retained child tail after JVM restart.'
+    $forkRestartHistory = Get-DurableConversationHistoryContent -ConversationId $forkConversationId
+    if (-not $forkRestartHistory.Contains('fork-child-1') -or
+        -not $forkRestartHistory.Contains('fork-child-2')) {
+        throw 'Fork durable task history did not recover its child task turns after JVM restart.'
     }
     foreach ($forbiddenMarker in @('compaction-seed-4', 'compaction-seed-5')) {
-        if ($forkRestartPreview.Contains($forbiddenMarker)) {
-            throw "Fork context preview leaked post-boundary parent marker $forbiddenMarker after JVM restart."
+        if ($forkRestartHistory.Contains($forbiddenMarker)) {
+            throw "Fork durable history leaked post-boundary parent marker $forbiddenMarker after JVM restart."
         }
     }
     $forkCompactionAfterRestartCount = Get-AcceptanceSqlScalar -Sql (
         "SELECT COUNT(*) FROM t_agent_compaction_record WHERE task_id = $forkCompactionTaskId " +
         "AND conversation_id = '$forkConversationId' AND scope = 'conversation' AND status = 'completed' " +
-        "AND source_max_task_id = $secondForkChildTaskId")
+        "AND source_max_task_id = $secondForkChildTaskId " +
+        "AND compacted_head LIKE '%compaction-seed-1%' AND compacted_head LIKE '%compaction-seed-3%' " +
+        "AND compacted_head LIKE '%fork-child-1%' AND retained_tail LIKE '%fork-child-2%'")
     if ($forkCompactionAfterRestartCount -ne 1) {
-        throw 'Fork completed compaction authority was not durable across JVM restart.'
+        throw 'Fork compaction head/tail authority was not preserved across JVM restart.'
     }
     $evidence.durableForkRestart = $true
 
     $studentId = Get-AcceptanceSqlScalar -Sql "SELECT student_id FROM t_student_project WHERE project_id = $projectId"
     $legacyConversationId = "legacy-$($runId.Substring(0, 20))"
-    $legacyThinkPayload = '{"content":"<think>legacy-private-reasoning</think>legacy-visible-reasoning"}'
+    $legacyThinkPayload = '{"content":"legacy-visible-reasoning","summary":"<think>legacy-private-reasoning</think>legacy-visible-summary"}'
     $legacyFinalPayload = '{"content":"legacy-final-visible"}'
     Invoke-AcceptanceSql -Sql (
         "INSERT INTO t_agent_conversation " +
@@ -2000,6 +2188,7 @@ WHERE compaction_id = (
     }
     try { Stop-AcceptanceBackend } catch { Write-Warning $_.Exception.Message }
     try { Stop-AcceptanceDatabase } catch { Write-Warning "Acceptance database shutdown failed: $($_.Exception.Message)" }
+    try { Stop-AcceptanceRedis } catch { Write-Warning "Acceptance Redis shutdown failed: $($_.Exception.Message)" }
     if (-not $script:evidenceReported -and $databaseRoot -and (Test-Path -LiteralPath $databaseRoot)) {
         # 失败时保留数据库现场供事后排查（偶发 legacy 清理竞态）。
         $preserveRoot = Join-Path ([IO.Path]::GetTempPath()) "labex-agent-db-preserve-$runId"

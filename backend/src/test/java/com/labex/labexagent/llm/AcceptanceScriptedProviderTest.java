@@ -63,18 +63,18 @@ class AcceptanceScriptedProviderTest {
     }
 
     @Test
-    void emitsOneExplicitTextEnvelopeForStrictFallbackAcceptance() {
+    void emitsAnExposedReadFileEnvelopeForStrictFallbackAcceptance() {
         List<LlmProvider.StreamChunk> first = stream("[acceptance:text-tool-fallback]");
 
         assertFalse(first.stream().anyMatch(chunk -> "tool_call".equals(chunk.type())));
-        assertEquals("<tool_call>{\"name\":\"list_files\",\"arguments\":{\"path\":\"\"}}</tool_call>",
+        assertEquals("<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\".labex-acceptance-command-hold.cjs\"}}</tool_call>",
                 text(first));
         assertTrue(first.stream().anyMatch(chunk -> "done".equals(chunk.type())));
 
         String completed = text(stream(
                 "[acceptance:text-tool-fallback]",
-                "[Tool list_files result]\nREADME.md"));
-        assertTrue(completed.contains("strict explicit text tool-call fallback"));
+                "[Tool read_file result]\nsetTimeout(() => {}, 40000)"));
+        assertTrue(completed.contains("strict explicit text tool-call fallback executed `read_file`"));
     }
 
     @Test
@@ -85,17 +85,19 @@ class AcceptanceScriptedProviderTest {
                 .toList();
 
         assertEquals(2, calls.size());
+        assertEquals("read_file", calls.get(0).toolName());
         assertEquals("acceptance-native-invalid", calls.get(0).toolCallId());
         assertEquals("{\"path\":", calls.get(0).toolArgs());
         assertEquals(0, calls.get(0).toolCallIndex());
+        assertEquals("read_file", calls.get(1).toolName());
         assertEquals("acceptance-native-valid", calls.get(1).toolCallId());
-        assertEquals("{\"path\":\"\"}", calls.get(1).toolArgs());
+        assertEquals("{\"path\":\".labex-acceptance-command-hold.cjs\"}", calls.get(1).toolArgs());
         assertEquals(1, calls.get(1).toolCallIndex());
 
         String completed = text(stream(
                 "[acceptance:native-tool-input]",
-                "[Tool list_files result]\nNative arguments rejected (invalid_json)",
-                "[Tool list_files result]\nREADME.md"));
+                "[Tool read_file result]\nNative arguments rejected (invalid_json)",
+                "[Tool read_file result]\nsetTimeout(() => {}, 40000)"));
         assertTrue(completed.contains("## Summary"));
     }
 
@@ -156,13 +158,21 @@ class AcceptanceScriptedProviderTest {
         List<LlmProvider.StreamChunk> approvalCalls = stream("[acceptance:approval] 验证一次性审批").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .toList();
-        assertEquals(2, approvalCalls.size());
+        assertEquals(1, approvalCalls.size());
         assertEquals("shell", approvalCalls.get(0).toolName());
         assertEquals("acceptance-command-approval-shell", approvalCalls.get(0).toolCallId());
         assertTrue(approvalCalls.get(0).toolArgs().contains(
                 "rm -f .labex-acceptance-command-approval.marker"));
-        assertEquals("list_files", approvalCalls.get(1).toolName());
-        assertEquals("acceptance-command-approval-list", approvalCalls.get(1).toolCallId());
+    }
+
+    @Test
+    void resumesApprovedCommandWithoutRequestingAnUnexposedCompanionTool() {
+        List<LlmProvider.StreamChunk> resumed = stream(
+                "[acceptance:approval] restart recovery",
+                "[Tool shell result]\nstatus=completed\nexit=0");
+
+        assertTrue(resumed.stream().noneMatch(chunk -> "tool_call".equals(chunk.type())));
+        assertTrue(text(resumed).contains("one-time command approval decision was approved"));
     }
 
     @Test
@@ -295,11 +305,15 @@ class AcceptanceScriptedProviderTest {
         assertEquals("read_file", permission.toolName());
         assertTrue(permission.toolArgs().contains(".env"));
 
-        LlmProvider.StreamChunk edit = stream("[acceptance:evidence] evidence scenario").stream()
+        List<LlmProvider.StreamChunk> edits = stream("[acceptance:evidence] evidence scenario").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
-                .findFirst()
-                .orElseThrow();
-        assertEquals("write_file", edit.toolName());
+                .toList();
+        assertEquals(2, edits.size());
+        assertTrue(edits.stream().allMatch(call -> "write_file".equals(call.toolName())));
+        assertTrue(edits.stream().anyMatch(call -> call.toolArgs().contains("package.json")
+                && call.toolArgs().contains("node --test acceptance-evidence.test.cjs")));
+        assertTrue(edits.stream().anyMatch(call -> call.toolArgs().contains("acceptance-evidence.test.cjs")
+                && call.toolArgs().contains("the written acceptance manifest selects this test suite")));
 
         LlmProvider.StreamChunk verification = stream(
                 "[acceptance:evidence] evidence scenario",
@@ -309,22 +323,25 @@ class AcceptanceScriptedProviderTest {
                 .orElseThrow();
         assertEquals("read_file", verification.toolName());
 
-        LlmProvider.StreamChunk test = stream(
+        LlmProvider.StreamChunk verificationRun = stream(
                 "[acceptance:evidence] evidence scenario",
-                "[Tool write_file result]\ncreated acceptance-evidence.txt",
-                "[Tool read_file result]\n[read_file path=package.json sha256=abc]\n{}").stream()
+                "[Tool write_file result]\ncreated package.json and acceptance-evidence.test.cjs",
+                "[Tool read_file result]\n[read_file path=package.json sha256=abc]\n"
+                        + "{\"name\":\"acceptance-evidence\",\"scripts\":{\"test\":\"node --test acceptance-evidence.test.cjs\"}}").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst()
                 .orElseThrow();
-        assertEquals("run_tests", test.toolName());
-        assertTrue(test.toolArgs().contains("\"target_path\":\"package.json\""));
+        assertEquals("shell", verificationRun.toolName());
+        assertTrue(verificationRun.toolArgs().contains("\"command\":\"npm test\""));
+        assertTrue(verificationRun.toolArgs().contains("\"timeout\":60000"));
 
         String completed = text(stream(
                 "[acceptance:evidence] evidence scenario",
-                "[Tool write_file result]\ncreated acceptance-evidence.txt",
-                "[Tool read_file result]\n[read_file path=package.json sha256=abc]\n{}",
-                "[Tool run_tests result]\npassed"));
-        assertTrue(completed.contains("completion evidence"));
+                "[Tool write_file result]\ncreated package.json and acceptance-evidence.test.cjs",
+                "[Tool read_file result]\n[read_file path=package.json sha256=abc]\n"
+                        + "{\"name\":\"acceptance-evidence\",\"scripts\":{\"test\":\"node --test acceptance-evidence.test.cjs\"}}",
+                "[Tool shell result]\nexit=0\nstatus=succeeded\nverification_command=npm test"));
+        assertTrue(completed.contains("successful npm test shell result"));
     }
 
     @Test
@@ -366,15 +383,17 @@ class AcceptanceScriptedProviderTest {
     }
 
     @Test
-    void emitsAnUnverifiedWriteWithoutInventingVerification() {
-        LlmProvider.StreamChunk edit = stream("[acceptance:unverified] reject false completion").stream()
+    void emitsWorkspaceMutationForServerOwnedPostconditionAcceptance() {
+        LlmProvider.StreamChunk edit = stream("[acceptance:workspace-postcondition] preserve server evidence").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
         assertEquals("write_file", edit.toolName());
+        assertEquals("acceptance-workspace-postcondition-write", edit.toolCallId());
+        assertTrue(edit.toolArgs().contains("postcondition-acceptance.txt"));
 
-        String finalText = text(stream("[acceptance:unverified] reject false completion",
-                "[Tool write_file result]\ncreated"));
-        assertTrue(finalText.contains("## Summary"));
+        String finalText = text(stream("[acceptance:workspace-postcondition] preserve server evidence",
+                "[Tool write_file result]\nserver-observed workspace postcondition"));
+        assertTrue(finalText.contains("server-observed postcondition hash and byte count"));
     }
 
     @Test
@@ -444,7 +463,7 @@ class AcceptanceScriptedProviderTest {
         System.setProperty("labex.acceptance.compaction.hold.ms", "1");
         try {
             Map<String, Object> response = provider.chatWithTools(
-                    "You are a context compaction agent. Return nextActions and openRisks.",
+                    "You are a context compaction component. You have no tools and must never claim to have executed code.",
                     List.of(Map.of("role", "user",
                             "content", "[acceptance:compaction] [acceptance:compaction-cancel]")),
                     List.of(), config());
@@ -468,7 +487,7 @@ class AcceptanceScriptedProviderTest {
         try {
             long started = System.nanoTime();
             Map<String, Object> response = provider.chatWithTools(
-                    "You are a context compaction agent. Return nextActions and openRisks.",
+                    "You are a context compaction component. You have no tools and must never claim to have executed code.",
                     List.of(Map.of("role", "user",
                             "content", "[acceptance:compaction] [acceptance:compaction-cancel]")),
                     List.of(), config(), token);
@@ -476,6 +495,34 @@ class AcceptanceScriptedProviderTest {
 
             assertEquals("cancelled", response.get("type"));
             assertTrue(elapsedMillis < 1_000L, "Cancellation-aware hold took " + elapsedMillis + "ms");
+        } finally {
+            if (previous == null) {
+                System.clearProperty("labex.acceptance.compaction.hold.ms");
+            } else {
+                System.setProperty("labex.acceptance.compaction.hold.ms", previous);
+            }
+        }
+    }
+
+    @Test
+    void streamingCompactionCancellationReleasesTheAcceptanceHold() {
+        String previous = System.getProperty("labex.acceptance.compaction.hold.ms");
+        System.setProperty("labex.acceptance.compaction.hold.ms", "12000");
+        AtomicInteger checks = new AtomicInteger();
+        CancellationToken token = () -> checks.incrementAndGet() >= 3;
+        List<LlmProvider.StreamChunk> chunks = new ArrayList<>();
+        try {
+            long started = System.nanoTime();
+            provider.chatStream(
+                    "You are a context compaction component. You have no tools and must never claim to have executed code.",
+                    List.of(Map.of("role", "user",
+                            "content", "[acceptance:compaction] [acceptance:compaction-cancel]")),
+                    List.of(), config(), token, chunks::add);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+            assertTrue(chunks.stream().anyMatch(chunk -> "cancelled".equals(chunk.type())));
+            assertTrue(chunks.stream().noneMatch(chunk -> "text_delta".equals(chunk.type())));
+            assertTrue(elapsedMillis < 1_000L, "Streaming cancellation-aware hold took " + elapsedMillis + "ms");
         } finally {
             if (previous == null) {
                 System.clearProperty("labex.acceptance.compaction.hold.ms");
@@ -495,29 +542,18 @@ class AcceptanceScriptedProviderTest {
 
         LlmProvider.StreamChunk question = stream(
                 "[acceptance:durable-progress] restart progress",
-                "[Tool write_file result]\nwritten").stream()
+                "[Tool write_file result]\nWritten file durable-progress.txt").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
         assertEquals("question", question.toolName());
 
-        String progress = """
-                <agent_runtime_projection purpose="derived_read_only">
-                <agent_run_progress version="1">
-                authority: agent_run_part_event
-                stage: implement
-                write_count: 1
-                unverified_changes: true
-                unverified_change_targets_json: ["durable-progress.txt"]
-                last_tool: question
-                last_tool_status: completed
-                </agent_run_progress>
-                </agent_runtime_projection>
-                """;
+        String resolvedInteraction = "{\"interactionType\":\"question\","
+                + "\"status\":\"answered\",\"request\":{\"question\":\"Continue durable progress\"}}";
         LlmProvider.StreamChunk read = stream(
                 "[acceptance:durable-progress] restart progress",
-                "[Tool write_file result]\nwritten",
+                "[Tool write_file result]\nWritten file durable-progress.txt",
                 "Resolution status: answered",
-                progress).stream()
+                resolvedInteraction).stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
         assertEquals("read_file", read.toolName());
@@ -525,58 +561,60 @@ class AcceptanceScriptedProviderTest {
 
         String finalText = text(stream(
                 "[acceptance:durable-progress] restart progress",
-                "[Tool write_file result]\nwritten",
+                "[Tool write_file result]\nWritten file durable-progress.txt",
                 "Resolution status: answered",
-                progress,
+                resolvedInteraction,
                 "[Tool read_file result]\n[read_file path=durable-progress.txt sha256=abc]"));
         assertTrue(finalText.contains("Durable execution progress survived JVM restart"));
     }
 
     @Test
-    void drivesTheDurablePlanThroughQuestionRestartAndTwoCompletions() {
+    void drivesTheNativeDurablePlanThroughQuestionRestartAndTwoUpdates() {
         LlmProvider.StreamChunk create = stream("[acceptance:durable-plan] restart plan").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
-        assertEquals("create_plan", create.toolName());
+        assertEquals("todo_write", create.toolName());
         assertTrue(create.toolArgs().contains("Inspect durable plan storage"));
 
         LlmProvider.StreamChunk question = stream(
                 "[acceptance:durable-plan] restart plan",
-                "[Tool create_plan result]\ncreated").stream()
+                "[Tool todo_write result]\ncreated").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
         assertEquals("question", question.toolName());
 
-        LlmProvider.StreamChunk firstComplete = stream(
+        LlmProvider.StreamChunk firstUpdate = stream(
                 "[acceptance:durable-plan] restart plan",
-                "[Tool create_plan result]\ncreated",
+                "[Tool todo_write result]\ncreated",
                 "Resolution status: answered").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
-        assertEquals("create_plan", firstComplete.toolName());
-        assertTrue(firstComplete.toolArgs().contains("\"task_index\":1"));
+        assertEquals("todo_write", firstUpdate.toolName());
+        assertTrue(firstUpdate.toolArgs().contains("[x] Inspect durable plan storage"));
+        assertTrue(firstUpdate.toolArgs().contains("Finish durable plan recovery"));
 
-        LlmProvider.StreamChunk secondComplete = stream(
+        LlmProvider.StreamChunk secondUpdate = stream(
                 "[acceptance:durable-plan] restart plan",
                 "Resolution status: answered",
-                "[Tool create_plan result]\ncreated",
-                "[Tool create_plan result]\ncompleted one").stream()
+                "[Tool todo_write result]\ncreated",
+                "[Tool todo_write result]\ncompleted one").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
-        assertEquals("create_plan", secondComplete.toolName());
-        assertTrue(secondComplete.toolArgs().contains("\"task_index\":2"));
+        assertEquals("todo_write", secondUpdate.toolName());
+        assertTrue(secondUpdate.toolArgs().contains("[x] Inspect durable plan storage"));
+        assertTrue(secondUpdate.toolArgs().contains("[x] Finish durable plan recovery"));
 
         String finalText = text(stream(
                 "[acceptance:durable-plan] restart plan",
                 "Resolution status: answered",
-                "[Tool create_plan result]\ncreated",
-                "[Tool create_plan result]\ncompleted one",
-                "[Tool create_plan result]\ncompleted two"));
+                "[Tool todo_write result]\ncreated",
+                "[Tool todo_write result]\ncompleted one",
+                "[Tool todo_write result]\ncompleted two"));
         assertTrue(finalText.contains("durable task plan survived"));
     }
 
     @Test
-    void drivesAQuestionThenLargeNativeToolCallForDurableCompactionAcceptance() {
+    void drivesAQuestionThenLargeExposedGlobCallForDurableCompactionAcceptance() {
         LlmProvider.StreamChunk question = stream("[acceptance:compaction] long context scenario").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
@@ -587,19 +625,18 @@ class AcceptanceScriptedProviderTest {
                 "Durable continuation context: Resolution status: answered").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
-        assertEquals("list_files", largeCall.toolName());
+        assertEquals("glob", largeCall.toolName());
         assertTrue(largeCall.toolArgs().length() > 20_000);
         var largeArguments = com.google.gson.JsonParser.parseString(largeCall.toolArgs()).getAsJsonObject();
         assertEquals(1, largeArguments.size());
-        assertTrue(largeArguments.has("path"));
-        assertTrue(largeArguments.get("path").getAsString().length() > 20_000);
-        assertEquals("", com.labex.labexagent.tool.ToolSupport.normalizeRelativePath(
-                largeArguments.get("path").getAsString()));
+        assertTrue(largeArguments.has("pattern"));
+        assertTrue(largeArguments.get("pattern").getAsString().length() > 20_000);
+        assertTrue(largeArguments.get("pattern").getAsString().endsWith(".acceptance"));
 
         String completed = text(stream(
                 "<conversation-checkpoint>[acceptance:compaction] durable summary</conversation-checkpoint>",
                 "Durable continuation context: Resolution status: answered",
-                "[Tool list_files result]\nREADME.md"));
+                "[Tool glob result]\nNo files matched."));
         assertTrue(completed.contains("durable compaction epoch"));
     }
 
@@ -608,7 +645,7 @@ class AcceptanceScriptedProviderTest {
         LlmProvider.StreamChunk checkpointQuestion = stream(
                 "[acceptance:compaction] [acceptance:compaction-restart] long context scenario",
                 "Resolution status: answered",
-                "[Tool list_files result]\nREADME.md").stream()
+                "[Tool glob result]\nNo files matched.").stream()
                 .filter(chunk -> "tool_call".equals(chunk.type()))
                 .findFirst().orElseThrow();
 
@@ -617,7 +654,7 @@ class AcceptanceScriptedProviderTest {
 
         List<LlmProvider.StreamChunk> resumed = stream(
                 "[acceptance:compaction] [acceptance:compaction-restart] long context scenario",
-                "[Tool list_files result]\nREADME.md",
+                "[Tool glob result]\nNo files matched.",
                 "Original interaction payload: [acceptance:compaction-restart-wait]",
                 "Resolution status: answered");
         assertTrue(resumed.stream().noneMatch(chunk -> "tool_call".equals(chunk.type())));

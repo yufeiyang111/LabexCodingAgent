@@ -25,7 +25,7 @@ public class AcceptanceScriptedProvider implements LlmProvider {
     private static final Logger log = LoggerFactory.getLogger(AcceptanceScriptedProvider.class);
     private static final String PROVIDER_ID = "acceptance_scripted";
     private static final Pattern ISOLATION_MARKER = Pattern.compile("\\[acceptance:isolation:([^]\\r\\n]+)]");
-    private static final String COMPACTION_ROOT_PATH = "./".repeat(15_000);
+    private static final String COMPACTION_GLOB_PATTERN = "x".repeat(29_990) + ".acceptance";
     private static final String ENVIRONMENT_TEST_SCRIPT = """
             const fs = require('node:fs');
             const marker = '.acceptance-environment-recovered';
@@ -38,6 +38,20 @@ public class AcceptanceScriptedProvider implements LlmProvider {
             """;
     private static final String ENVIRONMENT_TEST_PACKAGE =
             "{\"name\":\"acceptance-environment\",\"scripts\":{\"test\":\"node acceptance-environment-test.cjs\"}}";
+    private static final String COMPLETION_EVIDENCE_PACKAGE = """
+            {"name":"acceptance-evidence","scripts":{"test":"node --test acceptance-evidence.test.cjs"}}
+            """;
+    private static final String COMPLETION_EVIDENCE_TEST = """
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const test = require('node:test');
+
+            test('the written acceptance manifest selects this test suite', () => {
+              const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+              assert.equal(manifest.name, 'acceptance-evidence');
+              assert.equal(manifest.scripts.test, 'node --test acceptance-evidence.test.cjs');
+            });
+            """;
     private static final String NETWORK_RETRY_POM = """
             <?xml version="1.0" encoding="UTF-8"?>
             <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -150,6 +164,14 @@ public class AcceptanceScriptedProvider implements LlmProvider {
         }
 
         String prompt = flatten(messages);
+        if (isCompactionRequest(sysPrompt) && prompt.contains("[acceptance:compaction-cancel]")) {
+            holdCompactionRequest(token);
+            if (token.isCancellationRequested()) {
+                onChunk.accept(new StreamChunk("cancelled", "Compaction cancelled", null, null, null, true,
+                        null, null, null, null));
+                return;
+            }
+        }
         StringBuilder messageSummary = new StringBuilder();
         if (messages != null) {
             for (Map<String, Object> message : messages) {
@@ -192,9 +214,9 @@ public class AcceptanceScriptedProvider implements LlmProvider {
         }
 
         if (prompt.contains("[acceptance:text-tool-fallback]")
-                && !prompt.contains("[Tool list_files result]")) {
+                && !prompt.contains("[Tool read_file result]")) {
             onChunk.accept(new StreamChunk("text_delta",
-                    "<tool_call>{\"name\":\"list_files\",\"arguments\":{\"path\":\"\"}}</tool_call>",
+                    "<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\".labex-acceptance-command-hold.cjs\"}}</tool_call>",
                     null, null, null, false, null, null, null, null));
             onChunk.accept(new StreamChunk("done", "", null, null, null, true, usageFor(prompt),
                     null, null, null));
@@ -202,9 +224,9 @@ public class AcceptanceScriptedProvider implements LlmProvider {
         }
         if (prompt.contains("[acceptance:native-tool-input]") && !prompt.contains("invalid_json")) {
             emitToolBatch(onChunk, List.of(
-                    new ScriptedToolCall("list_files", "{\"path\":",
+                    new ScriptedToolCall("read_file", "{\"path\":",
                             "acceptance-native-invalid"),
-                    new ScriptedToolCall("list_files", "{\"path\":\"\"}",
+                    new ScriptedToolCall("read_file", "{\"path\":\".labex-acceptance-command-hold.cjs\"}",
                             "acceptance-native-valid")));
             return;
         }
@@ -236,7 +258,7 @@ public class AcceptanceScriptedProvider implements LlmProvider {
                         "acceptance-durable-progress-question");
                 return;
             }
-            if (hasExpectedDurableProgressProjection(prompt)
+            if (hasDurableExecutionProgress(prompt)
                     && !prompt.contains("[Tool read_file result]")) {
                 emitTool(onChunk, "read_file", "{\"file_path\":\"durable-progress.txt\"}",
                         "acceptance-durable-progress-read");
@@ -246,14 +268,10 @@ public class AcceptanceScriptedProvider implements LlmProvider {
         boolean durablePlanScenario = prompt.contains("[acceptance:durable-plan]");
         boolean browserPlanScenario = prompt.contains("[acceptance:browser-plan]");
         if (durablePlanScenario || browserPlanScenario) {
-            int planResults = countOccurrences(prompt, "[Tool create_plan result]");
+            int planResults = countOccurrences(prompt, "[Tool todo_write result]");
             if (planResults == 0) {
-                emitTool(onChunk, "create_plan",
-                        "{\"action\":\"create\",\"tasks\":["
-                                + "{\"title\":\"Inspect durable plan storage\","
-                                + "\"description\":\"Confirm the ordered database snapshot\"},"
-                                + "{\"title\":\"Finish durable plan recovery\","
-                                + "\"description\":\"Complete after replay or restart\"}]}",
+                emitTool(onChunk, "todo_write",
+                        "{\"todos\":\"- Inspect durable plan storage\\n- Finish durable plan recovery\"}",
                         durablePlanScenario ? "acceptance-durable-plan-create" : "acceptance-browser-plan-create");
                 return;
             }
@@ -266,12 +284,14 @@ public class AcceptanceScriptedProvider implements LlmProvider {
                 return;
             }
             if (planResults == 1) {
-                emitTool(onChunk, "create_plan", "{\"action\":\"complete\",\"task_index\":1}",
+                emitTool(onChunk, "todo_write",
+                        "{\"todos\":\"- [x] Inspect durable plan storage\\n- Finish durable plan recovery\"}",
                         durablePlanScenario ? "acceptance-durable-plan-complete-1" : "acceptance-browser-plan-complete-1");
                 return;
             }
             if (planResults == 2) {
-                emitTool(onChunk, "create_plan", "{\"action\":\"complete\",\"task_index\":2}",
+                emitTool(onChunk, "todo_write",
+                        "{\"todos\":\"- [x] Inspect durable plan storage\\n- [x] Finish durable plan recovery\"}",
                         durablePlanScenario ? "acceptance-durable-plan-complete-2" : "acceptance-browser-plan-complete-2");
                 return;
             }
@@ -285,15 +305,15 @@ public class AcceptanceScriptedProvider implements LlmProvider {
             return;
         }
         if (isCompactionScenario(prompt)
-                && !prompt.contains("[Tool list_files result]")) {
-            emitTool(onChunk, "list_files",
-                    "{\"path\":\"" + COMPACTION_ROOT_PATH + "\"}",
+                && !prompt.contains("[Tool glob result]")) {
+            emitTool(onChunk, "glob",
+                    "{\"pattern\":\"" + COMPACTION_GLOB_PATTERN + "\"}",
                     "acceptance-compaction-large-tool-call");
             return;
         }
         if (isCompactionScenario(prompt)
                 && prompt.contains("[acceptance:compaction-restart]")
-                && prompt.contains("[Tool list_files result]")
+                && prompt.contains("[Tool glob result]")
                 && !prompt.contains("[acceptance:compaction-restart-wait]")) {
             emitTool(onChunk, "question",
                     "{\"question\":\"Continue compaction recovery after the JVM restart?\","
@@ -349,19 +369,21 @@ public class AcceptanceScriptedProvider implements LlmProvider {
                     "acceptance-network-retry-shell");
             return;
         }
-        if (prompt.contains("[acceptance:unverified]") && !prompt.contains("[Tool write_file result]")) {
+        if (prompt.contains("[acceptance:workspace-postcondition]")
+                && !prompt.contains("[Tool write_file result]")) {
             emitTool(onChunk, "write_file",
-                    "{\"file_path\":\"unverified-acceptance.txt\",\"content\":\"must-not-complete\"}",
-                    "acceptance-unverified-write");
+                    "{\"file_path\":\"postcondition-acceptance.txt\",\"content\":\"server-observed-postcondition\\n\"}",
+                    "acceptance-workspace-postcondition-write");
             return;
         }
         if (prompt.contains("[acceptance:evidence]") && !prompt.contains("[Tool write_file result]")) {
-            emitTool(onChunk, "write_file",
-                    "{\"file_path\":\"package.json\",\"content\":"
-                    + "\"{\\\"name\\\":\\\"acceptance-evidence\\\","
-                    + "\\\"scripts\\\":{\\\"test\\\":"
-                    + "\\\"node -e \\\\\\\"process.exit(0)\\\\\\\"\\\"}}\"}",
-                    "acceptance-evidence-write");
+            emitToolBatch(onChunk, List.of(
+                    new ScriptedToolCall("write_file",
+                            writeFileArguments("package.json", COMPLETION_EVIDENCE_PACKAGE),
+                            "acceptance-evidence-write"),
+                    new ScriptedToolCall("write_file",
+                            writeFileArguments("acceptance-evidence.test.cjs", COMPLETION_EVIDENCE_TEST),
+                            "acceptance-evidence-test-file")));
             return;
         }
         if (prompt.contains("[acceptance:evidence]")
@@ -373,9 +395,9 @@ public class AcceptanceScriptedProvider implements LlmProvider {
         if (prompt.contains("[acceptance:evidence]")
                 && prompt.contains("[Tool read_file result]")
                 && prompt.contains("package.json")
-                && !prompt.contains("[Tool run_tests result]")) {
-            emitTool(onChunk, "run_tests",
-                    "{\"strategy\":\"test\",\"target_path\":\"package.json\"}",
+                && !prompt.contains("[Tool shell result]")) {
+            emitTool(onChunk, "shell",
+                    "{\"command\":\"npm test\",\"timeout\":60000}",
                     "acceptance-evidence-test");
             return;
         }
@@ -394,12 +416,9 @@ public class AcceptanceScriptedProvider implements LlmProvider {
             return;
         }
         if (prompt.contains("[acceptance:approval]") && !hasResumedInteraction(prompt, "waiting_approval")) {
-            emitToolBatch(onChunk, List.of(
-                    new ScriptedToolCall("shell",
-                            "{\"command\":\"rm -f .labex-acceptance-command-approval.marker\",\"timeout_seconds\":10}",
-                            "acceptance-command-approval-shell"),
-                    new ScriptedToolCall("list_files", "{\"path\":\"\"}",
-                            "acceptance-command-approval-list")));
+            emitTool(onChunk, "shell",
+                    "{\"command\":\"rm -f .labex-acceptance-command-approval.marker\",\"timeout_seconds\":10}",
+                    "acceptance-command-approval-shell");
             return;
         }
 
@@ -530,14 +549,10 @@ public class AcceptanceScriptedProvider implements LlmProvider {
                 || lowerPrompt.contains("\"status\":\"timed_out\"");
     }
 
-    private boolean hasExpectedDurableProgressProjection(String prompt) {
-        return prompt.contains("<agent_runtime_projection")
-                && prompt.contains("<agent_run_progress version=\"1\">")
-                && prompt.contains("authority: agent_run_part_event")
-                && prompt.contains("stage: implement")
-                && prompt.contains("write_count: 1")
-                && prompt.contains("unverified_changes: true")
-                && prompt.contains("durable-progress.txt");
+    private boolean hasDurableExecutionProgress(String prompt) {
+        return prompt.contains("[Tool write_file result]")
+                && prompt.contains("durable-progress.txt")
+                && hasResumedInteraction(prompt, "waiting_user");
     }
 
     private boolean isCompactionScenario(String prompt) {
@@ -547,6 +562,7 @@ public class AcceptanceScriptedProvider implements LlmProvider {
     private boolean isCompactionRequest(String systemPrompt) {
         String normalized = systemPrompt == null ? "" : systemPrompt.toLowerCase(Locale.ROOT);
         return normalized.contains("context compaction agent")
+                || normalized.contains("context compaction component")
                 || normalized.contains("nextactions") && normalized.contains("openrisks");
     }
 
@@ -569,7 +585,7 @@ public class AcceptanceScriptedProvider implements LlmProvider {
                     + "**Risk**\n- These deterministic usage values are acceptance-profile only.";
         }
         if (prompt.contains("[acceptance:text-tool-fallback]")) {
-            return "## Summary\n**Completed**\n- The strict explicit text tool-call fallback executed `list_files`.\n"
+            return "## Summary\n**Completed**\n- The strict explicit text tool-call fallback executed `read_file`.\n"
                     + "**Verification**\n- Ordinary prose remains non-executable; this acceptance-only envelope passed tool selection and schema validation.\n"
                     + "**Risk**\n- Native structured tool calls remain the preferred production protocol.";
         }
@@ -628,8 +644,13 @@ public class AcceptanceScriptedProvider implements LlmProvider {
         }
         if (prompt.contains("[acceptance:evidence]")) {
             return "## Summary\n**Completed**\n- The edit and completion evidence scenario finished.\n"
-                    + "**Verification**\n- A write_file observation and successful run_tests observation produced durable completion evidence.\n"
+                    + "**Verification**\n- A write_file observation and successful npm test shell result produced durable completion evidence.\n"
                     + "**Risk**\n- The package file belongs only to the disposable acceptance project.";
+        }
+        if (prompt.contains("[acceptance:workspace-postcondition]")) {
+            return "## Summary\n**Completed**\n- The acceptance file was written to the isolated workspace.\n"
+                    + "**Verification**\n- Durable workspace evidence recorded the server-observed postcondition hash and byte count.\n"
+                    + "**Risk**\n- The write and its evidence are confined to the disposable acceptance project.";
         }
         return "## Summary\n**Completed**\n- Conversation isolation marker: `" + isolation + "`.\n"
                 + "**Verification**\n- The reply was derived only from messages supplied to this provider invocation; no shared mutable session state exists.\n"

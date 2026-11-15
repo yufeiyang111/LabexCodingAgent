@@ -322,6 +322,7 @@ class AgentSsePublisherDurabilityTest {
         assertEquals(eventCount, persistedContents.size());
         for (int index = 0; index < eventCount; index++) {
             String expectedContent = persistedContents.get((long) index + 1);
+            assertEquals(Integer.toString(index + 1), frameId(frames.getAllValues().get(index)));
             assertTrue(
                     frameData(frames.getAllValues().get(index)).contains("\"content\":\"" + expectedContent + "\""));
         }
@@ -365,6 +366,18 @@ class AgentSsePublisherDurabilityTest {
         return builder.build().stream()
                 .map(item -> String.valueOf(item.getData()))
                 .collect(java.util.stream.Collectors.joining());
+    }
+
+    private String frameId(SseEmitter.SseEventBuilder builder) {
+        return builder.build().stream()
+                .map(item -> item.getData())
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .flatMap(frame -> frame.lines())
+                .filter(line -> line.startsWith("id:"))
+                .map(line -> line.substring(3))
+                .findFirst()
+                .orElse("");
     }
     @Test
     void preservesACallerSuppliedStableIdempotencyKeyForFinalizationBlockers() throws Exception {
