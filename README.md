@@ -195,6 +195,8 @@ Windows 本地开发（命令执行走沙箱）建议安装 WSL2 + Debian；仅�
 
 clone 走 `git http-backend`，地址由面板生成（`GET .../git/clone-url`），内嵌只读短期令牌（默认 1 小时，`LABEX_AGENT_PROJECT_GIT_CLONE_TOKEN_TTL_MINUTES`）。clone 端点挂在根路径 `/git/{projectId}.git`，不在 `/api` 之下——git 客户端不经过前端代理，`SecurityConfig` 对该路径放行，安全性完全由令牌承担。**部署镜像必须包含 `git-http-backend`**，缺失时该端点返回 503 并在日志记 error。
 
+git 是后端的**运行期依赖**：版本库面板（status / stage / commit / log / diff / revert）、Agent 改动的 before/after 快照、background run 的 worktree 与提交，全部通过子进程调用它。`deploy/linux/backend.Dockerfile` 已在运行镜像里安装 git 并设置 `HOME`；`post-deploy-check.sh` 会在发布后进容器验证 `git --version` 与 `git-http-backend` 是否存在，缺失即阻断发布。
+
 「回滚到此提交」不会改写历史：它把工作区恢复到目标树并新增一条 `Revert "..."` 提交，因此回滚本身可以再回滚。工作区有未提交改动时拒绝执行，不覆盖用户正在写的内容。其余可调参数（查询/写入超时、分页大小、状态条目上限、diff 字节上限、clone 对外基地址）见 `labex-agent.project-git.*` 与 `.env.example` 的 `LABEX_AGENT_PROJECT_GIT_*`。
 
 完整环境变量表见 `.env.example` 与 `backend/src/main/resources/application.yml`。

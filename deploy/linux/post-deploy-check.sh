@@ -12,7 +12,8 @@
 #   2. 后端日志出现 Spring 启动完成标志 Started LabexAgentApplication；
 #   3. 匿名接口可访问：GET /api/auth/config 返回统一结果结构（含 code 字段）；
 #   4. 鉴权保护生效：GET /api/student/projects 未携带 token 返回 401 或 403；
-#   5. 静态资源可访问：GET https://<PUBLIC_HOST>/ 返回 200。
+#   5. 静态资源可访问：GET https://<PUBLIC_HOST>/ 返回 200；
+#   6. 容器内 git 可用（版本库面板、改动快照与 clone 的运行期依赖）。
 #
 # 判定依据的选择：
 #   - 后端镜像为 eclipse-temurin:17-jre，不含 curl，因此 API 探针不能进入容器执行；
@@ -132,7 +133,22 @@ check_static_resource() {
   if [ "$code" != "200" ]; then
     fail_with_context "静态资源 $PUBLIC_URL/ 应返回 200，实际 ${code:-连接失败}"
   fi
-  echo "    [5/5] 静态资源 $PUBLIC_URL/ 返回 200"
+  echo "    [5/6] 静态资源 $PUBLIC_URL/ 返回 200"
+}
+
+# 运行期依赖：git 由后端以子进程方式调用（项目版本库、Agent 改动快照、background worktree、
+# git-http-backend）。镜像漏装时接口照样启动、健康检查照样通过，只有用户点开源码管理才报
+# Cannot run program "git"。这里直接在容器里验证，避免同类缺陷再次静默上线。
+check_git_runtime() {
+  local version
+  version="$(compose exec -T backend git --version 2>/dev/null | tr -d "\r" | head -n1 || true)"
+  if [ -z "$version" ]; then
+    fail_with_context "backend 容器内无法执行 git：版本库面板、改动快照与 clone 全部不可用（镜像缺 git）"
+  fi
+  if ! compose exec -T backend sh -c 'test -x "$(git --exec-path)/git-http-backend"' >/dev/null 2>&1; then
+    fail_with_context "backend 容器内缺少 git-http-backend，clone 端点会返回 503（$version）"
+  fi
+  echo "    [6/6] 容器内 git 可用（$version，含 git-http-backend）"
 }
 
 main() {
@@ -144,6 +160,7 @@ main() {
   check_anonymous_endpoint
   check_protected_endpoint
   check_static_resource
+  check_git_runtime
   echo "==> 健康检查全部通过。"
 }
 
