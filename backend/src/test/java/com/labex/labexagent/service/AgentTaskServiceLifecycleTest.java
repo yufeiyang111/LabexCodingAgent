@@ -19,7 +19,6 @@ import com.labex.labexagent.run.AgentRunExecutionLeaseService;
 import com.labex.labexagent.run.ExecutionFence;
 import com.labex.labexagent.run.AgentRunLifecycleService;
 import com.labex.labexagent.run.AgentRunState;
-import com.labex.labexagent.run.BackgroundRunWorktreeService;
 import com.labex.mapper.AgentChangeSetMapper;
 import com.labex.mapper.AgentFileChangeMapper;
 import com.labex.mapper.AgentTaskMapper;
@@ -350,7 +349,7 @@ class AgentTaskServiceLifecycleTest {
                                             AgentRunLifecycleService lifecycle,
                                             AgentRunExecutionLeaseService executionLeases) {
         return new AgentTaskService(taskMapper, changeSetMapper, fileChangeMapper, lifecycle,
-                executionLeases, mock(BackgroundRunWorktreeService.class));
+                executionLeases);
     }
 
     @Test

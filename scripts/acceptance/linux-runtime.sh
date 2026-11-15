@@ -127,7 +127,7 @@ MODEL_A_ID=$(echo "$MODEL_A" | jq -r '.data.configId // .data.id // empty')
 echo "    modelConfigId=$MODEL_A_ID"
 
 STREAM_PAYLOAD=$(jq -nc --arg m "[acceptance:evidence] persist completion evidence" \
-  '{sessionId:("linux-" + (now|tostring)), conversationId:"", mode:"build", message:$m, activePath:"", modelConfigId:"'"$MODEL_A_ID"'", backgroundRun:false}')
+  '{sessionId:("linux-" + (now|tostring)), conversationId:"", mode:"build", message:$m, activePath:"", modelConfigId:"'"$MODEL_A_ID"'"}')
 # timeout 强制截断：SSE DONE 事件后服务端保持连接时 curl 不会自行退出。
 timeout 180 curl -s -X POST "$BASE_URL/student/projects/$PROJECT_A/agent/stream" \
   -H "Authorization: Bearer $TOKEN_A" -H "Content-Type: application/json" \
@@ -194,7 +194,7 @@ echo "    重启后 task 状态=$RESTART_STATUS runMessages=$RESTART_MESSAGES"
 NEW_TASK=$(timeout 180 curl -s -X POST "$BASE_URL/student/projects/$PROJECT_A/agent/stream" \
   -H "Authorization: Bearer $TOKEN_A" -H "Content-Type: application/json" \
   -d "$(jq -nc --arg m "[acceptance:evidence] persist completion evidence" \
-    '{sessionId:("linux-restart-" + (now|tostring)), conversationId:"", mode:"build", message:$m, activePath:"", modelConfigId:"'"$MODEL_A_ID"'", backgroundRun:false}')" 2>&1 || true)
+    '{sessionId:("linux-restart-" + (now|tostring)), conversationId:"", mode:"build", message:$m, activePath:"", modelConfigId:"'"$MODEL_A_ID"'"}')" 2>&1 || true)
 RESTART_TASK_TYPES=$(echo "$NEW_TASK" | jq -r 'select(.type != null) | .type' 2>/dev/null || true)
 echo "$RESTART_TASK_TYPES" | grep -q "RUN_STATE_COMPLETED" \
   && echo "    重启后新任务可正常运行" || echo "    （注意：重启后新任务流未出现终态，请检查日志）"

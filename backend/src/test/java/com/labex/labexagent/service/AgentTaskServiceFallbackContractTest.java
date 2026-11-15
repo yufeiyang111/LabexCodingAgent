@@ -22,6 +22,5 @@ class AgentTaskServiceFallbackContractTest {
         assertFalse(source.contains("LambdaUpdateWrapper<AgentTask> update"));
         assertFalse(source.contains("update.set(AgentTask::getStatus, status)"));
         assertTrue(source.contains("AgentRunExecutionLeaseService executionLeaseService"));
-        assertTrue(source.contains("BackgroundRunWorktreeService backgroundWorktreeService"));
     }
 }

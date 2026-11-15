@@ -15,10 +15,8 @@ import com.labex.labexagent.run.ExecutionFence;
 import com.labex.labexagent.run.AgentRunLifecycleService;
 import com.labex.labexagent.run.AgentRunState;
 import com.labex.labexagent.run.AgentRunTransitionKey;
-import com.labex.labexagent.run.BackgroundRunWorktreeService;
 import com.labex.labexagent.runtime.profile.AgentRuntimeProfile;
 import com.labex.labexagent.projectconfig.AgentRunConfigSnapshotService;
-import com.labex.labexagent.workspace.ProjectWorkspace;
 import com.labex.mapper.AgentChangeSetMapper;
 import com.labex.mapper.AgentFileChangeMapper;
 import com.labex.mapper.AgentTaskMapper;
@@ -41,21 +39,18 @@ public class AgentTaskService {
     private final AgentFileChangeMapper fileChangeMapper;
     private final AgentRunLifecycleService lifecycleService;
     private final AgentRunExecutionLeaseService executionLeaseService;
-    private final BackgroundRunWorktreeService backgroundWorktreeService;
     private AgentRunConfigSnapshotService runConfigSnapshotService;
 
     @Autowired
     public AgentTaskService(AgentTaskMapper taskMapper, AgentChangeSetMapper changeSetMapper,
                             AgentFileChangeMapper fileChangeMapper,
                             AgentRunLifecycleService lifecycleService,
-                            AgentRunExecutionLeaseService executionLeaseService,
-                            BackgroundRunWorktreeService backgroundWorktreeService) {
+                            AgentRunExecutionLeaseService executionLeaseService) {
         this.taskMapper = taskMapper;
         this.changeSetMapper = changeSetMapper;
         this.fileChangeMapper = fileChangeMapper;
         this.lifecycleService = lifecycleService;
         this.executionLeaseService = executionLeaseService;
-        this.backgroundWorktreeService = backgroundWorktreeService;
     }
 
     /**
@@ -71,42 +66,37 @@ public class AgentTaskService {
 
     @Transactional(rollbackFor = Exception.class)
     public AgentTask createTask(Integer studentId, StudentProject project, String conversationId, String sessionId, String mode, String message) {
-        return createTask(studentId, project, conversationId, sessionId, mode, message, false);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public AgentTask createTask(Integer studentId, StudentProject project, String conversationId, String sessionId, String mode, String message, boolean backgroundRun) {
-        return createTask(studentId, project, conversationId, sessionId, mode, message, backgroundRun, LocalDateTime.now());
+        return createTask(studentId, project, conversationId, sessionId, mode, message, LocalDateTime.now());
     }
 
     @Transactional(rollbackFor = Exception.class)
     public AgentTask createTask(Integer studentId, StudentProject project, String conversationId, String sessionId,
-                                String mode, String message, boolean backgroundRun, LocalDateTime submittedAt) {
+                                String mode, String message, LocalDateTime submittedAt) {
         return createTask(studentId, project, conversationId, sessionId, mode, message, null, null,
-                backgroundRun, submittedAt);
+                submittedAt);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public AgentTask createTask(Integer studentId, StudentProject project, String conversationId, String sessionId,
                                 String mode, String message, String activePath, Integer modelConfigId,
-                                boolean backgroundRun, LocalDateTime submittedAt) {
+                                LocalDateTime submittedAt) {
         return createTask(studentId, project, conversationId, sessionId, mode, message, message, activePath,
-                modelConfigId, backgroundRun, submittedAt);
+                modelConfigId, submittedAt);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public AgentTask createTask(Integer studentId, StudentProject project, String conversationId, String sessionId,
                                 String mode, String message, String displayMessage, String activePath,
-                                Integer modelConfigId, boolean backgroundRun, LocalDateTime submittedAt) {
+                                Integer modelConfigId, LocalDateTime submittedAt) {
         return createTask(studentId, project, conversationId, sessionId, mode, message, displayMessage, activePath,
-                modelConfigId, AgentRuntimeProfile.LABEX_LEGACY, backgroundRun, submittedAt);
+                modelConfigId, AgentRuntimeProfile.LABEX_LEGACY, submittedAt);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public AgentTask createTask(Integer studentId, StudentProject project, String conversationId, String sessionId,
                                 String mode, String message, String displayMessage, String activePath,
                                 Integer modelConfigId, AgentRuntimeProfile runtimeProfile,
-                                boolean backgroundRun, LocalDateTime submittedAt) {
+                                LocalDateTime submittedAt) {
         AgentRuntimeProfile effectiveRuntimeProfile = runtimeProfile == null
                 ? AgentRuntimeProfile.LABEX_LEGACY
                 : runtimeProfile;
@@ -153,19 +143,6 @@ public class AgentTaskService {
             }
         }
         this.taskMapper.insert(task);
-        if (backgroundRun) {
-            if (this.backgroundWorktreeService == null) throw new IllegalStateException("background worktree service is unavailable");
-            try {
-                var allocation = this.backgroundWorktreeService.allocate(ProjectWorkspace.paths(project).workspaceRoot(), task.getTaskId());
-                task.setBackgroundBranch(allocation.branch());
-                task.setBackgroundWorktree(allocation.worktree().toString());
-                task.setBackgroundBaseRef(allocation.baseRef());
-                task.setBackgroundCleanupStatus("active");
-                this.taskMapper.updateById(task);
-            } catch (Exception e) {
-                throw new IllegalStateException("background worktree allocation failed", e);
-            }
-        }
         // 快照必须在任务进入 queued 之前落库：同事务内失败会整体回滚，杜绝无快照的 queued 任务。
         this.createPreQueueSnapshot(studentId, project, task);
         this.lifecycleService.initialize(task, payload, "task-" + task.getTaskId() + "-queued");

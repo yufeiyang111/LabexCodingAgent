@@ -60,7 +60,6 @@ import com.labex.labexagent.run.EnvironmentBlockerClassifier;
 import com.labex.labexagent.workspace.WorkspaceLeaseService;
 import com.labex.labexagent.workspace.ProjectCheckoutLeaseService;
 import com.labex.labexagent.workspace.ProjectCheckoutLeaseHeartbeatService;
-import com.labex.labexagent.run.BackgroundRunWorkspaceResolver;
 import com.labex.labexagent.runtime.AgentCancellationRegistry;
 import com.labex.labexagent.runtime.AgentContext;
 import com.labex.labexagent.runtime.AgentContextManager;
@@ -880,7 +879,7 @@ public class AgentLoopEngine {
                 AgentRuntimeProfile taskRuntimeProfile = AgentRuntimeProfile.fromPersisted(conv.getRuntimeProfile());
                 task = this.taskService.createTask(studentId, project, conv.getConversationId(), request.getSessionId(), mode,
                         request.getMessage(), userVisibleMessage, request.getActivePath(), modelConfig.getConfigId(),
-                        taskRuntimeProfile, request.isBackgroundRun(), request.getSubmittedAt());
+                        taskRuntimeProfile, request.getSubmittedAt());
                 if (!request.getAttachmentIds().isEmpty()) {
                     this.requireAttachmentService().bindToTask(studentId, projectId, task.getTaskId(),
                             conv.getConversationId(), request.getAttachmentIds());
@@ -960,7 +959,7 @@ public class AgentLoopEngine {
             // 兄弟子代理的并发写冲突由 diff/change-set 审批流兜底（对齐 OpenCode 共享 worktree 模型）。
             boolean subagentChild = task.getParentTaskId() != null;
             if (this.projectCheckoutLeaseService != null && !subagentChild) {
-                Path checkoutWorkspace = this.checkoutWorkspace(project, task);
+                Path checkoutWorkspace = ProjectWorkspace.paths(project).workspaceRoot();
                 ProjectCheckoutLeaseService.AcquireResult admission = this.projectCheckoutLeaseService.acquire(
                         task.getTaskId(), project.getProjectId(), checkoutWorkspace);
                 if (!admission.acquired()) {
@@ -1010,7 +1009,6 @@ public class AgentLoopEngine {
                 this.projectCheckoutLeaseHeartbeatService.track(checkoutLease, request.getSessionId());
             }
             ctx = AgentContext.create(request.getSessionId(), studentId, project, conv.getConversationId(), task.getTaskId());
-            this.applyBackgroundWorkspace(ctx, project, task);
             ctx.setCancellationToken(cancellationToken);
             ctx.setExecutionFence(executionFence);
             ctx.setModelConfigId(modelConfig.getConfigId());
@@ -2170,14 +2168,6 @@ You are permitted to make file changes, run shell commands, and utilize your ars
                 }
             }
         }
-    }
-
-    private Path checkoutWorkspace(StudentProject project, AgentTask task) {
-        Path projectWorkspace = ProjectWorkspace.paths(project).workspaceRoot();
-        if (task == null || task.getBackgroundWorktree() == null || task.getBackgroundWorktree().isBlank()) {
-            return projectWorkspace;
-        }
-        return BackgroundRunWorkspaceResolver.resolve(projectWorkspace, task.getBackgroundWorktree());
     }
 
     private void stopForEnvironmentBlocker(AgentSsePublisher sse, AgentConversation conv, AgentTask task,
@@ -5730,12 +5720,6 @@ You are permitted to make file changes, run shell commands, and utilize your ars
 
     private String finalResponseSummary(String visibleLanguage) {
         return this.localText(visibleLanguage, "已生成最终回答", "Generated final response");
-    }
-
-    private void applyBackgroundWorkspace(AgentContext context, StudentProject project, AgentTask task) {
-        if (task == null || task.getBackgroundWorktree() == null || task.getBackgroundWorktree().isBlank()) return;
-        context.setWorkspaceRoot(BackgroundRunWorkspaceResolver.resolve(
-                ProjectWorkspace.paths(project).workspaceRoot(), task.getBackgroundWorktree()));
     }
 
     private String buildModePolicy(String mode) {

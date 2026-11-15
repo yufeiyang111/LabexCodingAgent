@@ -23,7 +23,6 @@ public class AgentStreamHttpRequest {
     private String displayMessage;
     private String activePath;
     private Integer modelConfigId;
-    private boolean backgroundRun;
     private LocalDateTime submittedAt;
 
     /**
@@ -46,7 +45,6 @@ public class AgentStreamHttpRequest {
         internal.setDisplayMessage(this.displayMessage);
         internal.setActivePath(this.activePath);
         internal.setModelConfigId(this.modelConfigId);
-        internal.setBackgroundRun(this.backgroundRun);
         internal.setSubmittedAt(this.submittedAt);
         return internal;
     }
@@ -81,10 +79,6 @@ public class AgentStreamHttpRequest {
 
     public Integer getModelConfigId() {
         return this.modelConfigId;
-    }
-
-    public boolean isBackgroundRun() {
-        return this.backgroundRun;
     }
 
     public LocalDateTime getSubmittedAt() {
@@ -123,10 +117,6 @@ public class AgentStreamHttpRequest {
 
     public void setModelConfigId(Integer modelConfigId) {
         this.modelConfigId = modelConfigId;
-    }
-
-    public void setBackgroundRun(boolean backgroundRun) {
-        this.backgroundRun = backgroundRun;
     }
 
     public void setSubmittedAt(LocalDateTime submittedAt) {

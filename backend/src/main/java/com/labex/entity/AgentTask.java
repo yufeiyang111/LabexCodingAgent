@@ -57,14 +57,6 @@ public class AgentTask {
     private LocalDateTime executionLeaseExpiresAt;
     @TableField(value="execution_heartbeat_at")
     private LocalDateTime executionHeartbeatAt;
-    @TableField(value="background_branch")
-    private String backgroundBranch;
-    @TableField(value="background_worktree")
-    private String backgroundWorktree;
-    @TableField(value="background_base_ref")
-    private String backgroundBaseRef;
-    @TableField(value="background_cleanup_status")
-    private String backgroundCleanupStatus;
     @TableField(value="submitted_at")
     private LocalDateTime submittedAt;
     @TableField(value="started_at")
@@ -180,22 +172,6 @@ public class AgentTask {
 
     public LocalDateTime getExecutionHeartbeatAt() {
         return this.executionHeartbeatAt;
-    }
-
-    public String getBackgroundBranch() {
-        return this.backgroundBranch;
-    }
-
-    public String getBackgroundWorktree() {
-        return this.backgroundWorktree;
-    }
-
-    public String getBackgroundBaseRef() {
-        return this.backgroundBaseRef;
-    }
-
-    public String getBackgroundCleanupStatus() {
-        return this.backgroundCleanupStatus;
     }
 
     public LocalDateTime getSubmittedAt() {
@@ -320,22 +296,6 @@ public class AgentTask {
 
     public void setExecutionHeartbeatAt(LocalDateTime executionHeartbeatAt) {
         this.executionHeartbeatAt = executionHeartbeatAt;
-    }
-
-    public void setBackgroundBranch(String backgroundBranch) {
-        this.backgroundBranch = backgroundBranch;
-    }
-
-    public void setBackgroundWorktree(String backgroundWorktree) {
-        this.backgroundWorktree = backgroundWorktree;
-    }
-
-    public void setBackgroundBaseRef(String backgroundBaseRef) {
-        this.backgroundBaseRef = backgroundBaseRef;
-    }
-
-    public void setBackgroundCleanupStatus(String backgroundCleanupStatus) {
-        this.backgroundCleanupStatus = backgroundCleanupStatus;
     }
 
     public void setSubmittedAt(LocalDateTime submittedAt) {

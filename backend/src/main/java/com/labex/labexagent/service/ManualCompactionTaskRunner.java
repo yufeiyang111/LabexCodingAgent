@@ -63,7 +63,7 @@ public class ManualCompactionTaskRunner {
     public AgentTask start(Integer studentId, Integer projectId, String conversationId, Integer modelConfigId) {
         StudentProject project = projects.getOwnedProject(studentId, projectId);
         AgentTask task = tasks.createTask(studentId, project, conversationId, "compact-" + UUID.randomUUID(),
-                "compact", "Manual context compaction", false);
+                "compact", "Manual context compaction");
         executor.execute(() -> run(studentId, projectId, conversationId, modelConfigId, task));
         return task;
     }

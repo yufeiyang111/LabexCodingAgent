@@ -438,7 +438,7 @@ function ConvertFrom-AgentSse {
 }
 
 function Invoke-AgentStream {
-    param([string]$Message, [string]$ConversationId = '', [switch]$BackgroundRun)
+    param([string]$Message, [string]$ConversationId = '')
     $payload = [ordered]@{
         sessionId = [Guid]::NewGuid().ToString()
         conversationId = $ConversationId
@@ -446,7 +446,6 @@ function Invoke-AgentStream {
         message = $Message
         activePath = ''
         modelConfigId = $script:configId
-        backgroundRun = [bool]$BackgroundRun
     }
     $response = Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/student/projects/$projectId/agent/stream" -Method Post -Headers (Get-Headers) -ContentType 'application/json' -Body ($payload | ConvertTo-Json -Compress) -TimeoutSec $TimeoutSeconds
     return ConvertFrom-AgentSse -Text $response.Content
@@ -1472,7 +1471,7 @@ WHERE run_event.task_id = $completionTaskId
     $holderSessionId = [Guid]::NewGuid().ToString()
     $jobPayload = @{
         sessionId = $holderSessionId; conversationId = ''; mode = 'build'
-        message = '[acceptance:checkout-hold] hold checkout'; activePath = ''; modelConfigId = $configId; backgroundRun = $false
+        message = '[acceptance:checkout-hold] hold checkout'; activePath = ''; modelConfigId = $configId
     } | ConvertTo-Json -Compress
     $jobHeaders = Get-Headers
     $jobUri = "$baseUrl/student/projects/$projectId/agent/stream"
@@ -1524,7 +1523,7 @@ WHERE run_event.task_id = $completionTaskId
     $cancelSessionId = [Guid]::NewGuid().ToString()
     $cancelPayload = @{
         sessionId = $cancelSessionId; conversationId = ''; mode = 'build'
-        message = '[acceptance:checkout-hold] cancel active run'; activePath = ''; modelConfigId = $configId; backgroundRun = $false
+        message = '[acceptance:checkout-hold] cancel active run'; activePath = ''; modelConfigId = $configId
     } | ConvertTo-Json -Compress
     $cancelJob = Start-Job -ScriptBlock {
         param($Uri, $Headers, $Body, $Timeout)

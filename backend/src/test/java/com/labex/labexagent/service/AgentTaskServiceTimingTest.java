@@ -14,7 +14,6 @@ import com.labex.entity.StudentProject;
 import com.labex.mapper.AgentChangeSetMapper;
 import com.labex.mapper.AgentFileChangeMapper;
 import com.labex.mapper.AgentTaskMapper;
-import com.labex.labexagent.run.BackgroundRunWorktreeService;
 import com.labex.labexagent.run.AgentRunLifecycleService;
 import com.labex.labexagent.run.AgentRunExecutionLeaseService;
 import java.time.LocalDateTime;
@@ -34,7 +33,7 @@ class AgentTaskServiceTimingTest {
         project.setProjectId(12);
         LocalDateTime submittedAt = LocalDateTime.of(2026, 7, 18, 10, 0, 0, 123_000_000);
 
-        AgentTask task = service.createTask(7, project, "conversation-1", "session-1", "agent", "Inspect timing", false, submittedAt);
+        AgentTask task = service.createTask(7, project, "conversation-1", "session-1", "agent", "Inspect timing", submittedAt);
 
         assertEquals(submittedAt, task.getSubmittedAt());
         assertNull(task.getStartedAt());
@@ -94,7 +93,6 @@ class AgentTaskServiceTimingTest {
                                             AgentChangeSetMapper changeSetMapper,
                                             AgentFileChangeMapper fileChangeMapper) {
         return new AgentTaskService(taskMapper, changeSetMapper, fileChangeMapper,
-                mock(AgentRunLifecycleService.class), mock(AgentRunExecutionLeaseService.class),
-                mock(BackgroundRunWorktreeService.class));
+                mock(AgentRunLifecycleService.class), mock(AgentRunExecutionLeaseService.class));
     }
 }

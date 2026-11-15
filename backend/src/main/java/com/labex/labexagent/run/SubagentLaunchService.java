@@ -129,7 +129,6 @@ public class SubagentLaunchService {
                 + (spec.description() == null || spec.description().isBlank()
                         ? ToolSupportLimit.limit(spec.prompt()) : spec.description()));
         request.setModelConfigId(spec.modelConfigId());
-        request.setBackgroundRun(false);
         request.setSubagentRowId(row.getSubagentId());
 
         try {

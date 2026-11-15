@@ -63,7 +63,7 @@ class StudentAgentControllerStreamSecurityTest {
     }
 
     @Test
-    void publicStreamBodyCannotInjectRecoveryFields() {
+    void publicStreamBodyRejectsFieldsOutsideTheSupportedProtocol() {
         assertThatThrownBy(() -> APP_STYLE_JSON.readValue("""
                 {"sessionId":"session-1","message":"hello","resumeTaskId":71}
                 """, AgentStreamHttpRequest.class))
@@ -72,6 +72,13 @@ class StudentAgentControllerStreamSecurityTest {
                 {"sessionId":"session-1","message":"hello","resumeInteractionId":"interaction-71"}
                 """, AgentStreamHttpRequest.class))
                 .isInstanceOf(JsonProcessingException.class);
+        // backgroundRun 随后台运行方案一起移除：旧客户端带上它必须被明确拒绝，而不是静默忽略后
+        // 当成普通前台任务执行（那会让人以为隔离运行生效了）。
+        assertThatThrownBy(() -> APP_STYLE_JSON.readValue("""
+                {"sessionId":"session-1","message":"hello","backgroundRun":true}
+                """, AgentStreamHttpRequest.class))
+                .isInstanceOf(JsonProcessingException.class)
+                .hasMessageContaining("backgroundRun");
     }
 
     @Test
@@ -104,7 +111,7 @@ class StudentAgentControllerStreamSecurityTest {
                         .content("""
                                 {"sessionId":"session-1","conversationId":"conversation-1","mode":"agent",
                                  "message":"hello","displayMessage":"hello","activePath":"README.md",
-                                 "modelConfigId":19,"backgroundRun":false,"submittedAt":"2026-08-11T10:00:00"}
+                                 "modelConfigId":19,"submittedAt":"2026-08-11T10:00:00"}
                                 """))
                 .andExpect(status().is2xxSuccessful());
 

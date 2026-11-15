@@ -36,7 +36,7 @@ class ManualCompactionTaskRunnerTest {
         task.setSessionId("compact-session");
         task.setStatus("queued");
         when(projects.getOwnedProject(7, 3)).thenReturn(project);
-        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any(), eq(false)))
+        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any()))
                 .thenReturn(task);
         when(tasks.getOwnedTask(7, 3, 44L)).thenReturn(task);
         AgentRunExecutionLeaseService.ExecutionLease lease = new AgentRunExecutionLeaseService.ExecutionLease(
@@ -86,7 +86,7 @@ class ManualCompactionTaskRunnerTest {
         cancelled.setTaskId(45L);
         cancelled.setStatus("cancelled");
         when(projects.getOwnedProject(7, 3)).thenReturn(project);
-        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any(), eq(false)))
+        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any()))
                 .thenReturn(task);
         when(tasks.getOwnedTask(7, 3, 45L)).thenReturn(cancelled);
         ExecutorService executor = mock(ExecutorService.class);
@@ -119,7 +119,7 @@ class ManualCompactionTaskRunnerTest {
         task.setSessionId("compact-owned-session");
         task.setStatus("queued");
         when(projects.getOwnedProject(7, 3)).thenReturn(project);
-        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any(), eq(false)))
+        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any()))
                 .thenReturn(task);
         when(tasks.getOwnedTask(7, 3, 46L)).thenReturn(task);
         when(leases.acquire(46L)).thenReturn(null);
@@ -153,7 +153,7 @@ class ManualCompactionTaskRunnerTest {
         task.setSessionId("compact-shared-session");
         task.setStatus("queued");
         when(projects.getOwnedProject(7, 3)).thenReturn(project);
-        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any(), eq(false)))
+        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any()))
                 .thenReturn(task);
         when(tasks.getOwnedTask(7, 3, 47L)).thenReturn(task);
         when(leases.acquire(47L)).thenReturn(null);
@@ -189,7 +189,7 @@ class ManualCompactionTaskRunnerTest {
         task.setSessionId("compact-commit-session");
         task.setStatus("queued");
         when(projects.getOwnedProject(7, 3)).thenReturn(project);
-        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any(), eq(false)))
+        when(tasks.createTask(eq(7), eq(project), eq("conversation"), any(), eq("compact"), any()))
                 .thenReturn(task);
         when(tasks.getOwnedTask(7, 3, 48L)).thenReturn(task);
         AgentRunExecutionLeaseService.ExecutionLease lease = new AgentRunExecutionLeaseService.ExecutionLease(

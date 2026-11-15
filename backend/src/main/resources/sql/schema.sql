@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS t_agent_task (
     execution_owner VARCHAR(128) DEFAULT NULL,
     execution_lease_expires_at DATETIME(3) DEFAULT NULL,
     execution_heartbeat_at DATETIME(3) DEFAULT NULL,
+    -- background_* 四列是已移除的后台运行方案遗留；保留列以免破坏既有数据，应用不再读写。
     background_branch VARCHAR(160) DEFAULT NULL,
     background_worktree VARCHAR(2048) DEFAULT NULL,
     background_base_ref VARCHAR(128) DEFAULT NULL,

@@ -27,7 +27,6 @@ import com.labex.mapper.AgentFileChangeMapper;
 import com.labex.mapper.AgentTaskMapper;
 import com.labex.labexagent.projectconfig.AgentEffectiveProjectConfigService;
 import com.labex.labexagent.projectconfig.AgentRunConfigSnapshotService;
-import com.labex.labexagent.run.BackgroundRunWorktreeService;
 import com.labex.labexagent.run.AgentRunLifecycleService;
 import com.labex.labexagent.run.AgentRunExecutionLeaseService;
 import com.labex.labexagent.runtime.profile.AgentRuntimeProfile;
@@ -72,7 +71,7 @@ class AgentTaskServiceTest {
 
         AgentTask task = service.createTask(7, project, "conversation", "session", "build",
                 "Expanded provider review prompt", "/review src/App.vue", "src/App.vue", 17,
-                false, submittedAt);
+                submittedAt);
 
         Map<?, ?> payload = new Gson().fromJson(task.getRequestPayload(), Map.class);
         assertEquals("Expanded provider review prompt", payload.get("message"));
@@ -168,7 +167,7 @@ class AgentTaskServiceTest {
                 .thenReturn(outcome);
         AgentTaskService service = new AgentTaskService(
                 mock(AgentTaskMapper.class), mock(AgentChangeSetMapper.class), mock(AgentFileChangeMapper.class),
-                lifecycle, executionLeases, mock(BackgroundRunWorktreeService.class));
+                lifecycle, executionLeases);
 
         AgentRunLifecycleService.InteractionClaimOutcome result =
                 service.claimResolvedInteractionDispatch(7, 12, 72L, "interaction-72", "Resuming", "Ready");
@@ -199,7 +198,7 @@ class AgentTaskServiceTest {
         project.setProjectId(3);
 
         service.createTask(7, project, "conversation", "session", "build",
-                "message", "display", "src/App.vue", 17, false, LocalDateTime.now());
+                "message", "display", "src/App.vue", 17, LocalDateTime.now());
 
         InOrder order = inOrder(snapshotService, lifecycle);
         order.verify(snapshotService).createForNewTask(eq(7), eq(project), eq(71L), eq(17), eq("build"));
@@ -221,7 +220,7 @@ class AgentTaskServiceTest {
 
         assertThrows(AgentEffectiveProjectConfigService.EffectiveConfigException.class,
                 () -> service.createTask(7, project, "conversation", "session", "build",
-                        "message", "display", "src/App.vue", 17, false, LocalDateTime.now()));
+                        "message", "display", "src/App.vue", 17, LocalDateTime.now()));
         verify(lifecycle, never()).initialize(any(AgentTask.class), any(), any());
     }
 
@@ -229,8 +228,7 @@ class AgentTaskServiceTest {
                                             AgentChangeSetMapper changeSetMapper,
                                             AgentFileChangeMapper fileChangeMapper) {
         return new AgentTaskService(taskMapper, changeSetMapper, fileChangeMapper,
-                mock(AgentRunLifecycleService.class), mock(AgentRunExecutionLeaseService.class),
-                mock(BackgroundRunWorktreeService.class));
+                mock(AgentRunLifecycleService.class), mock(AgentRunExecutionLeaseService.class));
     }
 
     private AgentTaskService newTaskService(AgentTaskMapper taskMapper,
@@ -238,8 +236,7 @@ class AgentTaskServiceTest {
                                             AgentFileChangeMapper fileChangeMapper,
                                             AgentRunLifecycleService lifecycle) {
         return new AgentTaskService(taskMapper, changeSetMapper, fileChangeMapper,
-                lifecycle, mock(AgentRunExecutionLeaseService.class),
-                mock(BackgroundRunWorktreeService.class));
+                lifecycle, mock(AgentRunExecutionLeaseService.class));
     }
 
     @Test
@@ -252,7 +249,7 @@ class AgentTaskServiceTest {
 
         AgentTask task = service.createTask(7, project, "conversation", "session", "build",
                 "message", "display", "src/App.vue", 17, AgentRuntimeProfile.LABEX_NATIVE,
-                false, LocalDateTime.of(2026, 8, 16, 10, 30));
+                LocalDateTime.of(2026, 8, 16, 10, 30));
 
         Map<?, ?> payload = new Gson().fromJson(task.getRequestPayload(), Map.class);
         assertEquals("labex-native", task.getRuntimeProfile());

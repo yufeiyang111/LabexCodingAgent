@@ -66,9 +66,6 @@ public class AgentWorkspaceAdmissionScheduler {
         StudentProject project = studentProjectService.getOwnedProject(task.getStudentId(), task.getProjectId());
         if (project == null) return false;
         Path workspace = ProjectWorkspace.paths(project).workspaceRoot();
-        if (task.getBackgroundWorktree() != null && !task.getBackgroundWorktree().isBlank()) {
-            workspace = BackgroundRunWorkspaceResolver.resolve(workspace, task.getBackgroundWorktree());
-        }
         if (!checkoutLeaseService.isAvailable(task.getProjectId(), workspace)) return false;
         AgentRunLifecycleService.DispatchClaim claim = lifecycleService.claimDispatch(
                 task.getTaskId(),

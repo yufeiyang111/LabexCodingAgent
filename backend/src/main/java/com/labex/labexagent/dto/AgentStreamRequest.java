@@ -39,7 +39,6 @@ public class AgentStreamRequest {
      */
     @JsonIgnore
     private String resumeNote;
-    private boolean backgroundRun;
     private LocalDateTime submittedAt;
 
     public String getSessionId() {
@@ -148,10 +147,6 @@ public class AgentStreamRequest {
         this.subagentRowId = subagentRowId;
     }
 
-    public boolean isBackgroundRun() {
-        return this.backgroundRun;
-    }
-
     public LocalDateTime getSubmittedAt() {
         return this.submittedAt;
     }
@@ -168,10 +163,6 @@ public class AgentStreamRequest {
     @JsonIgnore
     public void setResumeTaskId(Long resumeTaskId) {
         this.resumeTaskId = resumeTaskId;
-    }
-
-    public void setBackgroundRun(boolean backgroundRun) {
-        this.backgroundRun = backgroundRun;
     }
 
     public void setSubmittedAt(LocalDateTime submittedAt) {
