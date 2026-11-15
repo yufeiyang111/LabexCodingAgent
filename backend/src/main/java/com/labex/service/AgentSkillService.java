@@ -18,12 +18,24 @@ import org.springframework.stereotype.Service;
 @Service
 public class AgentSkillService extends ServiceImpl<AgentSkillMapper, AgentSkill> {
     private static final int MAX_SKILL_CONTENT = 30000;
+    /** {@link #listByStudent} 需要排除的列名（与 {@code @TableField("content")} 一致）。 */
+    private static final String CONTENT_COLUMN = "content";
     /** 注入提示词的技能条数上限；超出会让目录本身变成噪声。 */
     private static final int MAX_CATALOG_ENTRIES = 12;
     private static final int MAX_SIBLING_FILES = 20;
 
+    /**
+     * 列表查询：不取 {@code content} 列。
+     *
+     * <p>技能正文单条最长 30000 字符，19 条技能实测 23 万字节 —— 而这个接口只用来渲染
+     * 「标题 / key / 描述 / 启用状态」四项，正文一个字都不显示。正文改为编辑时按 id 单独取
+     * （{@link #getOwned}），首屏因此少下载两个数量级的数据。
+     *
+     * <p>同时排除 MySQL 侧的传输：{@code select(...)} 让这条 SQL 根本不查 content 列。
+     */
     public List<AgentSkill> listByStudent(Integer studentId) {
         return this.list(new LambdaQueryWrapper<AgentSkill>()
+                .select(AgentSkill.class, info -> !CONTENT_COLUMN.equals(info.getColumn()))
                 .eq(AgentSkill::getStudentId, studentId)
                 .eq(AgentSkill::getStatus, 1)
                 .orderByDesc(AgentSkill::getIsEnabled)

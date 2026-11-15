@@ -1,4 +1,5 @@
-﻿import { ref } from 'vue'
+import { ref } from 'vue'
+import { PREFETCH_KEYS, takePrefetched } from './workspacePrefetchCache.js'
 
 const DEFAULT_MAX_SKILL_FILES = 50
 const DEFAULT_MAX_SKILL_FILE_BYTES = 1024 * 1024
@@ -95,6 +96,8 @@ export function useAgentExtensions(options) {
   const projectSkillState = ref('loading')
   const editingSkillId = ref(null)
   const editingMcpId = ref(null)
+  // 正文按 id 单独拉取时的状态：表单要等它回来才能显示内容。
+  const skillContentLoading = ref(false)
   const skillForm = ref(emptySkillForm())
   const mcpForm = ref(emptyMcpForm())
   let loadGeneration = 0
@@ -123,7 +126,10 @@ export function useAgentExtensions(options) {
     }
     projectSkillState.value = 'loading'
     try {
-      const response = await api.getSkillCatalog(projectId)
+      const response = await takePrefetched(
+        PREFETCH_KEYS.skillCatalog(projectId),
+        () => api.getSkillCatalog(projectId)
+      )
       projectSkills.value = (response?.data || []).filter(entry => entry?.source === 'project')
       projectSkillState.value = 'ready'
       return true
@@ -138,7 +144,10 @@ export function useAgentExtensions(options) {
     const generation = ++loadGeneration
     extensionLoading.value = true
     try {
-      const [skillsResponse, mcpResponse] = await Promise.all([api.listSkills(), api.listMcpServers()])
+      const [skillsResponse, mcpResponse] = await Promise.all([
+        takePrefetched(PREFETCH_KEYS.skills(), () => api.listSkills()),
+        takePrefetched(PREFETCH_KEYS.mcpServers(), () => api.listMcpServers())
+      ])
       if (generation !== loadGeneration) return false
       agentSkills.value = skillsResponse?.data || []
       mcpServers.value = mcpResponse?.data || []
@@ -157,14 +166,40 @@ export function useAgentExtensions(options) {
     skillForm.value = emptySkillForm()
   }
 
-  function editSkill(skill) {
+  /**
+   * 打开编辑表单。
+   *
+   * 列表接口不返回正文（19 条技能实测 23 万字节，而列表只用标题/key/描述），
+   * 所以这里必须按 id 单独取。取不到就退回空正文并明确报错 ——
+   * 绝不能用空串静默覆盖，否则用户点一下「编辑」再保存就把技能内容清空了。
+   */
+  async function editSkill(skill) {
     editingSkillId.value = skill.skillId
     skillForm.value = {
       title: skill.title || '',
       skillKey: skill.skillKey || '',
       description: skill.description || '',
-      content: skill.content || '',
+      content: '',
       isEnabled: skill.isEnabled === 1
+    }
+    if (typeof api.getSkill !== 'function') {
+      // 兼容后端尚未提供该接口的部署：正文拿不到时不允许编辑，避免保存成空内容。
+      notify.warning('当前后端未提供技能正文接口，无法编辑')
+      return false
+    }
+    skillContentLoading.value = true
+    try {
+      const response = await api.getSkill(skill.skillId)
+      const loaded = response?.data || {}
+      // 用户可能在等待期间切到了另一条技能，此时不能再回填。
+      if (editingSkillId.value !== skill.skillId) return false
+      skillForm.value.content = loaded.content || ''
+      return true
+    } catch (error) {
+      if (editingSkillId.value === skill.skillId) notify.error(errorMessage(error, '技能正文加载失败'))
+      return false
+    } finally {
+      if (editingSkillId.value === skill.skillId) skillContentLoading.value = false
     }
   }
 
@@ -390,6 +425,7 @@ export function useAgentExtensions(options) {
     projectSkillState,
     editingSkillId,
     editingMcpId,
+    skillContentLoading,
     skillForm,
     mcpForm,
     loadAgentExtensions,

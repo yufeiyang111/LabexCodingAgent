@@ -431,6 +431,10 @@ export const agentExtensionApi = {
   getSkillCatalog(projectId) {
     return request.get('/student/agent/extensions/skills/catalog', { params: { projectId } })
   },
+  /** 单条技能正文：列表接口不返回 content，编辑时按 id 取。 */
+  getSkill(skillId) {
+    return request.get('/student/agent/extensions/skills/' + skillId)
+  },
   createSkill(data) {
     return request.post('/student/agent/extensions/skills', data)
   },

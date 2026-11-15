@@ -42,6 +42,21 @@ public class AgentExtensionController {
     }
 
     /**
+     * 单条技能正文，供编辑表单按需加载。
+     *
+     * <p>列表接口为了首屏体积不返回 {@code content}（19 条技能实测 23 万字节，而列表只用
+     * 标题/key/描述）。用户点「编辑」时才走这里取正文，每次只下载一条。
+     */
+    @GetMapping("/skills/{skillId}")
+    public Result<AgentSkill> getSkill(@PathVariable Integer skillId, Authentication auth) {
+        AgentSkill skill = skillService.getOwned(getStudentId(auth), skillId);
+        if (skill == null) {
+            return Result.error("Skill not found");
+        }
+        return Result.success(skill);
+    }
+
+    /**
      * 合并视图：该项目工作区 {@code .skill/} 下的项目级 Skill + 该账号的用户级 Skill。
      *
      * <p>与 {@code /skills} 的区别：那个只返回用户级（可增删改的数据库记录），这里额外暴露
