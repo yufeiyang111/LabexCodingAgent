@@ -1,80 +1,157 @@
 <template>
   <div class="ws-sidebar-panel cp-panel">
     <div class="cp-header">
-      <div class="cp-header-title">
-        <span class="icon">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        </span>
-        <span>会话历史</span>
-      </div>
-      <button class="cp-new-btn" type="button" title="新建会话" @click="$emit('create')">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        <span>新建</span>
+      <span class="cp-header-title">会话</span>
+      <button class="cp-icon-btn" type="button" title="新建会话" aria-label="新建会话" @click="$emit('create')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
       </button>
     </div>
 
-    <div class="cp-list">
+    <div class="cp-list" role="list" @scroll="closeMenu">
       <div
-        v-for="conversation in conversations"
+        v-for="conversation in visibleConversations"
         :key="conversation.conversationId"
         class="cp-item"
-        :class="{ active: currentConversationId === conversation.conversationId }"
+        role="listitem"
+        :class="{ active: currentConversationId === conversation.conversationId, 'menu-open': menuOpenId === conversation.conversationId }"
+        :title="conversation.title || '新对话'"
         @click="$emit('select', conversation)"
       >
-        <div class="cp-item-indicator" v-if="currentConversationId === conversation.conversationId"></div>
-        <div class="cp-item-main">
-          <span class="cp-item-title">{{ conversation.title || '新对话' }}</span>
-          <span class="cp-item-time">{{ formatTime(conversation.createTime) }}</span>
-        </div>
-        <div class="cp-item-actions">
-          <button class="cp-act-btn" type="button" title="从此会话创建分支" @click.stop="$emit('fork', conversation)">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
-          </button>
-          <button class="cp-act-btn" type="button" title="压缩上下文" @click.stop="$emit('compact', conversation)">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/></svg>
-          </button>
-          <button class="cp-act-btn danger" type="button" title="删除会话" @click.stop="$emit('delete', conversation)">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-      </div>
-      <div v-if="conversations.length === 0" class="cp-empty">
-        <span class="icon" style="color: #a1a1aa; margin-bottom: 4px;">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="cp-item-lead" aria-hidden="true">
+          <span v-if="runningConversationId === conversation.conversationId" class="cp-spinner"></span>
         </span>
-        <span>暂无历史会话</span>
+        <span class="cp-item-title">{{ conversation.title || '新对话' }}</span>
+        <span class="cp-item-time" :title="formatFullTime(conversationActivityTime(conversation))">
+          {{ formatRelativeTime(conversationActivityTime(conversation), now) }}
+        </span>
+        <button
+          class="cp-more-btn"
+          type="button"
+          title="更多操作"
+          aria-label="更多操作"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpenId === conversation.conversationId"
+          @click.stop="toggleMenu(conversation, $event)"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        </button>
+
+        <Teleport to="body">
+          <div
+            v-if="menuOpenId === conversation.conversationId"
+            class="cp-menu"
+            role="menu"
+            :style="menuStyle"
+            @click.capture="closeMenu"
+          >
+            <button class="cp-menu-item" type="button" role="menuitem" @click.stop="$emit('fork', conversation)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+              <span>创建分支</span>
+            </button>
+            <button class="cp-menu-item" type="button" role="menuitem" @click.stop="$emit('compact', conversation)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/></svg>
+              <span>压缩上下文</span>
+            </button>
+            <button class="cp-menu-item danger" type="button" role="menuitem" @click.stop="$emit('delete', conversation)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              <span>删除会话</span>
+            </button>
+          </div>
+        </Teleport>
       </div>
+
+      <button v-if="hiddenCount > 0" class="cp-expand-btn" type="button" @click="expanded = true">
+        展开其余 {{ hiddenCount }} 个会话
+      </button>
+      <button v-else-if="expanded && conversations.length > CONVERSATION_LIST_VISIBLE_LIMIT" class="cp-expand-btn" type="button" @click="expanded = false">
+        收起
+      </button>
+
+      <div v-if="conversations.length === 0" class="cp-empty">暂无历史会话</div>
     </div>
   </div>
 </template>
 
 <script setup>
-defineProps({
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  CONVERSATION_LIST_VISIBLE_LIMIT,
+  conversationActivityTime,
+  formatFullTime,
+  formatRelativeTime,
+  selectVisibleConversations
+} from '@/constants/conversationList.js'
+
+const props = defineProps({
   conversations: { type: Array, default: () => [] },
-  currentConversationId: { type: [String, Number], default: null }
+  currentConversationId: { type: [String, Number], default: null },
+  runningConversationId: { type: [String, Number], default: null }
 })
 defineEmits(['select', 'fork', 'compact', 'delete', 'create'])
 
-function formatTime(isoStr) {
-  if (!isoStr) return ''
-  try {
-    const d = new Date(isoStr)
-    if (isNaN(d.getTime())) return isoStr.substring(0, 16).replace('T', ' ')
-    const now = new Date()
-    const isToday = d.toDateString() === now.toDateString()
-    const hours = String(d.getHours()).padStart(2, '0')
-    const minutes = String(d.getMinutes()).padStart(2, '0')
-    if (isToday) return `今天 ${hours}:${minutes}`
-    const yesterday = new Date(now)
-    yesterday.setDate(now.getDate() - 1)
-    if (d.toDateString() === yesterday.toDateString()) return `昨天 ${hours}:${minutes}`
-    const month = d.getMonth() + 1
-    const date = d.getDate()
-    return `${month}月${date}日 ${hours}:${minutes}`
-  } catch {
-    return isoStr.substring(0, 16).replace('T', ' ')
+const MENU_WIDTH = 148
+const MENU_HEIGHT = 112
+const MENU_GAP = 4
+const CLOCK_TICK_MS = 60 * 1000
+
+const expanded = ref(false)
+const menuOpenId = ref(null)
+const menuStyle = ref({})
+// 相对时间每分钟刷新一次
+const now = ref(new Date())
+let clockTimer = null
+
+const listState = computed(() => selectVisibleConversations(props.conversations, {
+  limit: CONVERSATION_LIST_VISIBLE_LIMIT,
+  expanded: expanded.value,
+  activeId: props.currentConversationId
+}))
+const visibleConversations = computed(() => listState.value.visible)
+const hiddenCount = computed(() => listState.value.hiddenCount)
+
+function toggleMenu(conversation, event) {
+  if (menuOpenId.value === conversation.conversationId) {
+    closeMenu()
+    return
   }
+  // 菜单 teleport 到 body，用 fixed 定位，避免被列表的滚动容器裁切
+  const rect = event.currentTarget.getBoundingClientRect()
+  const openUp = rect.bottom + MENU_GAP + MENU_HEIGHT > window.innerHeight
+  menuStyle.value = {
+    left: `${Math.max(MENU_GAP, rect.right - MENU_WIDTH)}px`,
+    top: openUp ? `${rect.top - MENU_GAP - MENU_HEIGHT}px` : `${rect.bottom + MENU_GAP}px`,
+    width: `${MENU_WIDTH}px`
+  }
+  menuOpenId.value = conversation.conversationId
 }
+
+function closeMenu() {
+  menuOpenId.value = null
+}
+
+function onDocumentPointerDown(event) {
+  if (menuOpenId.value == null) return
+  if (event.target.closest?.('.cp-menu, .cp-more-btn')) return
+  closeMenu()
+}
+
+function onKeydown(event) {
+  if (event.key === 'Escape') closeMenu()
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  document.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', closeMenu)
+  clockTimer = setInterval(() => { now.value = new Date() }, CLOCK_TICK_MS)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', closeMenu)
+  clearInterval(clockTimer)
+})
 </script>
 
 <style scoped>
@@ -92,212 +169,249 @@ function formatTime(isoStr) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border-light, #e4e4e7);
-  background: var(--bg-sidebar, #ffffff);
+  padding: 12px 10px 6px 14px;
   flex-shrink: 0;
 }
 
 .cp-header-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-secondary, #3f3f46);
-  letter-spacing: 0.2px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted, #71717a);
 }
 
-.cp-new-btn {
+.cp-icon-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
-  border: 1px solid var(--border-medium, #d4d4d8);
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
   border-radius: 6px;
-  background: var(--bg-app, #ffffff);
-  color: var(--text-primary, #09090b);
-  font-size: 11px;
-  font-weight: 500;
+  background: transparent;
+  color: var(--text-secondary, #3f3f46);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
-.cp-new-btn:hover {
-  background: var(--text-primary, #09090b);
-  color: #ffffff;
-  border-color: var(--text-primary, #09090b);
+.cp-icon-btn:hover {
+  background: var(--bg-hover, #f4f4f5);
+  color: var(--text-primary, #09090b);
 }
 
 .cp-list {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 8px;
+  padding: 2px 8px 12px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .cp-item {
-  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: 6px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 8px 0 6px;
+  border-radius: 8px;
   cursor: pointer;
-  border: 1px solid transparent;
-  background: transparent;
-  transition: all 0.12s ease;
+  transition: background 0.12s ease;
 }
 
-.cp-item:hover {
+.cp-item:hover,
+.cp-item.menu-open {
   background: var(--bg-hover, #f4f4f5);
 }
 
 .cp-item.active {
-  background: var(--bg-card-subtle, #f4f4f5);
-  border-color: var(--border-medium, #d4d4d8);
+  background: var(--bg-card-subtle, #ececef);
 }
 
-.cp-item-indicator {
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--text-primary, #09090b);
+.cp-item-lead {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.cp-item-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+.cp-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.6px solid var(--border-medium, #d4d4d8);
+  border-top-color: var(--text-muted, #71717a);
+  animation: cp-spin 0.9s linear infinite;
+}
+
+@keyframes cp-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-spinner { animation-duration: 2.4s; }
 }
 
 .cp-item-title {
-  font-size: 12.5px;
-  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
   color: var(--text-primary, #09090b);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.cp-item.active .cp-item-title {
-  font-weight: 600;
+.cp-item-time {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-muted, #71717a);
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-more-btn {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary, #3f3f46);
+  cursor: pointer;
+}
+
+.cp-more-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.cp-item:hover .cp-item-time,
+.cp-item.menu-open .cp-item-time,
+.cp-item:focus-within .cp-item-time {
+  display: none;
+}
+
+.cp-item:hover .cp-more-btn,
+.cp-item.menu-open .cp-more-btn,
+.cp-item:focus-within .cp-more-btn {
+  display: inline-flex;
+}
+
+.cp-expand-btn {
+  align-self: flex-start;
+  margin: 4px 0 0 26px;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #71717a);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.cp-expand-btn:hover {
   color: var(--text-primary, #09090b);
 }
 
-.cp-item-time {
-  font-size: 11px;
-  color: var(--text-muted, #71717a);
-  font-family: 'Inter', -apple-system, sans-serif;
-}
-
-.cp-item-actions {
-  display: none;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  margin-left: 6px;
-}
-
-.cp-item:hover .cp-item-actions {
-  display: flex;
-}
-
-.cp-act-btn {
-  border: 1px solid var(--border-light, #e4e4e7);
-  background: var(--bg-app, #ffffff);
-  color: var(--text-secondary, #3f3f46);
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  transition: all 0.12s ease;
-}
-
-.cp-act-btn:hover {
-  background: var(--text-primary, #09090b);
-  color: #ffffff;
-  border-color: var(--text-primary, #09090b);
-}
-
-.cp-act-btn.danger:hover {
-  background: #ef4444;
-  color: #ffffff;
-  border-color: #ef4444;
-}
-
 .cp-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   padding: 32px 12px;
   color: var(--text-muted, #71717a);
   font-size: 12px;
   text-align: center;
 }
 
+/* 菜单 teleport 到 body，不受 scoped 父级约束，但 scoped 类名仍然生效 */
+.cp-menu {
+  position: fixed;
+  z-index: 3000;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--border-light, #e4e4e7);
+  border-radius: 8px;
+  background: var(--bg-app, #ffffff);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  user-select: none;
+}
+
+.cp-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary, #09090b);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cp-menu-item:hover {
+  background: var(--bg-hover, #f4f4f5);
+}
+
+.cp-menu-item.danger {
+  color: #dc2626;
+}
+
+.cp-menu-item.danger:hover {
+  background: rgba(239, 68, 68, 0.1);
+}
+
 :global(html[data-theme="dark"] .cp-panel) {
   background: #181b24;
   border-right-color: #2e3547;
 }
-:global(html[data-theme="dark"] .cp-header) {
-  background: #181b24;
-  border-bottom-color: #2e3547;
+:global(html[data-theme="dark"] .cp-header-title),
+:global(html[data-theme="dark"] .cp-item-time),
+:global(html[data-theme="dark"] .cp-expand-btn) {
+  color: #8c96a8;
 }
-:global(html[data-theme="dark"] .cp-header-title) {
-  color: #cdd6f4;
+:global(html[data-theme="dark"] .cp-icon-btn),
+:global(html[data-theme="dark"] .cp-more-btn) {
+  color: #a6adc8;
 }
-:global(html[data-theme="dark"] .cp-new-btn) {
-  background: #202432;
-  border-color: #3b486d;
-  color: #edf1fb;
-}
-:global(html[data-theme="dark"] .cp-new-btn:hover) {
-  background: #2e364c;
+:global(html[data-theme="dark"] .cp-icon-btn:hover),
+:global(html[data-theme="dark"] .cp-more-btn:hover) {
+  background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
 }
-:global(html[data-theme="dark"] .cp-item:hover) {
+:global(html[data-theme="dark"] .cp-item:hover),
+:global(html[data-theme="dark"] .cp-item.menu-open) {
   background: rgba(255, 255, 255, 0.06);
 }
 :global(html[data-theme="dark"] .cp-item.active) {
-  background: rgba(99, 102, 241, 0.22);
-  border-color: rgba(99, 102, 241, 0.45);
-}
-:global(html[data-theme="dark"] .cp-item-indicator) {
-  background: #818cf8;
+  background: rgba(255, 255, 255, 0.1);
 }
 :global(html[data-theme="dark"] .cp-item-title) {
   color: #edf1fb;
 }
-:global(html[data-theme="dark"] .cp-item.active .cp-item-title) {
+:global(html[data-theme="dark"] .cp-expand-btn:hover) {
   color: #ffffff;
 }
-:global(html[data-theme="dark"] .cp-item-time) {
-  color: #8c96a8;
+:global(html[data-theme="dark"] .cp-spinner) {
+  border-color: #3b486d;
+  border-top-color: #cdd6f4;
 }
-:global(html[data-theme="dark"] .cp-act-btn) {
+:global(html[data-theme="dark"] .cp-menu) {
   background: #202432;
   border-color: #303747;
-  color: #a6adc8;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
-:global(html[data-theme="dark"] .cp-act-btn:hover) {
-  background: #2e364c;
-  color: #ffffff;
+:global(html[data-theme="dark"] .cp-menu-item) {
+  color: #edf1fb;
 }
-:global(html[data-theme="dark"] .cp-act-btn.danger:hover) {
-  background: #ef4444;
-  color: #ffffff;
+:global(html[data-theme="dark"] .cp-menu-item:hover) {
+  background: rgba(255, 255, 255, 0.08);
+}
+:global(html[data-theme="dark"] .cp-menu-item.danger) {
+  color: #f87171;
 }
 </style>

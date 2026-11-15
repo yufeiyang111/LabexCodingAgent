@@ -49,7 +49,8 @@ test('CloudWorkspace delegates SSE lifecycle to useAgentStream', () => {
 test('CloudWorkspace starts secondary initial requests without blocking the file tree', () => {
   assert.match(source, /import \{ loadWorkspaceResources \} from '@\/composables\/workspaceInitialization'/)
   assert.match(source, /const secondaryResources = loadWorkspaceResources\(\[/)
-  assert.match(source, /await loadRoot\(\)/)
+  // 文件树和项目详情并行：详情只影响标题和路径，不该让首屏多等一个 RTT。
+  assert.match(source, /await Promise\.all\(\[loadRoot\(\), projectDetail\]\)/)
 })
 
 test('CloudWorkspace lazy-loads heavy editor, terminal, and chart components', () => {

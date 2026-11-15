@@ -1,5 +1,5 @@
 import { marked } from 'marked'
-import hljs from 'highlight.js/lib/common'
+import { highlight, isLanguageReady, canLoadLanguage } from '@/utils/highlight'
 import 'highlight.js/styles/github-dark.css'
 import { headingId } from '@/components/tutorial/tutorialHeading'
 
@@ -93,15 +93,17 @@ function wrapCodeBlock(pre) {
   let lang = ''
   const matched = code ? (code.getAttribute('class') || '').match(/language-([\w+#.-]+)/i) : null
   if (matched) lang = normalizeLang(matched[1])
-  if (!lang || !hljs.getLanguage(lang)) lang = guessCodeLanguage(rawCode)
+  /*
+   * 代码块自己声明的语言优先，即使它还没被注册 —— 未注册说明属于按需语言，
+   * 交给 highlight() 触发加载并先出纯文本，加载完再升级。
+   * 只有「没有声明语言」或「声明的语言根本不认识」时才去猜。
+   */
+  if (!lang || (!isLanguageReady(lang) && !canLoadLanguage(lang))) lang = guessCodeLanguage(rawCode)
 
   if (code) {
-    if (lang !== 'text' && hljs.getLanguage(lang)) {
-      try {
-        code.innerHTML = hljs.highlight(rawCode, { language: lang }).value
-      } catch {
-        code.textContent = rawCode
-      }
+    const highlighted = lang !== 'text' ? highlight(rawCode, lang) : null
+    if (highlighted !== null) {
+      code.innerHTML = highlighted
     } else {
       code.textContent = rawCode
     }

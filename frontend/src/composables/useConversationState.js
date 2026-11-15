@@ -2,6 +2,8 @@ import { computed, ref, watch } from 'vue'
 import { createTokenUsageState } from './cacheTelemetryStatus.js'
 import { applyRunMessageSnapshot, applyRunPartSnapshot } from './agentRunPartState.js'
 import { isTerminalAgentRunState, normalizeAgentRunState } from './agentRunState.js'
+import { HISTORY_PAGE_SIZE } from '../constants/conversationHistory.js'
+import { PREFETCH_KEYS, takePrefetched } from './workspacePrefetchCache.js'
 
 const DURABLE_HISTORY_PROJECTION_VERSION = 'durable-task-history-v1'
 const NON_STREAMING_HISTORY_STATES = new Set([
@@ -136,8 +138,11 @@ export function useConversationState({
 
   async function loadConversations() {
     try {
-      const response = await api.agentConversations(projectId.value)
-      const list = response.data || []
+      const response = await takePrefetched(
+        PREFETCH_KEYS.conversations(projectId.value),
+        () => api.agentConversations(projectId.value)
+      )
+      const list = response?.data || []
       conversations.value = list.filter(item => item && item.mode !== 'subagent')
       return conversations.value
     } catch {
@@ -275,7 +280,7 @@ export function useConversationState({
     agentLoading.value = false
 
     try {
-      const response = await api.agentConversationHistory(projectId.value, conversationId, { limit: 20 })
+      const response = await api.agentConversationHistory(projectId.value, conversationId, { limit: HISTORY_PAGE_SIZE })
       if (requestVersion !== historyRequestVersion || currentAgentSession.value?.conversationId !== conversationId) return false
       const page = normalizeHistoryPage(response.data, conversationId)
       historyTurns.value = [...page.turns].sort(compareTaskIds)
@@ -298,7 +303,7 @@ export function useConversationState({
     const requestVersion = historyRequestVersion
     loadingOlderMessages.value = true
     try {
-      const response = await api.agentConversationHistory(projectId.value, conversationId, { beforeTaskId, limit: 20 })
+      const response = await api.agentConversationHistory(projectId.value, conversationId, { beforeTaskId, limit: HISTORY_PAGE_SIZE })
       if (requestVersion !== historyRequestVersion || currentAgentSession.value?.conversationId !== conversationId) return false
       const page = normalizeHistoryPage(response.data, conversationId)
       mergeHistoryTurns(page.turns)

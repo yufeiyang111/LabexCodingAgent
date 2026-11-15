@@ -213,9 +213,6 @@ body { font-size: calc(14px * var(--theme-density-scale)); }
 html[data-theme] .el-input__wrapper, html[data-theme] .el-textarea__inner { background: var(--theme-surface) !important; color: var(--theme-text) !important; box-shadow: 0 0 0 1px var(--theme-border) !important; border-radius: var(--theme-radius) !important; }
 html[data-theme] .el-dialog, html[data-theme] .el-message-box, html[data-theme] .el-popover.el-popper { background: var(--theme-surface); border-color: var(--theme-border); color: var(--theme-text); border-radius: var(--theme-radius); }
 html[data-theme] .el-dialog__header, html[data-theme] .el-dialog__footer { background: var(--theme-surface-muted); border-color: var(--theme-border); }
-html[data-theme] .el-table, html[data-theme] .el-table tr, html[data-theme] .el-table th.el-table__cell, html[data-theme] .el-table td.el-table__cell { background: var(--theme-surface); color: var(--theme-text); border-color: var(--theme-border); }
-html[data-theme] .el-table th.el-table__cell { background: var(--theme-surface-muted); }
-
 html[data-theme] .cs-shell,
 html[data-theme] .ws-shell {
   --bg-app: var(--theme-surface);

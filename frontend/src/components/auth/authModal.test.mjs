@@ -87,7 +87,10 @@ test('modal close button and click-outside both route through the store', async 
 test('App mounts the auth modal host but not the auth form itself', async () => {
   const app = await readSource(sourceRoot, 'App.vue')
 
-  assert.match(app, /<AuthModal \/>/, 'App 必须挂载登录弹窗宿主')
+  // 宿主由 App 全局挂载，但挂载时机被推迟到首屏资源就绪之后（overlaysReady），
+  // 这样 el-dialog 的样式不会在首屏注入成阻塞渲染的额外样式表。
+  assert.match(app, /<AuthModal v-if="overlaysReady" \/>/, 'App 必须挂载登录弹窗宿主，且推迟到首屏之后')
+  assert.match(app, /overlaysReady/, '推迟挂载必须有明确的就绪信号')
   assert.doesNotMatch(app, /<LoginForm/, 'App 不得直接渲染认证表单')
   assert.doesNotMatch(app, /<Auth\s/, 'App 不得直接渲染认证容器')
 })

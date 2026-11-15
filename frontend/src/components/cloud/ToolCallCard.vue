@@ -384,7 +384,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import hljs from 'highlight.js/lib/common'
+import { highlight, highlightAuto } from '@/utils/highlight'
 import DiffViewer from './DiffViewer.vue'
 import { renderMessageMarkdown } from '@/utils/agentMarkdownRenderer'
 
@@ -734,10 +734,11 @@ const formattedCodeLines = computed(() => {
 
     let highlightedHtml = ''
     try {
-      if (lang && hljs.getLanguage(lang)) {
-        highlightedHtml = hljs.highlight(codeContent, { language: lang }).value
+      const explicit = highlight(codeContent, lang)
+      if (explicit !== null) {
+        highlightedHtml = explicit
       } else {
-        const auto = hljs.highlightAuto(codeContent)
+        const auto = highlightAuto(codeContent)
         highlightedHtml = auto.value || escapeHtml(codeContent)
       }
     } catch {

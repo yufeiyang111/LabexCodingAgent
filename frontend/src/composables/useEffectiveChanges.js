@@ -158,14 +158,32 @@ export function resolveEffectiveChanges(sessionChangesList = [], messagesList = 
 
 /**
  * Resolves changes produced specifically in a single message turn.
+ *
+ * 结果按消息缓存：模板里同一条消息会在一次渲染中调用 4 次
+ * （v-if 判空、:changes、:additions、:deletions），而每次都要重扫全部 patch。
+ * 一条带 20 个文件、每个 2000 行 diff 的消息单次扫描 1.8ms，4 次就是 7.3ms，
+ * 流式输出时每帧都要付这个代价。
+ *
+ * 失效判据与 getMergedItems 一致，用 _nextOrder：它在每次 push 新的
+ * thinkingBlock / toolCall / contextEvent 时递增，是这条消息内容变化的
+ * 唯一权威信号。fileChanges 只在历史装载时一次性赋值（hydrateHistoryTurn），
+ * 之后不再变动，因此 _nextOrder + 条数足以覆盖。
  */
 export function resolveMessageChanges(msg) {
   if (!msg) return []
-  return resolveEffectiveChanges([], [msg])
+  const versionKey = `${msg.fileChanges?.length || 0}:${msg.toolCalls?.length || 0}:${msg._nextOrder || 0}:${msg.completionEvidence ? 1 : 0}`
+  if (msg._changesCache && msg._changesCacheKey === versionKey) {
+    return msg._changesCache
+  }
+  const changes = resolveEffectiveChanges([], [msg])
+  msg._changesCache = changes
+  msg._changesCacheKey = versionKey
+  return changes
 }
 
 /**
  * Calculates total additions and deletions for a single message turn.
+ * 与 resolveMessageChanges 共用同一份缓存结果，不再重复扫描。
  */
 export function resolveMessageStats(msg) {
   const changes = resolveMessageChanges(msg)

@@ -86,6 +86,7 @@ declare module 'vue' {
     PasswordField: typeof import('./src/components/auth/PasswordField.vue')['default']
     PlanDisplay: typeof import('./src/components/cloud/PlanDisplay.vue')['default']
     ProjectStackIcon: typeof import('./src/components/cloud/projects/ProjectStackIcon.vue')['default']
+    ProjectUploadDialog: typeof import('./src/components/cloud/ProjectUploadDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     RuntimeActionsBar: typeof import('./src/components/ops/runtime/RuntimeActionsBar.vue')['default']

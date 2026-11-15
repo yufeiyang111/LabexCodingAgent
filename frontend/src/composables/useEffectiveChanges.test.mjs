@@ -92,3 +92,101 @@ test('resolveMessageChanges and resolveMessageStats compute per-message turn sta
   assert.equal(changes2[0].additions, 3)
   assert.equal(changes2[0].deletions, 0)
 })
+
+// ===== 每消息缓存（模板里同一条消息一次渲染要算 4 次）=====
+
+function makeCachedMessage(overrides = {}) {
+  return {
+    role: 'assistant',
+    content: 'x',
+    fileChanges: [{ file: 'src/a.js', patch: '+a\n-a\n x' }],
+    toolCalls: [],
+    _nextOrder: 0,
+    ...overrides
+  }
+}
+
+test('同一条消息多次调用返回同一个数组实例（缓存命中）', () => {
+  const msg = makeCachedMessage()
+  const first = resolveMessageChanges(msg)
+  const second = resolveMessageChanges(msg)
+  assert.equal(first, second, '应返回同一引用，避免重复扫描 patch')
+  assert.equal(msg._changesCache, first)
+})
+
+test('resolveMessageStats 复用同一份缓存，不重复扫描', () => {
+  const msg = makeCachedMessage()
+  const changes = resolveMessageChanges(msg)
+  const stats = resolveMessageStats(msg)
+  assert.equal(msg._changesCache, changes)
+  assert.equal(stats.count, changes.length)
+})
+
+test('_nextOrder 递增后缓存失效并重新计算', () => {
+  const msg = makeCachedMessage()
+  const first = resolveMessageChanges(msg)
+  msg._nextOrder += 1
+  const second = resolveMessageChanges(msg)
+  assert.notEqual(first, second, '内容变化后应重算')
+  assert.equal(second.length, first.length, '本条用例只加了序号，结果数量应一致')
+})
+
+test('toolCalls 数量变化后缓存失效', () => {
+  const msg = makeCachedMessage()
+  const first = resolveMessageChanges(msg)
+  msg.toolCalls.push({ name: 'edit_file', args: { path: 'src/b.js', old_string: 'a', new_string: 'b' } })
+  const second = resolveMessageChanges(msg)
+  assert.notEqual(first, second)
+  assert.ok(second.some(c => c.file === 'src/b.js'), '新增工具调用产生的改动应被纳入')
+})
+
+test('fileChanges 数量变化后缓存失效', () => {
+  const msg = makeCachedMessage()
+  const first = resolveMessageChanges(msg)
+  msg.fileChanges.push({ file: 'src/c.js', patch: '+x\n-y' })
+  const second = resolveMessageChanges(msg)
+  assert.notEqual(first, second)
+  assert.equal(second.length, 2)
+})
+
+test('completionEvidence 出现后缓存失效', () => {
+  const msg = makeCachedMessage({ fileChanges: [] })
+  const first = resolveMessageChanges(msg)
+  assert.equal(first.length, 0)
+  msg.completionEvidence = { changedFiles: ['src/d.js'] }
+  const second = resolveMessageChanges(msg)
+  assert.notEqual(first, second)
+  assert.ok(second.some(c => c.file === 'src/d.js'))
+})
+
+test('不同消息各自独立缓存，互不干扰', () => {
+  const a = makeCachedMessage({ fileChanges: [{ file: 'src/a.js', patch: '+1' }] })
+  const b = makeCachedMessage({ fileChanges: [{ file: 'src/b.js', patch: '+2' }] })
+  const ca = resolveMessageChanges(a)
+  const cb = resolveMessageChanges(b)
+  assert.equal(ca[0].file, 'src/a.js')
+  assert.equal(cb[0].file, 'src/b.js')
+  assert.notEqual(ca, cb)
+})
+
+test('空消息返回空数组且不抛错', () => {
+  assert.deepEqual(resolveMessageChanges(null), [])
+  assert.deepEqual(resolveMessageChanges(undefined), [])
+  assert.deepEqual(resolveMessageStats(null), { additions: 0, deletions: 0, count: 0 })
+})
+
+test('缓存不影响改动统计数值', () => {
+  const msg = makeCachedMessage()
+  const first = resolveMessageStats(msg)
+  const second = resolveMessageStats(msg)
+  assert.deepEqual(first, second)
+})
+
+test('resolveEffectiveChanges 本身仍然无缓存，每次返回新数组', () => {
+  const sessionChanges = [{ file: 'src/s.js', patch: '+a' }]
+  const messages = [makeCachedMessage()]
+  const one = resolveEffectiveChanges(sessionChanges, messages)
+  const two = resolveEffectiveChanges(sessionChanges, messages)
+  assert.notEqual(one, two, '全量合并每次都应返回新数组')
+  assert.equal(one.length, 2)
+})

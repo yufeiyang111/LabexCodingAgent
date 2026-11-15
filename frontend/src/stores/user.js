@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { authApi } from '@/api'
+import { clearWorkspacePrefetch } from '@/composables/workspacePrefetchCache'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
@@ -45,6 +46,8 @@ export const useUserStore = defineStore('user', () => {
     userInfo.value = null
     localStorage.removeItem('token')
     localStorage.removeItem('userInfo')
+    // 预取缓存里是上一个账号的响应，换账号后必须清掉。
+    clearWorkspacePrefetch()
   }
 
   return {

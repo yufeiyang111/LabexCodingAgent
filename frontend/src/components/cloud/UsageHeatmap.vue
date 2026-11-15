@@ -26,7 +26,8 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+// 统一走按需构建（utils/echarts），不要直接 import 'echarts' 全量包
+import echarts from '@/utils/echarts'
 import { createUsageHeatmapData, formatUsageTokenCount } from '@/utils/usageHeatmap'
 
 const props = defineProps({

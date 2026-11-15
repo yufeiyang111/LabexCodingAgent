@@ -5,7 +5,8 @@ import {
   GridComponent,
   LegendComponent,
   VisualMapComponent,
-  GraphicComponent
+  GraphicComponent,
+  CalendarComponent
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 
@@ -19,6 +20,7 @@ echarts.use([
   LegendComponent,
   VisualMapComponent,
   GraphicComponent,
+  CalendarComponent,
   CanvasRenderer
 ])
 

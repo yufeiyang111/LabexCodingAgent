@@ -51,8 +51,8 @@ test('CloudWorkspace renders the file tree before waiting for secondary startup 
   )
   assert.match(
     workspaceSource,
-    /await loadRoot\(\)/,
-    'the file tree remains the only startup resource awaited before the workspace becomes usable'
+    /await Promise\.all\(\[loadRoot\(\), projectDetail\]\)/,
+    'the file tree and project detail are the only startup resources awaited before the workspace becomes usable'
   )
   assert.match(
     workspaceSource,

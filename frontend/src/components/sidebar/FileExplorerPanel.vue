@@ -87,9 +87,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import FileTreeNode from '@/components/cloud/FileTreeNode.vue'
 import { fileNameOf } from '@/constants/workspaceFiles'
+import { loadFileIcons } from '@/components/icons/fileIconLoader'
 
 const props = defineProps({
   fileTree: { type: Array, default: () => [] },
@@ -109,6 +110,10 @@ const isTreeCollapsed = ref(false)
 function toggleTreeCollapse() {
   isTreeCollapsed.value = !isTreeCollapsed.value
 }
+
+// 图标表在面板挂载时就开拉，和文件树接口并行；否则要等接口返回、行渲染出来才发请求，
+// 44 KB 的图标会整整晚一个 RTT 到达。
+onMounted(() => { void loadFileIcons() })
 
 const collapseKey = ref(0)
 function handleCollapseAll() {

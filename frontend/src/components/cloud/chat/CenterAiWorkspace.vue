@@ -47,13 +47,15 @@
         <div class="center-ai-content-inner">
           <!-- 历史记录加载按钮 -->
           <button
-            v-if="hasOlderMessages"
+            v-if="hasHiddenMessages || hasOlderMessages"
             class="btn-load-older"
             type="button"
             :disabled="loadingOlderMessages"
-            @click="emit('load-older-history')"
+            @click="handleLoadEarlier"
           >
-            {{ loadingOlderMessages ? '正在加载更早记录...' : '加载更早记录' }}
+            {{ loadingOlderMessages
+              ? '正在加载更早记录...'
+              : (hasHiddenMessages ? `加载更早的 ${hiddenMessageCount} 条记录` : '加载更早记录') }}
           </button>
 
           <!-- 空白欢迎态 -->
@@ -81,10 +83,11 @@
           <!-- 消息列表 -->
           <div v-else class="center-message-list">
             <div
-              v-for="(msg, index) in messages"
+              v-for="{ msg, i: index } in visibleMessages"
               :key="msg.taskId || msg.id || msg.timestamp || ('msg-' + index)"
               class="center-msg-item"
               :class="msg.role"
+              :data-index="index"
             >
               <!-- 用户消息 (Figure 3) -->
               <template v-if="msg.role === 'user'">
@@ -350,6 +353,7 @@ import AgentImageAttachments from '@/components/cloud/AgentImageAttachments.vue'
 import { renderMermaidBlocks } from '@/utils/mermaidRenderer'
 import { normalizeWorkspacePath } from '@/utils/pathUtils'
 import { resolveEffectiveChanges, resolveMessageChanges, resolveMessageStats } from '@/composables/useEffectiveChanges'
+import { useMessageWindow } from '@/composables/useMessageWindow'
 
 function getMessageChanges(msg) {
   return resolveMessageChanges(msg)
@@ -549,6 +553,21 @@ const currentTab = computed({
   set: val => emit('update:activeTab', val),
 })
 
+/*
+ * 消息渲染窗口：与侧栏共用 useMessageWindow。
+ *
+ * 之前中栏直接把完整 messages 交给 v-for，把 AI 面板拖到中间后窗口化就整个失效，
+ * 长会话会一次性挂载上千节点。这里改成同一份窗口实现，两边行为保持一致。
+ */
+const messagesRef = computed(() => props.messages || [])
+const {
+  visibleStart,
+  hiddenMessageCount,
+  hasHiddenMessages,
+  visibleMessages,
+  revealEarlierMessages
+} = useMessageWindow(messagesRef)
+
 const centerTabs = [
   { key: 'chat', label: '对话', icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>' },
   { key: 'usage', label: '用量', icon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>' },
@@ -594,20 +613,31 @@ function onScroll(e) {
   showScrollTopBtn.value = el.scrollTop > 150
   userScrolled.value = distanceFromBottom > 80
 
+  // 滚到顶部：先展开本地隐藏的消息，本地都展开完了才去要服务端更早的一页
+  if (el.scrollTop <= 48 && !props.loadingOlderMessages) {
+    if (hasHiddenMessages.value) {
+      handleLoadEarlier()
+    } else if (props.hasOlderMessages) {
+      emit('load-older-history')
+    }
+  }
+
   if (centerScrollTimeout) clearTimeout(centerScrollTimeout)
   centerScrollTimeout = setTimeout(() => {
     if (!scrollPaneRef.value) return
     const items = scrollPaneRef.value.querySelectorAll('.center-msg-item')
     if (items && items.length > 0) {
       const containerTop = scrollPaneRef.value.getBoundingClientRect().top + 60
-      let found = 0
+      let found = visibleStart.value
       for (let i = 0; i < items.length; i++) {
         const r = items[i].getBoundingClientRect()
+        // 窗口化后 DOM 里只有可见消息，索引要按 data-index 还原成完整数组下标
+        const idx = Number(items[i].dataset.index)
         if (r.bottom >= containerTop) {
-          found = i
+          found = Number.isFinite(idx) ? idx : i
           break
         }
-        found = i
+        found = Number.isFinite(idx) ? idx : i
       }
       currentMsgIdx.value = found
     }
@@ -647,14 +677,37 @@ function scrollDown(force = false) {
   })
 }
 
-function navigateMessage(direction) {
-  const items = scrollPaneRef.value?.querySelectorAll('.center-msg-item')
-  if (!items || items.length === 0) return
-  const newIndex = Math.max(0, Math.min(currentMsgIdx.value + direction, props.messages.length - 1))
-  currentMsgIdx.value = newIndex
-  if (items[newIndex]) {
-    items[newIndex].scrollIntoView({ behavior: 'smooth', block: 'start' })
+/*
+ * 「加载更早」入口：先在本地展开一批隐藏消息，本地展开完了才请求服务端更早的一页。
+ * 插入更早的内容会把整体下推，这里补偿滚动位置以免视口跳动。
+ */
+function handleLoadEarlier() {
+  if (hasHiddenMessages.value) {
+    const pane = scrollPaneRef.value
+    const oldScrollHeight = pane?.scrollHeight || 0
+    const oldScrollTop = pane?.scrollTop || 0
+    revealEarlierMessages()
+    if (pane) {
+      nextTick(() => {
+        pane.scrollTop = pane.scrollHeight - oldScrollHeight + oldScrollTop
+      })
+    }
+    return
   }
+  emit('load-older-history')
+}
+
+function navigateMessage(direction) {
+  const newIndex = Math.max(0, Math.min(currentMsgIdx.value + direction, props.messages.length - 1))
+  // 目标消息可能还在隐藏窗口里：先把窗口扩到能看见它，再滚动
+  if (newIndex < visibleStart.value) {
+    visibleStart.value = Math.max(0, newIndex - 1)
+  }
+  currentMsgIdx.value = newIndex
+  nextTick(() => {
+    const target = scrollPaneRef.value?.querySelector(`.center-msg-item[data-index="${newIndex}"]`)
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
 }
 
 let mermaidTimer = null
@@ -944,6 +997,10 @@ defineExpose({
 
 .center-msg-item {
   width: 100%;
+  /* 与侧栏 .ai-msg 对齐：视口外的消息由浏览器跳过布局与绘制，
+     否则中栏的长会话即使窗口化后，滚动时仍要对全部已挂载消息重排。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 .user-msg-bubble-wrap {

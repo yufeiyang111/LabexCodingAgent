@@ -1,0 +1,84 @@
+/*
+ * 自托管字体：Inter（正文）与 JetBrains Mono（代码）。
+ *
+ * 为什么不再用 Google Fonts 的 <link>：
+ *   fonts.googleapis.com 的样式表是**阻塞渲染**的第三方资源，首屏必须等一次跨域 DNS + TCP + TLS
+ *   再等一次 CSS 下载才能开始绘制。字体文件本身不会阻塞（display: swap），阻塞的是那张 CSS。
+ *   把 @font-face 内联进本站 CSS 后，首屏少一个第三方往返，且不再受其可用性影响。
+ *
+ * 为什么只保留 latin / latin-ext 两个子集：
+ *   项目界面是中文 + 英文，正文中文由系统字体（PingFang SC / Microsoft YaHei）承担，
+ *   这两支字体只覆盖拉丁字母。cyrillic / greek / vietnamese 子集在本项目里取不到字形，
+ *   留在仓库只会白白增加发布包体积。
+ *
+ * 为什么一个 font-weight 声明能覆盖 400/500/600/700：
+ *   两支字体都是可变字体（fvar + gvar），同一个文件内含完整字重轴。
+ *   Google 对「多字重」请求下发的正是可变字体文件，所以 4 个字重共用一个 woff2，
+ *   不再像静态字体那样每个字重各下一份。
+ *
+ * 为什么保留 unicode-range：
+ *   浏览器只在页面实际渲染到某个子集范围内的字符时才下载对应文件。
+ *   latin-ext 因此是「需要才下」，不影响首屏。
+ *
+ * 为什么不要 preload：
+ *   实测过：给这两支字体加 <link rel="preload"> 会与首屏 CSS/JS 抢带宽，LCP 反而变差。
+ *   swap 策略下文字先用系统字体绘制，字体到位后替换，不产生白屏。
+ */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/inter-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/inter-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/*
+ * 斜体只有 400 一档，且是静态字体（无 fvar）：代码块里的 hljs-comment / hljs-quote 用到它。
+ * 不能省：省掉后浏览器会拿正体做合成斜体，等宽字形被机械倾斜，观感明显变差。
+ */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-italic-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-italic-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}

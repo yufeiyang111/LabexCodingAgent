@@ -3,6 +3,7 @@ import test from 'node:test'
 import { ref } from 'vue'
 import { createTokenUsageState } from './cacheTelemetryStatus.js'
 import { reduceHistoryEvent } from './agentHistoryReducer.js'
+import { HISTORY_PAGE_SIZE } from '../constants/conversationHistory.js'
 
 const { useConversationState } = await import('./useConversationState.js')
 
@@ -169,8 +170,8 @@ test('loads older durable task pages with beforeTaskId and preserves chronologic
   await state.loadOlderMessages()
   assert.deepEqual(messages.value.filter(message => message.role === 'user').map(message => message.content), ['Old question', 'New question'])
   assert.deepEqual(calls, [
-    { projectId: 42, conversationId: 'conversation-1', params: { limit: 20 } },
-    { projectId: 42, conversationId: 'conversation-1', params: { beforeTaskId: 30, limit: 20 } }
+    { projectId: 42, conversationId: 'conversation-1', params: { limit: HISTORY_PAGE_SIZE } },
+    { projectId: 42, conversationId: 'conversation-1', params: { beforeTaskId: 30, limit: HISTORY_PAGE_SIZE } }
   ])
 })
 

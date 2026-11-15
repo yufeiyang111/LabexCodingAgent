@@ -55,4 +55,39 @@ router.beforeEach((to, from, next) => {
   next()
 })
 
+/*
+ * 路由级懒加载的等待反馈。
+ *
+ * 目标路由（工作空间）是动态 import 的，router.push 会一直等到它的 chunk
+ * 下载并解析完成才切换视图。这段时间页面停在原处、没有任何变化，
+ * 弱网下实测 1.2 秒 —— 用户看到的就是「点了没反应」。
+ *
+ * 这里在导航开始到组件就绪之间显示顶部进度条，让点击立刻有反馈。
+ * 延迟两帧再显示：chunk 已在缓存里时导航会在同一帧内完成，
+ * 此时不该闪一下进度条。
+ */
+let navProgressTimer = null
+
+function showNavProgress() {
+  if (navProgressTimer) return
+  navProgressTimer = requestAnimationFrame(() => {
+    navProgressTimer = requestAnimationFrame(() => {
+      navProgressTimer = null
+      document.documentElement.classList.add('is-navigating')
+    })
+  })
+}
+
+function hideNavProgress() {
+  if (navProgressTimer) {
+    cancelAnimationFrame(navProgressTimer)
+    navProgressTimer = null
+  }
+  document.documentElement.classList.remove('is-navigating')
+}
+
+router.beforeEach(() => { showNavProgress() })
+router.afterEach(() => { hideNavProgress() })
+router.onError(() => { hideNavProgress() })
+
 export default router

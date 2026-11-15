@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import { DEFAULT_AGENT_IMAGE_INPUT_POLICY, imageAcceptValue } from '../constants/agentImageInput.js'
+import { PREFETCH_KEYS, takePrefetched } from './workspacePrefetchCache.js'
 
 function formatMb(bytes) {
   return Math.max(1, Math.round(Number(bytes || 0) / (1024 * 1024)))
@@ -36,7 +37,10 @@ export function useAgentImageAttachments(options) {
 
   async function loadPolicy() {
     try {
-      const response = await api.agentImageAttachmentPolicy(projectId.value)
+      const response = await takePrefetched(
+        PREFETCH_KEYS.attachmentPolicy(projectId.value),
+        () => api.agentImageAttachmentPolicy(projectId.value)
+      )
       const remote = response?.data || {}
       policy.value = {
         maxFilesPerMessage: positiveNumber(remote.maxFilesPerMessage, DEFAULT_AGENT_IMAGE_INPUT_POLICY.maxFilesPerMessage),

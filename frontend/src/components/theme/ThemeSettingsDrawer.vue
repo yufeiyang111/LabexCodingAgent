@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <Teleport to="body">
     <Transition name="theme-drawer-transition">
       <div v-if="themeStore.isSettingsOpen" class="theme-drawer-overlay" @click.self="themeStore.closeSettings()">
@@ -47,6 +47,11 @@ function handleKeydown(event) {
   if (event.key === 'Escape') themeStore.closeSettings()
 }
 
+/*
+ * immediate 是必需的：本组件由 App.vue 异步加载，可能在 `isSettingsOpen` 已经为 true
+ * 之后才挂载（用户在 chunk 到位前就点了主题按钮）。没有 immediate 的话，
+ * 这次挂载会漏掉键盘监听与初始聚焦，抽屉打开却按 Esc 无反应。
+ */
 watch(() => themeStore.isSettingsOpen, async isOpen => {
   if (typeof document === 'undefined') return
   if (isOpen) {
@@ -56,7 +61,7 @@ watch(() => themeStore.isSettingsOpen, async isOpen => {
     return
   }
   document.removeEventListener('keydown', handleKeydown)
-})
+}, { immediate: true })
 
 onBeforeUnmount(() => {
   if (typeof document !== 'undefined') document.removeEventListener('keydown', handleKeydown)

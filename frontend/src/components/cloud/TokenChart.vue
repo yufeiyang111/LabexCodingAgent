@@ -42,8 +42,15 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import * as echarts from 'echarts'
+import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+/*
+ * echarts 只在用户点开图表时才加载。
+ *
+ * 这个组件挂在「最后一条 assistant 消息」下面，进入任何有历史的会话都会挂载，
+ * 而图表默认是折叠的、DOM 里根本没有容器。静态 import 会让每次进会话都先下载
+ * 并解析 1MB 的 echarts，只为渲染一个用户还没点开的按钮。
+ */
+const loadEcharts = () => import('@/utils/echarts')
 
 const props = defineProps({
   promptTokens: { type: Number, default: 0 },
@@ -54,6 +61,7 @@ const props = defineProps({
 const open = ref(false)
 const chartRef = ref(null)
 let chartInstance = null
+let echartsModule = null
 
 const totalTokens = computed(() => props.promptTokens + props.completionTokens)
 const promptPct = computed(() => totalTokens.value > 0 ? Math.round(props.promptTokens / totalTokens.value * 100) : 0)
@@ -65,10 +73,15 @@ function formatNumber(n) {
   return String(n)
 }
 
+async function ensureEcharts() {
+  if (!echartsModule) echartsModule = (await loadEcharts()).default
+  return echartsModule
+}
+
 function initChart() {
-  if (!chartRef.value) return
+  if (!chartRef.value || !echartsModule) return
   if (chartInstance) { chartInstance.dispose() }
-  chartInstance = echarts.init(chartRef.value)
+  chartInstance = echartsModule.init(chartRef.value)
   chartInstance.setOption({
     tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
     series: [{
@@ -88,10 +101,10 @@ function initChart() {
 }
 
 watch(open, async (val) => {
-  if (val) {
-    await nextTick()
-    initChart()
-  }
+  if (!val) return
+  await ensureEcharts()
+  await nextTick()
+  if (open.value) initChart()
 })
 
 watch(() => [props.promptTokens, props.completionTokens], () => {

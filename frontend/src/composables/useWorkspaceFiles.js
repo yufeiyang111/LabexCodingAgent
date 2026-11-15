@@ -1,4 +1,5 @@
 import { ref, watch } from 'vue'
+import { PREFETCH_KEYS, takePrefetched } from './workspacePrefetchCache.js'
 
 const DEFAULT_LANGUAGE_MAP = {
   js: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', vue: 'html',
@@ -68,7 +69,11 @@ export function useWorkspaceFiles(options) {
     treeError.value = ''
     treeNextOffset.value = null
     try {
-      const response = await api.getTreePage(projectId.value, '', 0)
+      // 项目列表页点选项目时已经取过一次根目录，那次结果被预取缓存接住，这里直接复用。
+      const response = await takePrefetched(
+        PREFETCH_KEYS.rootTree(projectId.value),
+        () => api.getTreePage(projectId.value, '', 0)
+      )
       if (generation !== rootGeneration) return false
       fileTree.value = response.data?.entries || []
       treeNextOffset.value = response.data?.nextOffset ?? null

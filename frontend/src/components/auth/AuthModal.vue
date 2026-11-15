@@ -33,10 +33,22 @@
 </template>
 
 <script setup>
+import { defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
-import Auth from '@/views/Auth.vue'
 import { useAuthModalStore } from '@/stores/authModal'
 import { useUserStore } from '@/stores/user'
+
+/**
+ * 认证容器按需加载。
+ *
+ * Auth.vue 连同它的布局、品牌栏、表单容器、验证码、OAuth 按钮是一整棵子树，
+ * 而弹窗默认是关闭的 —— 首屏永远用不到它。静态 import 会把这棵子树整体打进入口 chunk，
+ * 这里改成动态 import 后它独立成 chunk，只在用户真正打开弹窗时才下载。
+ *
+ * 弹窗本体（el-dialog 外壳）仍由 App.vue 异步加载，两层各自独立：
+ * 打开弹窗时若外壳已在（App 在 load 后预取过），就只需再取这一个 chunk。
+ */
+const Auth = defineAsyncComponent(() => import('@/views/Auth.vue'))
 
 /**
  * 登录 / 注册弹窗。

@@ -133,7 +133,8 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import * as echarts from 'echarts'
+// 统一走按需构建（utils/echarts），不要直接 import 'echarts' 全量包
+import echarts from '@/utils/echarts'
 import UsageHeatmap from './UsageHeatmap.vue'
 import { resolveCacheTelemetryScope, resolveCacheTelemetryView } from '@/composables/cacheTelemetryStatus'
 import { resolvePrefixStabilityView } from '@/composables/prefixStabilityStatus'

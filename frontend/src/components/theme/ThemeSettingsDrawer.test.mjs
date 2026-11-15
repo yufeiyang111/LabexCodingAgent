@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 
@@ -16,7 +16,10 @@ test('global theme drawer exposes every requested settings section and reset act
 test('theme controls are mounted globally and workspace opens the shared drawer', async () => {
   const [app, workspace] = await Promise.all([readFile(appPath, 'utf8'), readFile(workspacePath, 'utf8')])
   assert.ok(app.includes('<ThemeSettingsLauncher />'))
-  assert.ok(app.includes('<ThemeSettingsDrawer />'))
+  // 抽屉是全局单例，但挂载被推迟到首屏资源就绪之后（见 App.vue 的 overlaysReady）。
+  // 断言的是「全局唯一挂载 + 推迟条件」，不是「无条件常驻」。
+  assert.match(app, /<ThemeSettingsDrawer v-if="overlaysReady" \/>/)
+  assert.ok(app.includes('overlaysReady'))
   assert.ok(workspace.includes('themeStore.openSettings()'))
   assert.ok(workspace.includes('useThemeStore'))
   assert.ok(!workspace.includes('<!-- Settings Modal -->'))

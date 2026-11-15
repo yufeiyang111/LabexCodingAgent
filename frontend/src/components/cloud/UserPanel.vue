@@ -1,7 +1,7 @@
 <template>
   <div class="user-panel">
     <div class="user-info">
-      <span class="user-name">{{ displayName }}</span>
+      <span class="user-name">{{ displayName }}<template v-if="userStore.userInfo">，欢迎回来</template></span>
     </div>
     <div class="user-actions">
       <UserDetailButton />
@@ -20,7 +20,7 @@ const userStore = useUserStore()
 
 const displayName = computed(() => {
   const info = userStore.userInfo
-  if (!info) return '未登录'
+  if (!info) return ''
   return info.displayName || info.username || '用户'
 })
 </script>

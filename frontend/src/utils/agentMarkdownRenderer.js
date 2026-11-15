@@ -1,5 +1,5 @@
 import { marked } from 'marked'
-import hljs from 'highlight.js/lib/common'
+import { highlight, canLoadLanguage } from '@/utils/highlight'
 import { normalizeSpecialMarkdownBlocks, stripInternalReasoningBlocks, stripInternalReasoningTags } from '@/utils/agentMarkdown'
 import { enhanceFileLinks } from '@/utils/fileLinks'
 
@@ -94,25 +94,21 @@ function sanitizeMarkdownHtml(html) {
 const codeHighlightCache = new Map()
 const MAX_HIGHLIGHT_CACHE_SIZE = 500
 
+/*
+ * 高亮结果按「语言 + 源码」缓存。语言未就绪时**不写缓存**：
+ * 按需模块到达后要能重新算出带高亮的版本，否则第一次渲染的纯文本会一直留着。
+ */
 function getHighlightedCode(rawCode, lang) {
   const key = `${lang}::${rawCode}`
   if (codeHighlightCache.has(key)) return codeHighlightCache.get(key)
-  let result = ''
-  try {
-    if (lang !== 'text' && hljs.getLanguage(lang)) {
-      result = hljs.highlight(rawCode, { language: lang }).value
-    } else {
-      result = rawCode
-    }
-  } catch {
-    result = rawCode
-  }
+  const highlighted = highlight(rawCode, lang)
+  if (highlighted === null) return null
   if (codeHighlightCache.size > MAX_HIGHLIGHT_CACHE_SIZE) {
     const firstKey = codeHighlightCache.keys().next().value
     codeHighlightCache.delete(firstKey)
   }
-  codeHighlightCache.set(key, result)
-  return result
+  codeHighlightCache.set(key, highlighted)
+  return highlighted
 }
 
 function enhanceMarkdownHtml(html) {
@@ -140,11 +136,14 @@ function enhanceMarkdownHtml(html) {
     const lang = requestedLang || guessCodeLanguage(rawCode)
 
     if (code) {
-      if (lang !== 'text' && hljs.getLanguage(lang)) {
-        code.innerHTML = getHighlightedCode(rawCode, lang)
+      const highlighted = lang !== 'text' ? getHighlightedCode(rawCode, lang) : null
+      if (highlighted !== null) {
+        code.innerHTML = highlighted
         code.classList.add('hljs')
       } else {
         code.textContent = rawCode
+        // 语言还在按需加载：打上标记，模块到达后就地升级这一段
+        if (canLoadLanguage(lang)) code.dataset.hljsLang = lang
       }
     }
 

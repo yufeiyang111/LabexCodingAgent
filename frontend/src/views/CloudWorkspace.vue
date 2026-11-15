@@ -1152,6 +1152,7 @@ import { useAgentEventTimeline } from '@/composables/useAgentEventTimeline'
 import { useContextManagement, contextManagementTitle, contextManagementStatusText, contextManagementStrategyText } from '@/composables/useContextManagement'
 import { useThemeStore } from '@/stores/theme'
 import { loadWorkspaceResources } from '@/composables/workspaceInitialization'
+import { PREFETCH_KEYS, takePrefetched } from '@/composables/workspacePrefetchCache'
 import { useConversationState } from '@/composables/useConversationState'
 import { useMessageWindow } from '@/composables/useMessageWindow'
 import { normalizeCommandCatalog, resolveSlashCommand } from '@/composables/slashCommandRuntime'
@@ -2234,7 +2235,11 @@ const skillContentPlaceholder = computed(() => (
 ))
 
 // 项目级 Skill 属于具体工作区，切换项目后必须重新读取，否则展示的是上一个项目的技能。
-watch(projectId, () => { void loadProjectSkills() })
+// 首次挂载（null → id）由 loadAgentExtensions 内部读取，这里只处理真正的切换，
+// 否则进工作区时会对同一个项目打两次完全相同的请求。
+watch(projectId, (next, previous) => {
+  if (previous && next !== previous) void loadProjectSkills()
+})
 
 // Review tab state (ChangesPanel 组件已替代硬编码数据)
 
@@ -2348,12 +2353,19 @@ onMounted(async () => {
   const pid = route.params.projectId
   if (!pid) { ElMessage.error('项目ID不存在'); router.replace({ name: 'Projects' }); return }
   projectId.value = parseInt(pid)
-  try {
-    const r = await projectApi.detail(projectId.value)
-    const d = r.data || {}
-    projectName.value = d.projectName || '未命名项目'
-    projectPath.value = d.workspacePath || d.path || ''
-  } catch (e) { ElMessage.error('无法加载项目信息'); router.replace({ name: 'Projects' }); return }
+  // detail 只决定标题和路径，其余 5 个资源和文件树都不依赖它。
+  // 原先 await detail 再并发，白等一个完整 RTT；现在让它和首屏请求同时发出。
+  const projectDetail = takePrefetched(PREFETCH_KEYS.project(projectId.value), () => projectApi.detail(projectId.value))
+    .then(r => {
+      const d = r?.data || {}
+      projectName.value = d.projectName || '未命名项目'
+      projectPath.value = d.workspacePath || d.path || ''
+    })
+    .catch(() => {
+      // 项目不存在或不属于当前用户时，工作区没有可用内容，仍然退回列表。
+      ElMessage.error('无法加载项目信息')
+      router.replace({ name: 'Projects' })
+    })
   const startupConversationSelection = conversationSelectionGuard.capture()
   const secondaryResources = loadWorkspaceResources([
     () => loadModelConfigs(),
@@ -2362,9 +2374,9 @@ onMounted(async () => {
     () => loadConversations(),
     () => loadCommandCatalog()
   ])
-  await loadRoot()
-  // 活动栏角标要在进入工作区时就正确，而不是等用户点开源代码管理才更新
-  void refreshGitPendingCount()
+  await Promise.all([loadRoot(), projectDetail])
+  // 活动栏角标要在进入工作区时正确，但不该和首屏抢：延后到页面稳定后再查，见 scheduleGitPendingCount
+  scheduleGitPendingCount()
   void secondaryResources.then(async () => {
     const startupConversation = resolveStartupConversation()
     if (conversationSelectionGuard.isCurrent(startupConversationSelection)
@@ -2389,6 +2401,10 @@ onBeforeUnmount(() => {
   document.body.classList.remove('is-resizing-sidebar')
   invalidateTaskRuntime()
   filePreviewActions.dispose()
+  if (gitBadgeTimer) {
+    clearTimeout(gitBadgeTimer)
+    gitBadgeTimer = null
+  }
   if (terminalRefreshTimer) {
     clearTimeout(terminalRefreshTimer)
     terminalRefreshTimer = null
@@ -2443,7 +2459,7 @@ function exportProject() {
 
 async function loadCommandCatalog() {
   try {
-    const response = await projectApi.agentCommands(projectId.value)
+    const response = await takePrefetched(PREFETCH_KEYS.commands(projectId.value), () => projectApi.agentCommands(projectId.value))
     commandList.value = normalizeCommandCatalog(response)
   } catch (error) {
     commandList.value = []
@@ -2971,6 +2987,27 @@ async function refreshGitPendingCount() {
 }
 
 /**
+ * 角标的延后预热。
+ *
+ * <p>角标是纯装饰，但它背后是一次 `git status`：后端要起 git 子进程，Windows 上单个进程
+ * 200ms 起，而且 JVM 的进程创建是全局串行的——进工作区的瞬间发这个请求，会和用户紧接着
+ * 打开终端、跑命令抢同一把锁。
+ *
+ * <p>所以推到首屏稳定之后：先让文件树和会话渲染完，浏览器空闲时再补角标。用户几乎不可能
+ * 在这几百毫秒内就去看活动栏上的数字，而这段时间正是他最可能在操作的时候。
+ */
+const GIT_BADGE_DELAY_MS = 1200
+
+let gitBadgeTimer = null
+function scheduleGitPendingCount() {
+  if (gitBadgeTimer) clearTimeout(gitBadgeTimer)
+  gitBadgeTimer = setTimeout(() => {
+    gitBadgeTimer = null
+    void refreshGitPendingCount()
+  }, GIT_BADGE_DELAY_MS)
+}
+
+/**
  * 点侧边栏 git 面板里的文件：在中栏打开一个只读 diff 标签，复用 CenterDiffViewer。
  *
  * <p>为什么不在侧边栏就地展开：那里只有 260px，diff 看不清，而且会把「更改」列表挤走。
@@ -3319,7 +3356,7 @@ function revokeImageObjectUrls(attachments) {
 
 async function loadModelConfigs() {
   try {
-    const r = await modelConfigApi.list()
+    const r = await takePrefetched(PREFETCH_KEYS.modelConfigs(), () => modelConfigApi.list())
     modelConfigs.value = r.data || []
     if (modelConfigs.value.length > 0) {
       const def = modelConfigs.value.find(c => c.isDefault === 1)
