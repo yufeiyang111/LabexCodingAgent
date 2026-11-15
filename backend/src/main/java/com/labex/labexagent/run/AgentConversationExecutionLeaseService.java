@@ -1,9 +1,11 @@
 package com.labex.labexagent.run;
 
 import com.labex.entity.AgentConversation;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.mapper.AgentConversationMapper;
 import java.time.LocalDateTime;
 import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,9 +18,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AgentConversationExecutionLeaseService {
     private final AgentConversationMapper conversationMapper;
+    private final ConversationHotCache conversationHotCache;
+
+    @Autowired
+    public AgentConversationExecutionLeaseService(AgentConversationMapper conversationMapper,
+                                                   ConversationHotCache conversationHotCache) {
+        this.conversationMapper = Objects.requireNonNull(conversationMapper, "Conversation mapper is required");
+        this.conversationHotCache = conversationHotCache;
+    }
 
     public AgentConversationExecutionLeaseService(AgentConversationMapper conversationMapper) {
-        this.conversationMapper = Objects.requireNonNull(conversationMapper, "Conversation mapper is required");
+        this(conversationMapper, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -92,6 +102,9 @@ public class AgentConversationExecutionLeaseService {
         if (conversationMapper.updateById(conversation) != 1) {
             throw new IllegalStateException("Failed to persist conversation execution lease: conversationId="
                     + conversation.getConversationId());
+        }
+        if (conversationHotCache != null) {
+            conversationHotCache.invalidateProject(conversation.getStudentId(), conversation.getProjectId());
         }
     }
 

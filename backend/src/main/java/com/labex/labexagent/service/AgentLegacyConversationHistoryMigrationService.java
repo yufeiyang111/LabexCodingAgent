@@ -8,6 +8,7 @@ import com.labex.entity.AgentRunEvent;
 import com.labex.entity.AgentRunMessage;
 import com.labex.entity.AgentRunPart;
 import com.labex.entity.AgentTask;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.labexagent.llm.InternalReasoningBoundary;
 import com.labex.labexagent.migration.AgentLegacyMigrationGateService;
 import com.labex.labexagent.run.AgentRunLifecycleService;
@@ -23,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +40,7 @@ public class AgentLegacyConversationHistoryMigrationService {
     private static final Gson GSON = new Gson();
 
     private final AgentConversationMapper conversationMapper;
+    private final ConversationHotCache conversationHotCache;
     private final AgentMessageMapper legacyMessageMapper;
     private final AgentTaskMapper taskMapper;
     private final AgentRunEventMapper eventMapper;
@@ -45,6 +48,27 @@ public class AgentLegacyConversationHistoryMigrationService {
     private final AgentRunPartMapper runPartMapper;
     private final AgentRunLifecycleService lifecycleService;
     private final AgentLegacyMigrationGateService migrationGateService;
+
+    @Autowired
+    public AgentLegacyConversationHistoryMigrationService(AgentConversationMapper conversationMapper,
+                                                          AgentMessageMapper legacyMessageMapper,
+                                                          AgentTaskMapper taskMapper,
+                                                          AgentRunEventMapper eventMapper,
+                                                          AgentRunMessageMapper runMessageMapper,
+                                                          AgentRunPartMapper runPartMapper,
+                                                          AgentRunLifecycleService lifecycleService,
+                                                          AgentLegacyMigrationGateService migrationGateService,
+                                                          ConversationHotCache conversationHotCache) {
+        this.conversationMapper = conversationMapper;
+        this.conversationHotCache = conversationHotCache;
+        this.legacyMessageMapper = legacyMessageMapper;
+        this.taskMapper = taskMapper;
+        this.eventMapper = eventMapper;
+        this.runMessageMapper = runMessageMapper;
+        this.runPartMapper = runPartMapper;
+        this.lifecycleService = lifecycleService;
+        this.migrationGateService = migrationGateService;
+    }
 
     public AgentLegacyConversationHistoryMigrationService(AgentConversationMapper conversationMapper,
                                                           AgentMessageMapper legacyMessageMapper,
@@ -54,14 +78,8 @@ public class AgentLegacyConversationHistoryMigrationService {
                                                           AgentRunPartMapper runPartMapper,
                                                           AgentRunLifecycleService lifecycleService,
                                                           AgentLegacyMigrationGateService migrationGateService) {
-        this.conversationMapper = conversationMapper;
-        this.legacyMessageMapper = legacyMessageMapper;
-        this.taskMapper = taskMapper;
-        this.eventMapper = eventMapper;
-        this.runMessageMapper = runMessageMapper;
-        this.runPartMapper = runPartMapper;
-        this.lifecycleService = lifecycleService;
-        this.migrationGateService = migrationGateService;
+        this(conversationMapper, legacyMessageMapper, taskMapper, eventMapper, runMessageMapper, runPartMapper,
+                lifecycleService, migrationGateService, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -115,6 +133,9 @@ public class AgentLegacyConversationHistoryMigrationService {
         conversation.setUpdateTime(LocalDateTime.now());
         if (conversationMapper.updateById(conversation) != 1) {
             throw new IllegalStateException("Unable to mark durable conversation history migration");
+        }
+        if (conversationHotCache != null) {
+            conversationHotCache.invalidateProject(studentId, projectId);
         }
         return legacy != null && !legacy.isEmpty();
     }

@@ -12,11 +12,14 @@ import static org.mockito.Mockito.when;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.google.gson.Gson;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.labex.entity.AgentConversation;
 import com.labex.entity.AgentMessage;
 import com.labex.entity.AgentRunEvent;
 import com.labex.entity.AgentTask;
 import com.labex.labexagent.migration.AgentLegacyMigrationGateService;
+import com.labex.labexagent.cache.ConversationCacheProperties;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.labexagent.run.AgentRunLifecycleService;
 import com.labex.mapper.AgentConversationMapper;
 import com.labex.mapper.AgentMessageMapper;
@@ -32,6 +35,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 class AgentLegacyConversationHistoryMigrationServiceTest {
     private static final Gson GSON = new Gson();
@@ -48,6 +52,9 @@ class AgentLegacyConversationHistoryMigrationServiceTest {
     @Test
     void migratesLegacyTurnsIntoTerminalTasksAndIdempotentRunEventsOnlyOnce() {
         AgentConversationMapper conversations = mock(AgentConversationMapper.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ConversationHotCache cache = new ConversationHotCache(redis, new ObjectMapper(),
+                new ConversationCacheProperties());
         AgentMessageMapper messages = mock(AgentMessageMapper.class);
         AgentTaskMapper tasks = mock(AgentTaskMapper.class);
         AgentRunEventMapper events = mock(AgentRunEventMapper.class);
@@ -81,7 +88,7 @@ class AgentLegacyConversationHistoryMigrationServiceTest {
         });
 
         AgentLegacyConversationHistoryMigrationService service = new AgentLegacyConversationHistoryMigrationService(
-                conversations, messages, tasks, events, runMessages, parts, lifecycle, migrationGates);
+                conversations, messages, tasks, events, runMessages, parts, lifecycle, migrationGates, cache);
 
         boolean migrated = service.ensureMigrated(7, 3, "legacy");
         boolean repeated = service.ensureMigrated(7, 3, "legacy");
@@ -103,6 +110,8 @@ class AgentLegacyConversationHistoryMigrationServiceTest {
         verify(messages, times(1)).selectList(any());
         verify(migrationGates).recordReaderHit(
                 AgentLegacyMigrationGateService.LEGACY_HISTORY_READER, 4L);
+        verify(redis).delete("labex:conversation:list:7:3");
+        cache.close();
     }
 
     private AgentConversation conversation() {

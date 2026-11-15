@@ -124,14 +124,33 @@ public class AgentRunMessageService {
                 .in(AgentRunMessage::getTaskId, ids)
                 .orderByAsc(AgentRunMessage::getTaskId)
                 .orderByAsc(AgentRunMessage::getRunMessageId));
+        // event:* 是 SSE 事件的 transcript 镜像（context_status 单条 metadata 约 45KB），
+        // 同一份数据已由 events 字段投影返回，历史页重复携带只会成倍放大响应体。
+        // 前端 applyRunMessageSnapshot 只消费 assistant:final，镜像条目无消费方。
+        java.util.Map<Long, Long> lastContextStatusMirrorId = new java.util.HashMap<>();
+        for (AgentRunMessage message : stored == null ? List.<AgentRunMessage>of() : stored) {
+            if (message == null || message.getTaskId() == null) continue;
+            if (!isContextStatusMirror(message)) continue;
+            lastContextStatusMirrorId.merge(message.getTaskId(), message.getRunMessageId(), Math::max);
+        }
         Map<Long, List<Map<String, Object>>> grouped = new LinkedHashMap<>();
         for (AgentRunMessage message : stored == null ? List.<AgentRunMessage>of() : stored) {
             if (message == null || message.getTaskId() == null || !isPubliclyVisible(message)) continue;
+            if (isContextStatusMirror(message)) {
+                Long keep = lastContextStatusMirrorId.get(message.getTaskId());
+                if (keep != null && !keep.equals(message.getRunMessageId())) continue;
+            }
             grouped.computeIfAbsent(message.getTaskId(), ignored -> new java.util.ArrayList<>())
                     .add(publicPayload(message));
         }
         grouped.replaceAll((ignored, values) -> List.copyOf(values));
         return Map.copyOf(grouped);
+    }
+
+    /** message_key 形如 event:context_status:1528 的 transcript 镜像。 */
+    private boolean isContextStatusMirror(AgentRunMessage message) {
+        String key = message == null || message.getMessageKey() == null ? "" : message.getMessageKey();
+        return key.startsWith("event:context_status:");
     }
 
     /** Provider transcript 中仅供模型消费的内部指令不得通过任务公开快照回显。

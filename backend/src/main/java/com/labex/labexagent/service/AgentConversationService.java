@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.labex.entity.AgentConversation;
 import com.labex.entity.AgentModelConfig;
 import com.labex.entity.StudentProject;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.labexagent.runtime.profile.AgentRuntimeProfile;
 import com.labex.labexagent.runtime.profile.AgentRuntimeProfileProperties;
 import com.labex.mapper.AgentConversationMapper;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AgentConversationService {
     private final AgentConversationMapper conversationMapper;
+    private final ConversationHotCache conversationHotCache;
     private final RagConfig ragConfig;
     private final AgentConversationForkBoundaryService forkBoundaries;
     private final AgentConversationMemoryProjectionService durableMemoryProjection;
@@ -31,12 +33,21 @@ public class AgentConversationService {
                                     RagConfig ragConfig,
                                     AgentConversationForkBoundaryService forkBoundaries,
                                     AgentConversationMemoryProjectionService durableMemoryProjection,
-                                    AgentConversationHistoryProjectionService historyProjection) {
+                                    AgentConversationHistoryProjectionService historyProjection,
+                                    ConversationHotCache conversationHotCache) {
         this.conversationMapper = conversationMapper;
+        this.conversationHotCache = conversationHotCache;
         this.ragConfig = ragConfig;
         this.forkBoundaries = forkBoundaries;
         this.durableMemoryProjection = durableMemoryProjection;
         this.historyProjection = historyProjection;
+    }
+
+    public AgentConversationService(AgentConversationMapper conversationMapper, RagConfig ragConfig,
+                                    AgentConversationForkBoundaryService forkBoundaries,
+                                    AgentConversationMemoryProjectionService durableMemoryProjection,
+                                    AgentConversationHistoryProjectionService historyProjection) {
+        this(conversationMapper, ragConfig, forkBoundaries, durableMemoryProjection, historyProjection, null);
     }
 
     @Autowired
@@ -96,6 +107,7 @@ public class AgentConversationService {
         if (conversationMapper.insert(conversation) != 1) {
             throw new IllegalStateException("Unable to persist Agent conversation");
         }
+        invalidateProject(studentId, project.getProjectId());
         return conversation;
     }
 
@@ -183,7 +195,9 @@ public class AgentConversationService {
         conversation.setProvider(provider);
         conversation.setModel(model);
         conversation.setUpdateTime(LocalDateTime.now());
-        conversationMapper.updateById(conversation);
+        if (conversationMapper.updateById(conversation) == 1) {
+            invalidateProject(conversation.getStudentId(), conversation.getProjectId());
+        }
     }
 
     private String normalizeProvider(String provider) {
@@ -203,7 +217,8 @@ public class AgentConversationService {
     }
 
     public List<AgentConversation> list(Integer studentId, Integer projectId) {
-        return conversationMapper.selectList(new LambdaQueryWrapper<AgentConversation>()
+        java.util.function.Supplier<List<AgentConversation>> loader = () -> conversationMapper.selectList(
+                new LambdaQueryWrapper<AgentConversation>()
                 .eq(AgentConversation::getStudentId, studentId)
                 .eq(AgentConversation::getProjectId, projectId)
                 .eq(AgentConversation::getStatus, 1)
@@ -211,6 +226,8 @@ public class AgentConversationService {
                 .orderByDesc(AgentConversation::getUpdateTime)
                 .orderByDesc(AgentConversation::getCreateTime)
                 .orderByDesc(AgentConversation::getConversationId));
+        return conversationHotCache == null ? loader.get()
+                : conversationHotCache.getConversationList(studentId, projectId, loader);
     }
 
     public AgentConversationHistoryProjectionService.HistoryPage messagePage(
@@ -223,12 +240,13 @@ public class AgentConversationService {
     }
 
     public void delete(Integer studentId, Integer projectId, String conversationId) {
-        conversationMapper.update(null, new LambdaUpdateWrapper<AgentConversation>()
+        int updated = conversationMapper.update(null, new LambdaUpdateWrapper<AgentConversation>()
                 .eq(AgentConversation::getConversationId, conversationId)
                 .eq(AgentConversation::getStudentId, studentId)
                 .eq(AgentConversation::getProjectId, projectId)
                 .set(AgentConversation::getStatus, 0)
                 .set(AgentConversation::getUpdateTime, LocalDateTime.now()));
+        if (updated > 0) invalidateProject(studentId, projectId);
     }
 
     /** 只更新由 durable task graph 派生的会话活跃时间，不写入第二份历史事实。 */
@@ -236,11 +254,12 @@ public class AgentConversationService {
         if (conversation == null || conversation.getConversationId() == null) return;
         LocalDateTime now = LocalDateTime.now();
         conversation.setUpdateTime(now);
-        conversationMapper.update(null, new LambdaUpdateWrapper<AgentConversation>()
+        int updated = conversationMapper.update(null, new LambdaUpdateWrapper<AgentConversation>()
                 .eq(AgentConversation::getConversationId, conversation.getConversationId())
                 .eq(conversation.getStudentId() != null, AgentConversation::getStudentId, conversation.getStudentId())
                 .eq(conversation.getProjectId() != null, AgentConversation::getProjectId, conversation.getProjectId())
                 .set(AgentConversation::getUpdateTime, now));
+        if (updated > 0) invalidateProject(conversation.getStudentId(), conversation.getProjectId());
     }
 
     /** compacted_at 只表示最近一次压缩元数据；摘要正文保存在 completed AgentCompactionRecord。 */
@@ -249,12 +268,13 @@ public class AgentConversationService {
         LocalDateTime now = LocalDateTime.now();
         conversation.setCompactedAt(now);
         conversation.setUpdateTime(now);
-        conversationMapper.update(null, new LambdaUpdateWrapper<AgentConversation>()
+        int updated = conversationMapper.update(null, new LambdaUpdateWrapper<AgentConversation>()
                 .eq(AgentConversation::getConversationId, conversation.getConversationId())
                 .eq(conversation.getStudentId() != null, AgentConversation::getStudentId, conversation.getStudentId())
                 .eq(conversation.getProjectId() != null, AgentConversation::getProjectId, conversation.getProjectId())
                 .set(AgentConversation::getCompactedAt, now)
                 .set(AgentConversation::getUpdateTime, now));
+        if (updated > 0) invalidateProject(conversation.getStudentId(), conversation.getProjectId());
     }
 
     public String buildMemoryContext(Integer studentId, Integer projectId, String conversationId) {
@@ -303,7 +323,14 @@ public class AgentConversationService {
         if (conversationMapper.insert(child) != 1) {
             throw new IllegalStateException("Unable to persist forked conversation");
         }
+        invalidateProject(studentId, projectId);
         return child;
+    }
+
+    private void invalidateProject(Integer studentId, Integer projectId) {
+        if (conversationHotCache != null && studentId != null && projectId != null) {
+            conversationHotCache.invalidateProject(studentId, projectId);
+        }
     }
 
     public MemoryStats getMemoryStats(Integer studentId, Integer projectId, String conversationId) {

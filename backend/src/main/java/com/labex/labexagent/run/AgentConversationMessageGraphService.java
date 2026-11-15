@@ -5,6 +5,7 @@ import com.labex.entity.AgentConversation;
 import com.labex.entity.AgentRunMessage;
 import com.labex.entity.AgentRunPart;
 import com.labex.entity.AgentTask;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.mapper.AgentConversationMapper;
 import com.labex.mapper.AgentRunMessageMapper;
 import com.labex.mapper.AgentRunPartMapper;
@@ -12,6 +13,7 @@ import com.labex.mapper.AgentTaskMapper;
 import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,18 +35,29 @@ public class AgentConversationMessageGraphService {
             Set.of("completed", "failed", "skipped", "interrupted");
 
     private final AgentConversationMapper conversationMapper;
+    private final ConversationHotCache conversationHotCache;
     private final AgentTaskMapper taskMapper;
     private final AgentRunMessageMapper messageMapper;
     private final AgentRunPartMapper partMapper;
+
+    @Autowired
+    public AgentConversationMessageGraphService(AgentConversationMapper conversationMapper,
+                                                AgentTaskMapper taskMapper,
+                                                AgentRunMessageMapper messageMapper,
+                                                AgentRunPartMapper partMapper,
+                                                ConversationHotCache conversationHotCache) {
+        this.conversationMapper = Objects.requireNonNull(conversationMapper, "Conversation mapper is required");
+        this.conversationHotCache = conversationHotCache;
+        this.taskMapper = Objects.requireNonNull(taskMapper, "Task mapper is required");
+        this.messageMapper = Objects.requireNonNull(messageMapper, "Run message mapper is required");
+        this.partMapper = Objects.requireNonNull(partMapper, "Run part mapper is required");
+    }
 
     public AgentConversationMessageGraphService(AgentConversationMapper conversationMapper,
                                                 AgentTaskMapper taskMapper,
                                                 AgentRunMessageMapper messageMapper,
                                                 AgentRunPartMapper partMapper) {
-        this.conversationMapper = Objects.requireNonNull(conversationMapper, "Conversation mapper is required");
-        this.taskMapper = Objects.requireNonNull(taskMapper, "Task mapper is required");
-        this.messageMapper = Objects.requireNonNull(messageMapper, "Run message mapper is required");
-        this.partMapper = Objects.requireNonNull(partMapper, "Run part mapper is required");
+        this(conversationMapper, taskMapper, messageMapper, partMapper, null);
     }
 
     /** 追加真实用户请求，并把当前 Task 锚定到该 Message。 */
@@ -290,6 +303,9 @@ public class AgentConversationMessageGraphService {
         if (conversationMapper.updateById(conversation) != 1) {
             throw new IllegalStateException("Failed to advance conversation message sequence: conversationId="
                     + conversation.getConversationId());
+        }
+        if (conversationHotCache != null) {
+            conversationHotCache.invalidateProject(conversation.getStudentId(), conversation.getProjectId());
         }
     }
 

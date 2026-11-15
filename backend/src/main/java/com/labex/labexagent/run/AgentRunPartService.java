@@ -531,9 +531,21 @@ public class AgentRunPartService {
                 .in(AgentRunPart::getTaskId, ids)
                 .orderByAsc(AgentRunPart::getTaskId)
                 .orderByAsc(AgentRunPart::getPartId));
+        // context Part 每轮都携带完整上下文快照（input 约 40KB），一个任务里重复 5~6 次；
+        // 前端没有消费方，历史回放只保留每个任务最后一条，避免重复传输同一份快照。
+        java.util.Map<Long, Long> lastContextPartId = new java.util.HashMap<>();
+        for (AgentRunPart part : stored == null ? List.<AgentRunPart>of() : stored) {
+            if (part == null || part.getTaskId() == null) continue;
+            if (!"context".equals(part.getPartType())) continue;
+            lastContextPartId.merge(part.getTaskId(), part.getPartId(), Math::max);
+        }
         Map<Long, List<Map<String, Object>>> grouped = new LinkedHashMap<>();
         for (AgentRunPart part : stored == null ? List.<AgentRunPart>of() : stored) {
             if (part == null || part.getTaskId() == null) continue;
+            if ("context".equals(part.getPartType())) {
+                Long keep = lastContextPartId.get(part.getTaskId());
+                if (keep != null && !keep.equals(part.getPartId())) continue;
+            }
             grouped.computeIfAbsent(part.getTaskId(), ignored -> new java.util.ArrayList<>())
                     .add(publicPayload(part, maxOutputChars));
         }

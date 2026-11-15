@@ -316,7 +316,51 @@ public class AgentConversationHistoryProjectionService {
         return null;
     }
 
-    private Map<Long, List<HistoryEvent>> loadEvents(Integer studentId, Integer projectId, List<Long> taskIds) {        if (taskIds.isEmpty()) return Map.of();
+    /**
+     * 历史回放只需要「最终状态」，不需要中间快照。
+     *
+     * 以下事件都是「后一条覆盖前一条」的累积快照，前端 reducer 重放时
+     * 前面的值会被立即覆盖，对最终渲染没有影响：
+     * <ul>
+     *   <li>CONTEXT_STATUS —— 上下文用量快照，单条约 43KB（含完整分类明细），
+     *       一个任务里重复 5~10 次，实测占整页响应的 73%；</li>
+     *   <li>THINK_SNAPSHOT —— 思考过程全文快照，每轮都携带完整累积内容；</li>
+     *   <li>RUN_STATE_* —— 运行状态迁移，只有最后一个终态有意义；</li>
+     *   <li>TOOL_CALL_STATE / TOOL_PHASE_CHANGED —— 按 toolCallId 覆盖更新，
+     *       同一调用会留下 3~6 条迁移记录；Tool Part 本身已保存最终状态。</li>
+     * </ul>
+     * 因此按「任务 + 事件类型 + toolCallId」只保留最后一条。
+     * 不带 toolCallId 的同类事件按任务级合并。
+     */
+    private static final Set<String> LAST_WINS_EVENT_TYPES = Set.of(
+            "CONTEXT_STATUS",
+            "THINK_SNAPSHOT",
+            "RUN_STATE_PREPARING",
+            "RUN_STATE_RUNNING",
+            "RUN_QUEUED",
+            "TOOL_CALL_STATE",
+            "TOOL_PHASE_CHANGED");
+
+    /** 事件载荷里的 toolCallId；不存在时返回空串，表示按任务级合并。 */
+    private String eventToolCallId(AgentRunEvent event) {
+        String payload = event.getPayload();
+        if (payload == null || payload.isBlank()) return "";
+        try {
+            Object parsed = GSON.fromJson(payload, Object.class);
+            if (!(parsed instanceof Map<?, ?> map)) return "";
+            Object id = map.get("toolCallId");
+            return id == null ? "" : String.valueOf(id);
+        } catch (RuntimeException ignored) {
+            return "";
+        }
+    }
+
+    private String lastWinsKey(AgentRunEvent event, String type) {
+        return event.getTaskId() + "\u0000" + type + "\u0000" + eventToolCallId(event);
+    }
+
+    private Map<Long, List<HistoryEvent>> loadEvents(Integer studentId, Integer projectId, List<Long> taskIds) {
+        if (taskIds.isEmpty()) return Map.of();
         List<AgentRunEvent> stored = eventMapper.selectList(new LambdaQueryWrapper<AgentRunEvent>()
                 .in(AgentRunEvent::getTaskId, taskIds)
                 .eq(AgentRunEvent::getStudentId, studentId)
@@ -327,9 +371,24 @@ public class AgentConversationHistoryProjectionService {
             throw new IllegalStateException("Conversation history page exceeds the durable event safety limit");
         }
         Set<Long> allowed = Set.copyOf(taskIds);
+        // key = taskId + 事件类型 + toolCallId，value = 该组合里最后一条的 sequence
+        Map<String, Long> lastSeqByTaskAndType = new HashMap<>();
+        for (AgentRunEvent event : stored == null ? List.<AgentRunEvent>of() : stored) {
+            if (event == null || event.getTaskId() == null || !allowed.contains(event.getTaskId())) continue;
+            String type = event.getEventType();
+            if (!LAST_WINS_EVENT_TYPES.contains(type)) continue;
+            long seq = event.getSequenceNumber() == null ? 0L : event.getSequenceNumber();
+            lastSeqByTaskAndType.merge(lastWinsKey(event, type), seq, Math::max);
+        }
         Map<Long, List<HistoryEvent>> grouped = new LinkedHashMap<>();
         for (AgentRunEvent event : stored == null ? List.<AgentRunEvent>of() : stored) {
             if (event == null || event.getTaskId() == null || !allowed.contains(event.getTaskId())) continue;
+            String type = event.getEventType();
+            if (LAST_WINS_EVENT_TYPES.contains(type)) {
+                long seq = event.getSequenceNumber() == null ? 0L : event.getSequenceNumber();
+                Long keep = lastSeqByTaskAndType.get(lastWinsKey(event, type));
+                if (keep != null && seq != keep) continue;
+            }
             grouped.computeIfAbsent(event.getTaskId(), ignored -> new ArrayList<>())
                     .add(publicEvent(event));
         }

@@ -10,9 +10,12 @@ import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.labex.entity.AgentConversation;
 import com.labex.entity.AgentMessage;
 import com.labex.entity.AgentTask;
+import com.labex.labexagent.cache.ConversationCacheProperties;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.mapper.AgentConversationMapper;
 import com.labex.mapper.AgentMessageMapper;
 import com.labex.mapper.AgentTaskMapper;
@@ -21,6 +24,7 @@ import java.util.List;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 class AgentConversationForkBoundaryServiceTest {
 
@@ -37,6 +41,9 @@ class AgentConversationForkBoundaryServiceTest {
     @Test
     void lazyBackfillUsesTheLastStableTaskCompletedBeforeTheChildWasCreated() {
         AgentConversationMapper conversations = mock(AgentConversationMapper.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ConversationHotCache cache = new ConversationHotCache(redis, new ObjectMapper(),
+                new ConversationCacheProperties());
         AgentMessageMapper messages = mock(AgentMessageMapper.class);
         AgentTaskMapper tasks = mock(AgentTaskMapper.class);
         LocalDateTime childCreated = LocalDateTime.of(2026, 8, 4, 10, 30);
@@ -45,7 +52,7 @@ class AgentConversationForkBoundaryServiceTest {
                 task(12L, "completed", childCreated.plusMinutes(5))));
         when(conversations.update(any(), any())).thenReturn(1);
         AgentConversationForkBoundaryService service =
-                new AgentConversationForkBoundaryService(conversations, messages, tasks);
+                new AgentConversationForkBoundaryService(conversations, messages, tasks, cache);
         AgentConversation child = child(childCreated);
 
         Long boundary = service.resolveExistingFork(child);
@@ -53,6 +60,8 @@ class AgentConversationForkBoundaryServiceTest {
         assertThat(boundary).isEqualTo(11L);
         assertThat(child.getForkedFromTaskId()).isEqualTo(11L);
         verify(conversations).update(any(), any());
+        org.mockito.Mockito.verify(redis).delete("labex:conversation:list:7:3");
+        cache.close();
         verify(messages, never()).selectById(any());
     }
 

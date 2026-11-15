@@ -8,10 +8,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.labex.entity.AgentConversation;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.labex.labexagent.cache.ConversationCacheProperties;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.mapper.AgentConversationMapper;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 class AgentConversationExecutionLeaseServiceTest {
 
@@ -21,10 +25,13 @@ class AgentConversationExecutionLeaseServiceTest {
     @Test
     void claimsAnIdleConversationByAdvancingItsDurableEpoch() {
         AgentConversationMapper conversations = mock(AgentConversationMapper.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ConversationHotCache cache = new ConversationHotCache(redis, new ObjectMapper(),
+                new ConversationCacheProperties());
         AgentConversation conversation = conversation(null, 0L, null);
         when(conversations.selectOwnedForUpdate(17, 23, "conv-a")).thenReturn(conversation);
         when(conversations.updateById(any(AgentConversation.class))).thenReturn(1);
-        AgentConversationExecutionLeaseService service = new AgentConversationExecutionLeaseService(conversations);
+        AgentConversationExecutionLeaseService service = new AgentConversationExecutionLeaseService(conversations, cache);
 
         AgentConversationExecutionLeaseService.Claim claim = service.claim(
                 new AgentConversationExecutionLeaseService.ClaimRequest(
@@ -40,6 +47,8 @@ class AgentConversationExecutionLeaseServiceTest {
         assertThat(captor.getValue().getExecutionEpoch()).isEqualTo(1L);
         assertThat(captor.getValue().getExecutionLeaseExpiresAt()).isEqualTo(EXPIRES_AT);
         assertThat(captor.getValue().getExecutionHeartbeatAt()).isEqualTo(NOW);
+        org.mockito.Mockito.verify(redis).delete("labex:conversation:list:17:23");
+        cache.close();
     }
 
     @Test

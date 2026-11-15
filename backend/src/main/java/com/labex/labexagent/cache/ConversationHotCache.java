@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.labex.entity.AgentConversation;
 import com.labex.labexagent.service.AgentConversationHistoryProjectionService;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+import jakarta.annotation.PreDestroy;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -48,42 +50,57 @@ public class ConversationHotCache {
 
     public List<AgentConversation> getConversationList(Integer studentId, Integer projectId,
                                                          Supplier<List<AgentConversation>> loader) {
+        if (studentId == null || projectId == null) return loader.get();
         return readOrLoad(listKey(studentId, projectId), properties.getListTtl(),
-                new TypeReference<List<AgentConversation>>() {}, loader);
+                new TypeReference<List<AgentConversation>>() {}, properties.getListMaxValueBytes(), loader);
     }
 
     public AgentConversationHistoryProjectionService.HistoryPage getFirstHistoryPage(
             Integer studentId, Integer projectId, String conversationId,
             Supplier<AgentConversationHistoryProjectionService.HistoryPage> loader) {
         return readOrLoad(historyKey(studentId, projectId, conversationId), properties.getHistoryTtl(),
-                new TypeReference<AgentConversationHistoryProjectionService.HistoryPage>() {}, loader);
+                new TypeReference<AgentConversationHistoryProjectionService.HistoryPage>() {}, null, loader);
     }
 
     public Map<String, Object> getContextStatus(Integer studentId, Integer projectId, String conversationId,
                                                   Supplier<Map<String, Object>> loader) {
         return readOrLoad(contextKey(studentId, projectId, conversationId), properties.getContextStatusTtl(),
-                new TypeReference<Map<String, Object>>() {}, loader);
+                new TypeReference<Map<String, Object>>() {}, null, loader);
     }
 
     public void invalidateConversation(Integer studentId, Integer projectId, String conversationId) {
+        if (studentId == null || projectId == null || conversationId == null || conversationId.isBlank()) return;
         deleteAfterCommit(listKey(studentId, projectId), historyKey(studentId, projectId, conversationId),
                 contextKey(studentId, projectId, conversationId));
     }
 
     public void invalidateProject(Integer studentId, Integer projectId) {
+        if (studentId == null || projectId == null) return;
         deleteAfterCommit(listKey(studentId, projectId));
     }
 
-    private <T> T readOrLoad(String key, Duration ttl, TypeReference<T> type, Supplier<T> loader) {
+    private <T> T readOrLoad(String key, Duration ttl, TypeReference<T> type, Integer maxValueBytes,
+                             Supplier<T> loader) {
         if (!properties.isEnabled()) return loader.get();
+        String cached;
         try {
-            String cached = redis.opsForValue().get(key);
+            cached = redis.opsForValue().get(key);
+        } catch (Exception failure) {
+            log.debug("conversation cache read fallback key={}", key, failure);
+            return loader.get();
+        }
+
+        try {
             if (cached != null) {
-                Envelope envelope = objectMapper.readValue(cached, Envelope.class);
-                if (SCHEMA_VERSION.equals(envelope.version())) {
-                    return objectMapper.readValue(envelope.data(), type);
+                if (maxValueBytes != null && utf8Size(cached) > maxValueBytes) {
+                    deleteQuietly(key);
+                } else {
+                    Envelope envelope = objectMapper.readValue(cached, Envelope.class);
+                    if (SCHEMA_VERSION.equals(envelope.version())) {
+                        return objectMapper.readValue(envelope.data(), type);
+                    }
+                    deleteQuietly(key);
                 }
-                deleteQuietly(key);
             }
         } catch (Exception failure) {
             log.debug("conversation cache read fallback key={}", key, failure);
@@ -95,11 +112,17 @@ public class ConversationHotCache {
         try {
             String data = objectMapper.writeValueAsString(loaded);
             String envelope = objectMapper.writeValueAsString(new Envelope(SCHEMA_VERSION, data));
-            redis.opsForValue().set(key, envelope, ttl);
+            if (maxValueBytes == null || utf8Size(envelope) <= maxValueBytes) {
+                redis.opsForValue().set(key, envelope, ttl);
+            }
         } catch (Exception failure) {
             log.debug("conversation cache write skipped key={}", key, failure);
         }
         return loaded;
+    }
+
+    private int utf8Size(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
     }
 
     private void deleteAfterCommit(String... keys) {
@@ -123,6 +146,11 @@ public class ConversationHotCache {
     private void schedule(Runnable task) {
         scheduler.schedule(task, Math.max(0L, properties.getDoubleDeleteDelayMs()),
                 java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    @PreDestroy
+    public void close() {
+        scheduler.shutdownNow();
     }
 
     private void deleteQuietly(String key) {

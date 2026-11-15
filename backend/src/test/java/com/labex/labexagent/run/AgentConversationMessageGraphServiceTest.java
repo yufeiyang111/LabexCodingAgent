@@ -13,10 +13,14 @@ import com.labex.entity.AgentConversation;
 import com.labex.entity.AgentRunMessage;
 import com.labex.entity.AgentRunPart;
 import com.labex.entity.AgentTask;
+import com.labex.labexagent.cache.ConversationCacheProperties;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.mapper.AgentConversationMapper;
 import com.labex.mapper.AgentRunMessageMapper;
 import com.labex.mapper.AgentRunPartMapper;
 import com.labex.mapper.AgentTaskMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -28,6 +32,9 @@ class AgentConversationMessageGraphServiceTest {
         AgentTaskMapper tasks = mock(AgentTaskMapper.class);
         AgentRunMessageMapper messages = mock(AgentRunMessageMapper.class);
         AgentRunPartMapper parts = mock(AgentRunPartMapper.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ConversationHotCache cache = new ConversationHotCache(redis, new ObjectMapper(),
+                new ConversationCacheProperties());
         AgentConversation conversation = conversation("conv-a", 7L);
         AgentTask task = task(1001L, "conv-a");
         when(conversations.selectOwnedForUpdate(17, 23, "conv-a")).thenReturn(conversation);
@@ -42,7 +49,7 @@ class AgentConversationMessageGraphServiceTest {
         when(tasks.updateById(any(AgentTask.class))).thenReturn(1);
 
         AgentConversationMessageGraphService service = new AgentConversationMessageGraphService(
-                conversations, tasks, messages, parts);
+                conversations, tasks, messages, parts, cache);
 
         AgentConversationMessageGraphService.MessageRef appended = service.appendUserRequest(
                 new AgentConversationMessageGraphService.UserRequest(
@@ -59,6 +66,8 @@ class AgentConversationMessageGraphServiceTest {
         assertThat(inserted.getTaskId()).isEqualTo(1001L);
         assertThat(inserted.getConversationId()).isEqualTo("conv-a");
         assertThat(inserted.getConversationSequence()).isEqualTo(8L);
+        verify(redis).delete("labex:conversation:list:17:23");
+        cache.close();
         assertThat(inserted.getRole()).isEqualTo("user");
         assertThat(inserted.getContent()).isEqualTo("删除 Skill");
 

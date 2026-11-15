@@ -6,6 +6,7 @@ import com.google.gson.Gson;
 import com.labex.entity.AgentConversation;
 import com.labex.entity.AgentMessage;
 import com.labex.entity.AgentTask;
+import com.labex.labexagent.cache.ConversationHotCache;
 import com.labex.mapper.AgentConversationMapper;
 import com.labex.mapper.AgentMessageMapper;
 import com.labex.mapper.AgentTaskMapper;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -30,15 +32,25 @@ public class AgentConversationForkBoundaryService {
     private static final Set<String> TERMINAL_STATUSES = Set.of("completed", "failed", "cancelled");
 
     private final AgentConversationMapper conversationMapper;
+    private final ConversationHotCache conversationHotCache;
     private final AgentMessageMapper messageMapper;
     private final AgentTaskMapper taskMapper;
+
+    @Autowired
+    public AgentConversationForkBoundaryService(AgentConversationMapper conversationMapper,
+                                                AgentMessageMapper messageMapper,
+                                                AgentTaskMapper taskMapper,
+                                                ConversationHotCache conversationHotCache) {
+        this.conversationMapper = conversationMapper;
+        this.conversationHotCache = conversationHotCache;
+        this.messageMapper = messageMapper;
+        this.taskMapper = taskMapper;
+    }
 
     public AgentConversationForkBoundaryService(AgentConversationMapper conversationMapper,
                                                 AgentMessageMapper messageMapper,
                                                 AgentTaskMapper taskMapper) {
-        this.conversationMapper = conversationMapper;
-        this.messageMapper = messageMapper;
-        this.taskMapper = taskMapper;
+        this(conversationMapper, messageMapper, taskMapper, null);
     }
 
     public Long resolveNewFork(Integer studentId, Integer projectId, String sourceConversationId,
@@ -124,6 +136,9 @@ public class AgentConversationForkBoundaryService {
                 .set(AgentConversation::getForkedFromTaskId, boundary));
         if (updated == 1) {
             child.setForkedFromTaskId(boundary);
+            if (conversationHotCache != null) {
+                conversationHotCache.invalidateProject(child.getStudentId(), child.getProjectId());
+            }
             return boundary;
         }
         AgentConversation reloaded = ownedConversation(
