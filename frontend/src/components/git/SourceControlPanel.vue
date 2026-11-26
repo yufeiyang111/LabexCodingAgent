@@ -2,9 +2,9 @@
   <div class="sc-panel">
     <header class="sc-head">
       <span class="sc-head-title">源代码管理</span>
-      <span class="sc-branch" :title="`当前分支：${BRANCH_NAME}`">
+      <span class="sc-branch" :title="`当前分支：${branchName}`">
         <IconGitBranch />
-        {{ BRANCH_NAME }}
+        {{ branchName }}
       </span>
       <div class="sc-head-actions">
         <button
@@ -110,7 +110,7 @@
         <GitGraphSection
           v-if="graphOpen"
           :project-id="projectId"
-          :branch-name="BRANCH_NAME"
+          :branch-name="branchName"
           :refresh-key="refreshKey + graphRefreshKey"
           :active-path="activePath"
           @open-diff="emit('open-diff', $event)"
@@ -167,10 +167,11 @@ import { projectApi } from '@/api'
 import FileIcon from '@/components/icons/FileIcon.vue'
 import GitGraphSection from '@/components/git/GitGraphSection.vue'
 import {
-  BRANCH_NAME,
+  DEFAULT_BRANCH_NAME,
   buildCloneCommand,
   canCommit as canCommitModel,
   defaultSelection,
+  resolveBranchName,
   splitGitPath,
   statusClass,
   statusLabel,
@@ -190,6 +191,7 @@ const emit = defineEmits(['committed', 'changed', 'open-diff'])
 const entries = ref([])
 const commits = ref([])
 const initialized = ref(false)
+const branchName = ref(DEFAULT_BRANCH_NAME)
 const unstagedCount = ref(0)
 const stagedCount = ref(0)
 const loading = ref(false)
@@ -238,6 +240,7 @@ async function refresh() {
     }
     entries.value = decorate(result.data.entries)
     initialized.value = Boolean(result.data.initialized)
+    branchName.value = resolveBranchName(result.data)
     unstagedCount.value = result.data.unstagedCount || 0
     stagedCount.value = result.data.stagedCount || 0
     // 默认全选（VSCode 的点一下即提交）；用户动过勾选后只保留仍然存在的路径

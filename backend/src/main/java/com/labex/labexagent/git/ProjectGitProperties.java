@@ -19,7 +19,7 @@ public class ProjectGitProperties {
     private int writeTimeoutSeconds = 180;
     /** 历史列表单页上限。 */
     private int commitsPageSize = 50;
-    /** 单次返回的未提交改动条目上限；超过时只截断列表，不阻断提交。 */
+    /** 未提交改动 / 提交详情的条目上限；超过时只截断列表，不阻断暂存与提交。 */
     private int statusMaxEntries = 2000;
     /** 单个文件 diff 的字节上限。 */
     private int diffMaxBytes = 400_000;

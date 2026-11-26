@@ -2417,7 +2417,11 @@ let terminalRefreshTimer = null
 function onTerminalCommandFinished() {
   // 终端命令结束（含审批执行）后合并刷新文件树，避免高频命令反复请求。
   if (terminalRefreshTimer) clearTimeout(terminalRefreshTimer)
-  terminalRefreshTimer = setTimeout(() => { void loadRoot() }, 150)
+  terminalRefreshTimer = setTimeout(() => {
+    void loadRoot()
+    // 命令可能改过 git 状态（git add / commit / checkout）：一起刷新源码管理面板与角标。
+    refreshGitViews()
+  }, 150)
 }
 
 onBeforeUnmount(() => {
@@ -2688,6 +2692,9 @@ async function sendMessage() {
     }
     if (stillOwnsConversation) {
       await nextTick(); scrollDown()
+      // 本轮 Agent 可能在 shell 里跑过 git：结束时刷新源码管理面板与角标。
+      // 只靠 WORKSPACE_CHANGED 事件不够——它表达的是「文件被改了」，不含提交历史的变化。
+      refreshGitViews()
     }
   }
 }
@@ -2991,6 +2998,21 @@ const changesRefreshKey = ref(0)
  */
 function handleGitCommitted() {
   changesRefreshKey.value += 1
+  gitRefreshKey.value += 1
+  refreshGitPendingCount()
+}
+
+/**
+ * 终端或 Agent 动过工作区之后，git 面板与活动栏角标都要重读。
+ *
+ * <p>此前只有「面板自己提交成功」才递增 `gitRefreshKey`：用户在终端敲 `git commit`、
+ * 或 Agent 在 shell 工具里提交之后，提交图仍停在旧内容，角标的未提交数也不变，
+ * 必须手动点刷新或切走再切回。git 不区分改动来源，这几条路径只能靠调用方通知。
+ *
+ * <p>`gitRefreshKey` 同时驱动 SourceControlPanel 的 status 与 commits 两个查询；
+ * 角标另查一次是因为面板可能没挂载（用户停在资源管理器视图）。
+ */
+function refreshGitViews() {
   gitRefreshKey.value += 1
   refreshGitPendingCount()
 }

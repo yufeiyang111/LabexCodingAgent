@@ -6,12 +6,14 @@ import com.labex.labexagent.workspace.ProjectWorkspace;
 import com.labex.labexagent.workspace.SecureWorkspacePath;
 import com.labex.labexagent.workspace.WorkspaceLeaseService;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -28,6 +30,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class ProjectGitService {
     private static final Logger log = LoggerFactory.getLogger(ProjectGitService.class);
+    /** {@code git show --shortstat} 的汇总行，例：{@code 50 files changed, 50 insertions(+)}。 */
+    private static final Pattern SHORTSTAT_FILES = Pattern.compile("(\\d+) files? changed");
 
     private final GitCommandRunner git;
     private final ProjectGitRepository repository;
@@ -57,41 +61,88 @@ public class ProjectGitService {
         Path gitDir = repository.gitDir(root);
         try {
             repository.ensureInitialized(root, gitDir);
-            String output = git.git(root, gitDir, properties.getQueryTimeoutSeconds(), List.of(
-                    "status", "--porcelain=v1", "-z", "--untracked-files=all", "--find-renames",
-                    "--branch")).output();
+            GitCommandRunner.CommandResult result = git.gitListing(root, gitDir,
+                    properties.getQueryTimeoutSeconds(),
+                    List.of("status", "--porcelain=v1", "-z", "--untracked-files=all", "--find-renames",
+                            "--branch"),
+                    properties.getStatusMaxEntries());
+            String output = result.output();
             List<ProjectGitDtos.StatusEntry> entries =
                     GitPorcelainParser.parseStatus(output, properties.getStatusMaxEntries());
             Boolean initialized = GitPorcelainParser.hasCommitsFromStatus(output);
             int staged = (int) entries.stream().filter(ProjectGitDtos.StatusEntry::staged).count();
             return new ProjectGitDtos.StatusView(
                     initialized != null ? initialized : repository.hasCommits(gitDir),
+                    GitPorcelainParser.branchFromStatus(output),
                     entries.size() - staged, staged, entries);
         } catch (IOException | InterruptedException e) {
             throw failure("读取未提交改动失败", e);
         }
     }
 
-    /** 暂存勾选的文件。{@code paths} 为空表示暂存全部未提交改动。 */
+    /**
+     * 暂存勾选的文件。{@code paths} 为空表示暂存全部未提交改动。
+     *
+     * <p>pathspec 走 {@code --pathspec-from-file} 而不是命令行参数：一次「全选提交」动辄几千个
+     * 文件，命令行总长度会超过 Windows 的 32767 字符上限，{@code ProcessBuilder.start} 在
+     * create 阶段就抛 {@code CreateProcess error=206}，git 根本没机会启动。写文件后 git 自己读，
+     * 长度只受内存限制；{@code --pathspec-file-nul} 保证含空格、换行的路径原样传递。
+     */
     public void stage(StudentProject project, List<String> paths) {
         Path root = workspaceRoot(project);
         Path gitDir = repository.gitDir(root);
         try (WorkspaceLeaseService.Lease ignored = acquire(project, root)) {
             repository.ensureInitialized(root, gitDir);
-            List<String> args = new ArrayList<>(List.of("add", "--all"));
             List<String> targets = trackablePaths(paths);
-            if (!targets.isEmpty()) {
-                args.add("--");
-                args.addAll(targets);
+            if (targets.isEmpty()) {
+                git.git(root, gitDir, properties.getWriteTimeoutSeconds(), List.of("add", "--all"));
+                return;
             }
-            git.git(root, gitDir, properties.getWriteTimeoutSeconds(), args);
+            Path pathspecFile = writePathspecFile(root, targets);
+            try {
+                git.git(root, gitDir, properties.getWriteTimeoutSeconds(), List.of(
+                        "add", "--all",
+                        "--pathspec-from-file=" + pathspecFile,
+                        "--pathspec-file-nul"));
+            } finally {
+                Files.deleteIfExists(pathspecFile);
+            }
         } catch (IOException | InterruptedException e) {
             throw failure("暂存失败", e);
         }
     }
 
+    /**
+     * 把待暂存路径写成 NUL 分隔的 UTF-8 文件。
+     *
+     * <p>放在 {@code .labex-agent/}：该目录既被 {@link ProjectScanPolicy} 排除出扫描与版本库，
+     * 也是提交信息临时文件已有的位置。
+     */
+    private Path writePathspecFile(Path root, List<String> targets) throws IOException {
+        Path pathspecFile = root.resolve(".labex-agent").resolve("pathspec-" + System.nanoTime() + ".txt");
+        Files.createDirectories(pathspecFile.getParent());
+        byte[] separator = {'\0'};
+        try (OutputStream out = Files.newOutputStream(pathspecFile)) {
+            for (String target : targets) {
+                out.write(target.getBytes(StandardCharsets.UTF_8));
+                out.write(separator);
+            }
+        }
+        return pathspecFile;
+    }
+
     /** 提交已暂存的改动。没有暂存内容时拒绝，避免产生空提交。 */
     public ProjectGitDtos.CommitResult commit(StudentProject project, String message) {
+        return commit(project, message, null);
+    }
+
+    /**
+     * 以指定身份提交。{@code identity} 为 null 时用仓库兜底身份（{@code Labex Agent}）。
+     *
+     * <p>面板提交把当前登录用户作为 author/committer，否则提交图里所有提交都叫
+     * 「Labex Agent」，用户无法区分自己提交的和系统生成的。
+     */
+    public ProjectGitDtos.CommitResult commit(StudentProject project, String message, ProjectGitIdentity identity) {
         String trimmed = message == null ? "" : message.trim();
         if (trimmed.isEmpty()) {
             throw new ProjectGitException("提交信息不能为空");
@@ -105,7 +156,7 @@ public class ProjectGitService {
             if (staged.isBlank()) {
                 throw new ProjectGitException("没有已暂存的改动，请先勾选文件");
             }
-            commitWithMessage(root, gitDir, trimmed);
+            commitWithMessage(root, gitDir, trimmed, identity);
             String sha = git.git(root, gitDir, properties.getQueryTimeoutSeconds(),
                     List.of("rev-parse", "HEAD")).trimmed();
             int fileCount = countFiles(root, gitDir, sha);
@@ -147,7 +198,9 @@ public class ProjectGitService {
             git.git(root, gitDir, properties.getWriteTimeoutSeconds(),
                     List.of("read-tree", "--reset", "-u", resolved));
             String message = "Revert \"" + subject + "\"";
-            commitWithMessage(root, gitDir, message);
+            // 回滚是系统生成的提交，必须显式写明身份：仓库已不再持有 user.name，
+            // 依赖环境配置会让它记成开发机的全局身份，或在无配置的机器上直接失败。
+            commitWithMessage(root, gitDir, message, ProjectGitRepository.fallbackIdentity());
             String newSha = git.git(root, gitDir, properties.getQueryTimeoutSeconds(),
                     List.of("rev-parse", "HEAD")).trimmed();
             int fileCount = countFiles(root, gitDir, newSha);
@@ -165,15 +218,12 @@ public class ProjectGitService {
     }
 
     private int countFiles(Path root, Path gitDir, String sha) throws IOException, InterruptedException {
+        // 用 --shortstat 的 "N files changed" 取数量：diff-tree 的完整文件清单会随提交规模线性增长，
+        // 上千个文件的首次提交会撞上输出上限被截断，数量就少算了。
         String output = git.git(root, gitDir, properties.getQueryTimeoutSeconds(),
-                List.of("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", sha)).output();
-        int count = 0;
-        for (String entry : output.split("\u0000")) {
-            if (!entry.isBlank()) {
-                count++;
-            }
-        }
-        return count;
+                List.of("show", "--shortstat", "--format=", sha)).trimmed();
+        Matcher matcher = SHORTSTAT_FILES.matcher(output);
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
     }
 
     /**
@@ -181,14 +231,20 @@ public class ProjectGitService {
      *
      * <p>不走 {@code -m}：消息里的换行、引号、冒号在命令行上要转义，Windows 与 Linux 的
      * 转义规则还不一样；写文件交给 git 自己读，跨平台一致。
+     *
+     * <p>{@code identity} 为 null 时用系统兜底身份（{@code Labex Agent}）：回滚提交、终端与 Agent
+     * 自己的提交都属于这一类。面板提交传入当前用户，让提交图能区分「谁提交的」。
      */
-    private void commitWithMessage(Path root, Path gitDir, String message) throws IOException, InterruptedException {
+    private void commitWithMessage(Path root, Path gitDir, String message,
+                                   ProjectGitIdentity identity) throws IOException, InterruptedException {
+        ProjectGitIdentity resolvedIdentity = identity == null ? ProjectGitRepository.fallbackIdentity() : identity;
         Path messageFile = root.resolve(".labex-agent").resolve("commit-message-" + System.nanoTime() + ".txt");
         Files.createDirectories(messageFile.getParent());
         try {
             Files.writeString(messageFile, message, StandardCharsets.UTF_8);
             git.git(root, gitDir, properties.getWriteTimeoutSeconds(),
-                    List.of("commit", "--file", messageFile.toString()));
+                    List.of("commit", "--file", messageFile.toString()), null,
+                    resolvedIdentity.environment());
         } finally {
             Files.deleteIfExists(messageFile);
         }

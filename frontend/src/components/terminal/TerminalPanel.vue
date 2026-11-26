@@ -216,6 +216,20 @@ function renderManagedExecution(termData, result = {}) {
   termData.lastExecution = normalizeManagedTerminalResult(result)
 }
 
+/**
+ * PTY 模式下没有「命令结束」回调：终端是一条持续的 shell 会话，后端只转发字节流。
+ *
+ * <p>回车是唯一能在前端可靠观测到的边界，因此按回车就通知一次工作区。命令可能已经改过
+ * 工作区（`git add/commit/checkout`、`npm install` 等），不通知的话文件树、源码管理面板
+ * 与活动栏角标都会停在旧状态，只能手动刷新或切走再切回。
+ *
+ * <p>工作区侧的刷新带合并窗口，连按回车不会打出一串请求。
+ */
+function notifyCommandSubmitted(data) {
+  if (typeof data !== 'string' || !data.includes('\r')) return
+  emit('command-finished')
+}
+
 async function runManagedCommand(command, termData) {
   try {
     const response = await projectApi.terminalRunSession(props.projectId, termData.managedSessionId, command, {
@@ -295,7 +309,10 @@ async function tryCreatePtyTerminal(hostId, container) {
         termData = createTerminal(container, {
           name: `Terminal ${terminals.value.length + 1}`,
           theme: props.isDark ? VSCODE_DARK_THEME : VSCODE_LIGHT_THEME,
-          onRawInput: (data) => termWs.sendInput(data)
+          onRawInput: (data) => {
+            termWs.sendInput(data)
+            notifyCommandSubmitted(data)
+          }
         })
 
         termData.managedSessionId = sid

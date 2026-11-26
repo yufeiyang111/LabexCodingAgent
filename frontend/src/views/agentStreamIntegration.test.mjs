@@ -13,9 +13,22 @@ const usagePanelSource = await readFile(new URL('../components/cloud/UsagePanel.
 
 test('terminal command completion reloads the file tree without manual refresh', () => {
   assert.match(source, /@command-finished="onTerminalCommandFinished"/)
-  assert.match(source, /function onTerminalCommandFinished\(\) \{[\s\S]*setTimeout\(\(\) => \{ void loadRoot\(\) \}, 150\)/)
+  assert.match(source, /function onTerminalCommandFinished\(\) \{[\s\S]*setTimeout\(\(\) => \{[\s\S]*?loadRoot\(\)[\s\S]*?\}, 150\)/)
+  // git 面板与活动栏角标同样要跟着终端命令刷新：命令可能改过 add/commit/checkout。
+  assert.match(source, /setTimeout\(\(\) => \{[\s\S]*?loadRoot\(\)[\s\S]*?refreshGitViews\(\)[\s\S]*?\}, 150\)/)
   assert.match(terminalPanelSource, /defineEmits\(\[[^\]]*'command-finished'/)
   assert.match(terminalPanelSource, /emit\('command-finished'\)/)
+})
+
+test('PTY terminal input notifies the workspace on Enter so git views refresh', () => {
+  // PTY 模式没有「命令结束」回调，只能按回车推断边界；不发通知则源码管理面板永远停在旧状态。
+  assert.match(terminalPanelSource, /onRawInput: \(data\) => \{[\s\S]*?notifyCommandSubmitted\(data\)/)
+  assert.match(terminalPanelSource, /function notifyCommandSubmitted\(data\) \{[\s\S]*?emit\('command-finished'\)/)
+})
+
+test('agent turn completion refreshes the source control panel', () => {
+  // 每轮 Agent 结束都重读 git 状态：它可能在 shell 里做过 commit。
+  assert.match(source, /function refreshGitViews\(\) \{[\s\S]*?gitRefreshKey\.value \+= 1[\s\S]*?refreshGitPendingCount\(\)/)
 })
 
 test('CloudWorkspace delegates file ownership to useWorkspaceFiles', () => {

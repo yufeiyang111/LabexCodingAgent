@@ -70,6 +70,20 @@ class GitPorcelainParserTest {
         assertThat(GitPorcelainParser.parseStatus(output, 2)).hasSize(2);
     }
 
+    /**
+     * 输出被上限切断时最后一个分段是残片（没有结尾 NUL）。它的路径不完整，
+     * 拿去 {@code git add} 会报 pathspec 不匹配，所以解析前必须丢掉。
+     */
+    @Test
+    void parsesOnlyWholeEntriesWhenTheOutputWasCutMidEntry() {
+        String truncated = "?? a.txt\u0000?? b.txt\u0000?? LabexAgent-backup/backend/src/test";
+
+        List<ProjectGitDtos.StatusEntry> entries = GitPorcelainParser.parseStatus(truncated, 100);
+
+        assertThat(entries).extracting(ProjectGitDtos.StatusEntry::path)
+                .containsExactly("a.txt", "b.txt");
+    }
+
     @Test
     void parsesNameStatusForPlainAndRenamedFiles() {
         String output = "M\u0000src/Main.java\u0000R100\u0000src/Old.java\u0000src/New.java\u0000D\u0000src/Gone.java\u0000";
@@ -137,6 +151,25 @@ class GitPorcelainParserTest {
         // 没有分支头（未带 --branch）时返回 null，调用方回落到 rev-parse
         assertThat(GitPorcelainParser.hasCommitsFromStatus(" M a.txt\u0000")).isNull();
         assertThat(GitPorcelainParser.hasCommitsFromStatus("")).isNull();
+    }
+
+    /**
+     * 面板徽章不能写死 master：用户在终端里 {@code git checkout -b feature} 之后，
+     * 提交图跟随 HEAD 显示 feature 的提交，徽章必须显示同一条分支。
+     */
+    @Test
+    void readsTheCurrentBranchFromTheStatusHeader() {
+        assertThat(GitPorcelainParser.branchFromStatus("## master\u0000 M a.txt\u0000")).isEqualTo("master");
+        assertThat(GitPorcelainParser.branchFromStatus("## feature\u0000")).isEqualTo("feature");
+        assertThat(GitPorcelainParser.branchFromStatus(
+                "## feature/x...origin/feature/x [ahead 2]\u0000")).isEqualTo("feature/x");
+        assertThat(GitPorcelainParser.branchFromStatus(
+                "## No commits yet on master\u0000?? a.txt\u0000")).isEqualTo("master");
+        assertThat(GitPorcelainParser.branchFromStatus("## HEAD (no branch)\u0000"))
+                .isEqualTo("HEAD (no branch)");
+        // 没有分支头时交给调用方兜底
+        assertThat(GitPorcelainParser.branchFromStatus(" M a.txt\u0000")).isNull();
+        assertThat(GitPorcelainParser.branchFromStatus(null)).isNull();
     }
 
     /**

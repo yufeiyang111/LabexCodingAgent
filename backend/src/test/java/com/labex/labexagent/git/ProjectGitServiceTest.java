@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.labex.entity.StudentProject;
 import com.labex.labexagent.workspace.WorkspaceLeaseService;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -209,10 +210,120 @@ class ProjectGitServiceTest {
     }
 
     @Test
+    void stageAcceptsMorePathsThanTheCommandLineLimit() throws Exception {
+        // 300 条长路径的 pathspec 已超过 5 万字符：Windows 命令行上限 32767，
+        // ProcessBuilder 在 create 阶段直接抛 CreateProcess error=206，git 根本没启动。
+        List<String> paths = longPaths(300);
+
+        service.stage(project, paths);
+
+        assertThat(service.status(project).stagedCount()).isEqualTo(300);
+    }
+
+    @Test
+    void statusListsEveryChangedFileBeyondTheOutputCap() throws Exception {
+        // 固定 120k 字符的输出上限在 1000 个文件左右切断清单：面板只显示前 970 个，
+        // 剩下的文件既看不见也勾不上。上限必须按条目数算。
+        longPaths(700);
+
+        ProjectGitDtos.StatusView status = service.status(project);
+
+        assertThat(status.entries()).hasSize(700);
+    }
+
+    @Test
+    void commitReportsEveryFileInALargeInitialCommit() throws Exception {
+        // countFiles 曾经用 diff-tree 的完整清单，同样撞上 120k 上限，提交成功但提示的文件数偏少。
+        longPaths(700);
+        service.stage(project, List.of());
+
+        ProjectGitDtos.CommitResult result = service.commit(project, "initial import");
+
+        assertThat(result.fileCount()).isEqualTo(700);
+        assertThat(history.commitDetail(project, result.sha()).files()).hasSize(700);
+    }
+
+    @Test
     void stageRejectsEscapingPaths() {
         assertThatThrownBy(() -> service.stage(project, List.of("../outside.txt")))
                 .isInstanceOf(ProjectGitService.ProjectGitException.class)
                 .hasMessageContaining("工作区相对路径");
+    }
+
+    /**
+     * 面板提交必须记在当前用户名下：否则提交图里所有提交都叫「Labex Agent」，
+     * 用户分不清哪条是自己提交的、哪条是回滚生成的。
+     */
+    @Test
+    void panelCommitUsesTheSuppliedIdentity() throws Exception {
+        write("a.txt", "one\n");
+        service.stage(project, List.of());
+
+        ProjectGitDtos.CommitResult result = service.commit(project, "my change",
+                ProjectGitIdentity.of(7, "张三", "zhangsan", "zhangsan@example.com"));
+
+        ProjectGitDtos.CommitPage page = history.commits(project, null, 5);
+        assertThat(page.commits().get(0).sha()).isEqualTo(result.sha());
+        assertThat(page.commits().get(0).authorName()).isEqualTo("张三");
+    }
+
+    /** 不传身份时走兜底身份，回滚提交走的也是这条路。 */
+    @Test
+    void commitWithoutIdentityFallsBackToTheRepositoryDefault() throws Exception {
+        write("a.txt", "one\n");
+        service.stage(project, List.of());
+
+        service.commit(project, "fallback");
+
+        assertThat(history.commits(project, null, 5).commits().get(0).authorName())
+                .isEqualTo(ProjectGitRepository.COMMITTER_NAME);
+    }
+
+    /** 仓库不再持有 user.name/user.email，兜底身份只写在沙箱 HOME 的 gitconfig 里。 */
+    @Test
+    void repositoryConfigNoLongerPinsTheCommitterIdentity() throws Exception {
+        service.status(project);
+
+        Path config = workspace.resolve(".labex/git-snapshots/config");
+        assertThat(Files.readString(config)).doesNotContain("[user]");
+        assertThat(ProjectGitRepository.globalConfigFile(workspace)).exists();
+    }
+
+    /**
+     * 用户在终端里设的全局身份必须生效，不能被仓库配置压掉。
+     *
+     * <p>用沙箱 HOME 作为 {@code GIT_CONFIG_GLOBAL}：开发机自己的 git 身份不参与这条断言。
+     */
+    @Test
+    void terminalCommitUsesTheUserGlobalIdentity() throws Exception {
+        service.status(project);
+        Path fallbackConfig = ProjectGitRepository.globalConfigFile(workspace);
+        Files.writeString(fallbackConfig,
+                "[user]\n\tname = Li Si\n\temail = lisi@example.com\n", StandardCharsets.UTF_8);
+        write("a.txt", "one\n");
+        service.stage(project, List.of("a.txt"));
+
+        ProcessBuilder commit = new ProcessBuilder("git", "commit", "-m", "terminal commit")
+                .directory(workspace.toFile())
+                .redirectErrorStream(true);
+        commit.environment().put("GIT_CONFIG_GLOBAL", fallbackConfig.toString());
+        assertThat(commit.start().waitFor()).isZero();
+
+        assertThat(history.commits(project, null, 5).commits().get(0).authorName()).isEqualTo("Li Si");
+    }
+
+    /** 早期版本把兜底身份写进了仓库 local 配置，升级后要清掉，否则用户全局身份仍然被压。 */
+    @Test
+    void legacyCommitterIdentityIsClearedFromRepositoryConfig() throws Exception {
+        service.status(project);
+        Path gitDir = workspace.resolve(".labex/git-snapshots");
+        new ProcessBuilder("git", "--git-dir", gitDir.toString(), "config", "--local",
+                "user.name", ProjectGitRepository.COMMITTER_NAME).start().waitFor();
+        // 让配置缓存失效：删掉 HEAD 后重新初始化
+        Files.delete(gitDir.resolve("HEAD"));
+        service.status(project);
+
+        assertThat(Files.readString(gitDir.resolve("config"))).doesNotContain("user.name");
     }
 
     @Test
@@ -286,6 +397,20 @@ class ProjectGitServiceTest {
         assertThat(diff).contains("Binary files").doesNotContain("GIT binary patch");
     }
 
+    /**
+     * 生成路径总长明显超过 32767 字符（也超过 120k 字符输出上限）的文件，
+     * 模拟「一次全选提交上千个文件」。路径本身压到两级目录、文件名长，创建成本才够低。
+     */
+    private List<String> longPaths(int count) throws Exception {
+        List<String> paths = new java.util.ArrayList<>();
+        String filler = "x".repeat(150);
+        for (int index = 0; index < count; index++) {
+            String path = "src/ServiceComponentTest" + index + filler + ".java";
+            write(path, "class C" + index + " {}\n");
+            paths.add(path);
+        }
+        return paths;
+    }
     private void write(String relativePath, String content) throws Exception {
         Path target = workspace.resolve(relativePath);
         Files.createDirectories(target.getParent());

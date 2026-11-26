@@ -13,10 +13,16 @@ public final class ProjectGitDtos {
     public record StatusEntry(String path, String oldPath, String status, boolean staged) {
     }
 
-    /** 工作区相对 HEAD 的整体状态。 */
-    public record StatusView(boolean initialized, int unstagedCount, int stagedCount, List<StatusEntry> entries) {
+    /**
+     * 工作区相对 HEAD 的整体状态。
+     *
+     * <p>{@code branch} 是 {@code HEAD} 当前指向的分支名。前端不再写死 {@code master}：
+     * 用户可以在终端里 {@code git checkout -b}，提交图跟随 HEAD，徽章必须显示同一条分支。
+     */
+    public record StatusView(boolean initialized, String branch, int unstagedCount, int stagedCount,
+                             List<StatusEntry> entries) {
         public static StatusView empty() {
-            return new StatusView(false, 0, 0, List.of());
+            return new StatusView(false, null, 0, 0, List.of());
         }
     }
 

@@ -53,6 +53,7 @@
                     </button>
                   </li>
                 </ul>
+                <div v-else-if="detailError" class="gg-error">{{ detailError }}</div>
                 <div v-else class="gg-loading">正在读取文件清单…</div>
                 <div class="gg-actions">
                   <button class="gg-revert" :disabled="reverting" @click="revertTo(commit.sha, commit.message)">
@@ -87,12 +88,12 @@ import IconUser from '~icons/lucide/user'
 import { projectApi } from '@/api'
 import FileIcon from '@/components/icons/FileIcon.vue'
 import { formatFullTime } from '@/constants/conversationList'
-import { formatCommitTime, groupCommitsByDay, splitGitPath, statusClass, statusLabel } from '@/composables/git/sourceControlModel'
+import { DEFAULT_BRANCH_NAME, formatCommitTime, groupCommitsByDay, splitGitPath, statusClass, statusLabel } from '@/composables/git/sourceControlModel'
 
 const props = defineProps({
   projectId: { type: [Number, String], default: null },
   refreshKey: { type: [Number, String], default: 0 },
-  branchName: { type: String, default: 'master' },
+  branchName: { type: String, default: DEFAULT_BRANCH_NAME },
   /** 当前正在中栏展示的 diff 路径，用于高亮对应行。 */
   activePath: { type: String, default: '' }
 })
@@ -105,6 +106,7 @@ const loading = ref(false)
 const reverting = ref(false)
 const activeSha = ref(null)
 const detail = ref(null)
+const detailError = ref('')
 
 const groups = computed(() => groupCommitsByDay(commits.value))
 const headSha = computed(() => commits.value[0]?.sha || null)
@@ -156,15 +158,19 @@ async function openCommit(sha) {
   if (activeSha.value === sha) {
     activeSha.value = null
     detail.value = null
+    detailError.value = ''
     return
   }
   activeSha.value = sha
   detail.value = null
+  detailError.value = ''
   try {
     const result = await projectApi.gitCommitDetail(props.projectId, sha)
     if (result.code === 0) detail.value = result.data
+    else detailError.value = result.message || '读取文件清单失败'
   } catch (error) {
     detail.value = null
+    detailError.value = error?.response?.data?.message || error?.message || '读取文件清单失败'
   }
 }
 
@@ -190,6 +196,7 @@ async function revertTo(sha, message) {
     emit('reverted', result.data)
     activeSha.value = null
     detail.value = null
+    detailError.value = ''
     await reload()
   } catch (error) {
     ElMessage.error(error?.response?.data?.message || error?.message || '回滚失败')

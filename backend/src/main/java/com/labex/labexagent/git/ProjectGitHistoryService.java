@@ -96,15 +96,30 @@ public class ProjectGitHistoryService {
                                     + FIELD + "%P" + FIELD + "%s" + RECORD, resolved)).output())
                     .stream().findFirst()
                     .orElseThrow(() -> new ProjectGitService.ProjectGitException("提交不存在"));
-            List<ProjectGitDtos.CommitFile> files = GitPorcelainParser.parseNameStatus(git.git(root, gitDir,
-                    properties.getQueryTimeoutSeconds(),
-                    List.of("diff-tree", "--no-commit-id", "--name-status", "-M", "-r", "-z", "--root", resolved)).output());
-            GitPorcelainParser.applyNumstat(git.git(root, gitDir, properties.getQueryTimeoutSeconds(),
-                    List.of("diff-tree", "--no-commit-id", "--numstat", "-M", "-r", "-z", "--root", resolved)).output(), files);
+            List<ProjectGitDtos.CommitFile> files = GitPorcelainParser.parseNameStatus(listingFileList(
+                    root, gitDir, List.of("diff-tree", "--no-commit-id", "--name-status", "-M", "-r", "-z", "--root", resolved)));
+            GitPorcelainParser.applyNumstat(listingFileList(
+                    root, gitDir, List.of("diff-tree", "--no-commit-id", "--numstat", "-M", "-r", "-z", "--root", resolved)),
+                    files);
             return new ProjectGitDtos.CommitDetail(summary, files);
         } catch (IOException | InterruptedException e) {
             throw failure("读取提交详情失败", e);
         }
+    }
+
+    /**
+     * 提交里可能包含几千个文件（首次提交就是整个工作区），固定 120k 字符的输出上限会把清单
+     * 截断在半条记录上。这里复用 status 的条目预算，换算出这次输出的字符上限。
+     */
+    private String listingFileList(Path root, Path gitDir, List<String> args)
+            throws IOException, InterruptedException {
+        GitCommandRunner.CommandResult result = git.gitListing(root, gitDir,
+                properties.getQueryTimeoutSeconds(), args, properties.getStatusMaxEntries());
+        if (result.truncated()) {
+            throw new ProjectGitService.ProjectGitException(
+                    "该提交的文件数超过 " + properties.getStatusMaxEntries() + " 个，无法完整列出");
+        }
+        return result.output();
     }
 
     /** 某次提交相对其父提交的补丁。{@code path} 为空表示整个提交。不传 {@code --binary}，理由同 {@link #workingDiff}。 */

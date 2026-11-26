@@ -37,7 +37,7 @@ final class GitPorcelainParser {
         if (output == null || output.isEmpty()) {
             return entries;
         }
-        String[] parts = output.split("\u0000", -1);
+        String[] parts = completeEntries(output).split("\u0000", -1);
         int start = 0;
         if (parts.length > 0 && parts[0].startsWith(BRANCH_HEADER_PREFIX)) {
             start = 1;
@@ -66,6 +66,52 @@ final class GitPorcelainParser {
                     normalizeStatus(indexStatus, workTreeStatus), indexStatus != ' ' && indexStatus != '?'));
         }
         return entries;
+    }
+
+    /**
+     * 丢掉被输出上限切断的半条记录。
+     *
+     * <p>porcelain 的每个分段都以 NUL 结尾；截断点落在条目中间时，最后一个分段是残片，
+     * 路径不完整，拿去 {@code git add} 会报 pathspec 不匹配，列在面板上也会指向不存在的文件。
+     */
+    private static String completeEntries(String output) {
+        if (output.endsWith("\u0000")) {
+            return output;
+        }
+        int lastSeparator = output.lastIndexOf('\u0000');
+        return lastSeparator < 0 ? "" : output.substring(0, lastSeparator + 1);
+    }
+
+    /**
+     * 从 {@code status --branch} 的分支头读出当前分支名。
+     *
+     * <p>分支头形如 {@code ## master}、{@code ## master...origin/master}、
+     * {@code ## No commits yet on master}、{@code ## HEAD (no branch)}。只有第一段是真正有用的：
+     * 上游追踪信息与「落后 N 个提交」属于远端同步，本面板不做，一并丢弃。
+     *
+     * @return 分支名；分离头指针时返回 {@code (no branch)} 之类的原文，输出里没有分支头时返回 null
+     */
+    static String branchFromStatus(String output) {
+        if (output == null) {
+            return null;
+        }
+        int headerEnd = output.indexOf('\u0000');
+        String header = headerEnd < 0 ? output : output.substring(0, headerEnd);
+        if (!header.startsWith(BRANCH_HEADER_PREFIX)) {
+            return null;
+        }
+        String rest = header.substring(BRANCH_HEADER_PREFIX.length()).trim();
+        if (rest.startsWith("No commits yet on ")) {
+            return rest.substring("No commits yet on ".length()).trim();
+        }
+        if (rest.startsWith("Initial commit on ")) {
+            return rest.substring("Initial commit on ".length()).trim();
+        }
+        int trackingSeparator = rest.indexOf("...");
+        if (trackingSeparator >= 0) {
+            rest = rest.substring(0, trackingSeparator);
+        }
+        return rest.isBlank() ? null : rest.trim();
     }
 
     /**
@@ -98,7 +144,7 @@ final class GitPorcelainParser {
         if (output == null || output.isEmpty()) {
             return files;
         }
-        String[] parts = output.split("\u0000", -1);
+        String[] parts = completeEntries(output).split("\u0000", -1);
         for (int index = 0; index < parts.length; index++) {
             String status = parts[index];
             if (status.isBlank()) {

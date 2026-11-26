@@ -299,7 +299,10 @@ git 把后半段当 pathspec 报 `did not match any file(s) known to git`。回�
 里既违背直觉，也和「Agent 改动」抢同一块空间。
 
 **`SourceControlPanel.vue`**（复刻 VSCode 源代码管理）
-- 头部：标题 + `master` 分支 chip（`git-branch` 图标）+ 刷新 / clone 两颗图标按钮
+- 头部：标题 + 当前分支 chip（`git-branch` 图标）+ 刷新 / clone 两颗图标按钮
+  - 分支名来自 `/git/status` 的 `branch` 字段（解析自 `git status --branch`），**不是常量**：
+    用户可以在终端里 `git checkout -b feature`，提交图跟随 HEAD，徽章必须显示同一条分支。
+    `DEFAULT_BRANCH_NAME` 只在响应缺字段时兜底
 - 提交信息输入框在**上方**，主提交按钮紧贴其下，右侧是「全选 / 取消全选」按钮
   - 按钮默认是**描边幽灵态**（不可提交时只是不可点，不是一块灰块）；输入了信息且勾选了文件
     才整组变成实心强调色。旧版禁用态是一整块灰底，看起来像坏掉的控件
@@ -316,12 +319,16 @@ git 把后半段当 pathspec 报 `did not match any file(s) known to git`。回�
 - clone 地址**默认折叠**：令牌一小时过期，提前拉没有意义；展开时才请求，复制按钮带文字反馈
 
 **`GitGraphSection.vue`**（图表，内嵌在同一个面板的「图表」分组）
-- 竖线串节点，HEAD 节点实心带光晕，最新提交带分支标签（`master`）
+- 竖线串节点，HEAD 节点实心带光晕，最新提交带分支标签（同 `branchName`，即当前 HEAD 分支）
 - **按天分组**：分组标题承担日期，行内只留时分；一天提十几条时「哪天做的」不再被相对时间淹没
   （`groupCommitsByDay` / `formatCommitTime` 早已存在，此前无人调用）
 - 点开某条：sha / 作者 / 完整时间 + 文件清单（类型图标、状态方块、增删行数），
   点文件同样在中栏打开该提交的 diff；展开有 140ms 的位移淡入
+- 文件清单读取失败时显示错误文本，不会一直停在「正在读取文件清单…」
 - 「回滚到此提交」按钮，二次确认
+- **刷新时机**：面板自己的提交/回滚、终端里按回车之后、以及每轮 Agent 对话结束都会重读
+  status 与 commits（`CloudWorkspace.refreshGitViews`）。此前只有面板自己提交才刷新，
+  终端里 `git commit` 完图表不动，必须手动点刷新或切走再切回
 
 配色走 `--theme-*` 变量 + `html[data-theme="dark"]` 覆盖，与侧边栏其余面板同一套主题语言。
 初版硬编码深色值，浅色主题下几乎不可读，已修正。图标一律用 `~icons/lucide/*` 按需引入
@@ -420,15 +427,37 @@ diff 一律不传 `--binary`：二进制文件只显示 `Binary files ... differ
 - 文件浏览器仍会显示 `.git`，与 `.labex/`、`.labex-agent/` 的现有行为一致（浏览器始终显示平台目录）。
 - `commits()` 也必须调 `ensureInitialized`：只读历史时如果不建 gitfile，Agent 那条路仍然是漏的。
 
+### 6.8 大改动集：命令行长度与输出上限
+
+一个项目的工作区可以是 8000 多个文件（含上传的备份目录）。这类仓库暴露两个上限问题，表现都是
+「操作看起来生效了，实际只处理了一部分」。
+
+**命令行长度**：`git add -- <path> <path> ...` 的 pathspec 直接进 argv。实测一次全选提交 970 个
+文件就是 17 万字符，超过 Windows 的 32767 字符上限，`ProcessBuilder.start` 在 create 阶段抛
+`CreateProcess error=206, 文件名或扩展名太长`，git 根本没启动——面板上就是「暂存失败」。
+修法：pathspec 写进 `.labex-agent/pathspec-*.txt`，用 `--pathspec-from-file=<file>
+--pathspec-file-nul` 交给 git 自己读，长度只受内存限制，含空格/换行的路径也原样传递。
+文件用后即删；`.labex-agent/` 已被 `ProjectScanPolicy` 排除，不会污染版本库。
+
+**输出上限**：`GitCommandRunner` 的固定 `MAX_OUTPUT = 120_000` 是为 `git log` / `git diff` 定的，
+但 `status --porcelain` 和 `diff-tree --name-status` 的输出条数由文件数决定。1563 条改动共 17.6
+万字符，固定上限会把清单切在半条记录上：面板只显示前 970 个文件，剩下的既看不见也勾不上。
+修法：这两类逐条列文件的命令走 `GitCommandRunner.gitListing(...)`，按
+`status-max-entries × 512` 换算字符上限；解析前丢掉被切断的最后一条残片（残片的路径不完整，
+拿去 `git add` 会报 pathspec 不匹配）。
+
+提交后的「N 个文件」改用 `git show --shortstat`：它的输出长度不随提交规模增长。
+
 ## 7. 测试策略
 
 | 层 | 测什么 | 实现 |
 |---|---|---|
 | 后端单测 | 排除规则与扫描名单一致 | `ProjectGitExcludeTest`（3） |
-| 后端单测 | porcelain / name-status / numstat 解析 | `GitPorcelainParserTest`（8） |
+| 后端单测 | porcelain / name-status / numstat 解析、截断残片丢弃 | `GitPorcelainParserTest`（12） |
 | 后端单测（关键） | **索引隔离**：快照不碰暂存索引 | `ProjectGitIndexIsolationTest`（3） |
-| 后端单测 | status / stage / commit / 分页 / revert | `ProjectGitServiceTest`（18） |
+| 后端单测 | status / stage / commit / 分页 / revert | `ProjectGitServiceTest`（21） |
 | 后端单测 | 首次提交前：历史为空、未跟踪/二进制文件出 diff | `ProjectGitServiceTest`（§6.6） |
+| 后端单测（关键） | **大改动集**：pathspec 超命令行上限、status 与提交清单超输出上限 | `ProjectGitServiceTest`（§6.8） |
 | 后端单测（关键） | **`.git` gitfile 指向本项目仓库**，不泄漏外层仓库历史 | `ProjectGitFileTest`（5） |
 | 后端单测 | git 查找上界 = 工作区父目录；宿主机环境只透传白名单 | `WorkerPolicyEnvironmentTest`（3） |
 | 后端单测 | clone 令牌签发、校验、篡改、过期、撤销 | `ProjectGitCloneTokenServiceTest`（6） |
@@ -445,6 +474,8 @@ diff 一律不传 `--binary`：二进制文件只显示 `Binary files ... differ
 
 - **不做 push**：本地改动推回云端是 L3 的事，需要冲突合并策略。
 - **不做分支管理**：单分支足够；提交树 UI 先画直线，为将来留位置。
+  - 但**不假装只有一个分支**：用户在终端里 `git checkout -b` 之后，HEAD 会指向别的分支，提交图
+    跟随 HEAD。面板的分支徽章因此读 `status --branch` 的真实值，不再写死 `master`。
 - **不做行级暂存**：按文件勾选已满足需求。
 - **不做自动提交**：由用户决定何时提交。
 - **不改 Agent 侧**：`DiffService` / `ChangesPanel` / apply / reject / undo 全部保持原样。
@@ -474,6 +505,10 @@ diff 一律不传 `--binary`：二进制文件只显示 `Binary files ... differ
 | 回滚与同步并发 | 回滚、stage、commit 都走 `WorkspaceLeaseService` 同一把锁 |
 | 大项目 clone 慢 | 物理成本，已在 `sync/STATUS.md` §4.3 量化 |
 | 用户误以为 Agent 改动已被提交 | 面板明确显示未提交数量；`ChangesPanel` 与 git 面板并列展示 |
+| 改动文件数超过 `status-max-entries` | 面板按上限截断列表（丢掉残片），不阻断提交；上限可调，见 §6.8 |
+| 分支徽章与提交图不一致 | 徽章读 `status --branch` 的真实值，不再写死 `master`，见 §11.9 |
+| 提交作者无法区分 | 面板提交记当前用户，系统提交记 `Labex Agent`，见 §11.9 |
+| 终端/Agent 提交后图表面板不更新 | 终端回车、Agent 回合结束都递刷新信号，见 §11.9 |
 
 ## 11. 实施记录
 
@@ -669,4 +704,68 @@ diff 一律不传 `--binary`：二进制文件只显示 `Binary files ... differ
 「什么算合法 sha」「同一个 git 错误怎么措辞」各写一份。
 
 `ProjectGitServiceTest` 里 13 处只读调用改走 `history` 字段；写路径断言不变。
+
+### 11.8 大改动集：暂存报错与清单截断（2026-11-16）
+
+**现象**：项目 279 的工作区（8397 个文件，含上传的 `LabexAgent-worktree-backup-*` 备份目录）
+里点「提交 970 个文件」，报 `暂存失败：Cannot run program "git" (in directory "..."):
+CreateProcess error=206, 文件名或扩展名太长`。同时面板「更改」列表停在 970 个，而实际改动有 1563 个。
+
+**根因**（同一份数据暴露的两个上限）：
+
+| 位置 | 问题 |
+|---|---|
+| `ProjectGitService.stage` | 970 条 pathspec 直接进 argv ≈ 17 万字符，超过 Windows 32767 上限，进程创建阶段就失败 |
+| `GitCommandRunner.execute` | 固定 `MAX_OUTPUT = 120_000` 把 `status` 输出切在半条记录上，剩余 593 个文件被静默丢弃 |
+| `ProjectGitService.countFiles` | 用 `diff-tree` 的完整清单，同样撞上限，提交成功但提示的文件数偏少 |
+| `ProjectGitHistoryService.commitDetail` | 同上，大提交的详情清单不完整 |
+
+**修法**：pathspec 改走 `--pathspec-from-file` + `--pathspec-file-nul`；逐条列文件的命令按条目数
+换算输出上限（`GitCommandRunner.gitListing`）；解析前丢弃被切断的残片；文件数改用
+`git show --shortstat`。细节见 §6.8。
+
+**验证**
+
+| 项 | 结果 |
+|---|---|
+| 回归测试 | `ProjectGitServiceTest` 新增 3 例（pathspec 超命令行上限、status 超输出上限、大提交计数），`GitPorcelainParserTest` 新增 1 例（残片丢弃） |
+| git 相关后端单测 | 54 通过（`ProjectGitServiceTest` 21 / 其余 33） |
+| 真实工作区副本（8397 文件） | 修复前 `status` 970 条 + 暂存 `error=206`；修复后 1562 条全部列出、全部暂存、提交计数 1562 |
+
+**取舍**：`status-max-entries` 的既有语义是「超过时截断列表，不阻断提交」，本轮沿用；上限
+（默认 2000）仍可经 `LABEX_AGENT_PROJECT_GIT_STATUS_MAX_ENTRIES` 调大。超过上限的改动仍需分批
+提交——这是列表长度的问题，不是暂存能力的问题。
+
+### 11.9 面板说真话：分支、作者、刷新时机（2026-11-16）
+
+三处「显示与事实不符」，都不是缺功能，而是面板在说谎：
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 分支徽章永远写 `master`，提交图却跟随 HEAD | `BRANCH_NAME = 'master'` 是前端常量；`status --branch` 返回的分支名被 DTO 丢掉 | `StatusView.branch` 透出真实分支，前端 `resolveBranchName` 读取 |
+| 所有提交作者都是 `Labex Agent` | 仓库 local 配置写死 `user.name`/`user.email`，而 local 优先级高于用户的 global | 身份从仓库配置移除，兜底值写进沙箱 `HOME/.gitconfig`；面板提交用 `GIT_AUTHOR_*` 记当前用户 |
+| 终端/Agent 提交后图表与角标不动 | 只有面板自己提交才递增 `gitRefreshKey`；PTY 模式没有「命令结束」回调 | 终端回车、Agent 回合结束都调 `refreshGitViews()` |
+
+**身份的三层**（改动集中在 `ProjectGitIdentity` 与 `ProjectGitRepository`）：
+
+| 场景 | 身份来源 |
+|---|---|
+| 面板提交 | 当前登录用户（`displayName` → `username` → `用户 <id>`；邮箱缺失用 `<id>@labex.local`） |
+| 终端 / Agent 提交 | 沙箱 `HOME/.gitconfig` 里的兜底值 `Labex Agent`，用户可自行改写 |
+| 回滚提交 | 显式 `ProjectGitRepository.fallbackIdentity()`，不依赖运行环境的 git 配置 |
+
+**升级动作**：`clearLegacyCommitterIdentity` 会删掉仓库 local 里与本项目兜底值**完全一致**的那份
+`user.name`/`user.email`。用户自己在仓库 local 里显式设过的身份保持不动——只清理我们写进去的。
+
+**验证**
+
+| 项 | 结果 |
+|---|---|
+| 回归测试 | `GitPorcelainParserTest` 新增 1 例（分支名解析，覆盖 `No commits yet`、上游追踪、分离头指针）；`ProjectGitServiceTest` 新增 5 例（面板身份、兜底身份、仓库不再持有身份、终端全局身份生效、旧值清理）；前端 1 例（`resolveBranchName`） |
+| git 相关后端单测 | 56 通过 |
+| 前端 | `git-source-control-model.test.mjs` 15 通过 |
+
+**已知边界**：不带参数的分支管理（新建/切换/合并）仍然没有。用户在终端里 `checkout -b` 之后，
+面板只显示「当前在哪个分支」，不能切换，也不能用图形界面合并——这是 §8 明确不做的事。
+
 

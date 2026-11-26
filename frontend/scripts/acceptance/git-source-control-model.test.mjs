@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  BRANCH_NAME,
+  DEFAULT_BRANCH_NAME,
   buildCloneCommand,
   canCommit,
   defaultSelection,
   formatCommitTime,
   groupCommitsByDay,
+  resolveBranchName,
   splitGitPath,
   statusClass,
   statusLabel,
@@ -104,8 +105,18 @@ test('statusText 给状态方块的悬停提示中文全称', () => {
   assert.equal(statusText('未知'), '修改', '未知字母退回「修改」，不显示空提示')
 })
 
-test('BRANCH_NAME 与仓库初始化的 --initial-branch 一致', () => {
-  // 分支名由 ProjectGitRepository 初始化时固定为 master；面板上的 chip 读同一常量，
-  // 两边写死不同的值时 chip 会显示一个并不存在的分支。
-  assert.equal(BRANCH_NAME, 'master')
+test('resolveBranchName 读服务端返回的 HEAD 分支，不写死 master', () => {
+  // 用户可以在终端里 git checkout -b：图表跟随 HEAD，徽章必须显示同一条分支。
+  assert.equal(resolveBranchName({ branch: 'feature' }), 'feature')
+  assert.equal(resolveBranchName({ branch: '  release/1.0  ' }), 'release/1.0')
+  // 老响应或缺字段时回落到仓库初始化分支
+  assert.equal(resolveBranchName({}), 'master')
+  assert.equal(resolveBranchName(null), 'master')
+  assert.equal(resolveBranchName({ branch: '   ' }), 'master')
+})
+
+test('DEFAULT_BRANCH_NAME 与仓库初始化的 --initial-branch 一致', () => {
+  // 兜底值必须与 ProjectGitRepository 的 `git init --initial-branch` 一致，
+  // 否则首次打开面板会显示一个并不存在的分支。
+  assert.equal(DEFAULT_BRANCH_NAME, 'master')
 })

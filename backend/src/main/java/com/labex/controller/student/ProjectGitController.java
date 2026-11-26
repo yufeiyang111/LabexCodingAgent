@@ -1,11 +1,14 @@
 package com.labex.controller.student;
 
 import com.labex.common.Result;
+import com.labex.entity.AppUser;
 import com.labex.entity.StudentProject;
 import com.labex.labexagent.git.ProjectGitCloneTokenService;
 import com.labex.labexagent.git.ProjectGitDtos;
 import com.labex.labexagent.git.ProjectGitHistoryService;
+import com.labex.labexagent.git.ProjectGitIdentity;
 import com.labex.labexagent.git.ProjectGitService;
+import com.labex.service.AuthService;
 import com.labex.service.StudentProjectService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -40,6 +43,7 @@ public class ProjectGitController {
     private final ProjectGitHistoryService historyService;
     private final ProjectGitCloneTokenService cloneTokens;
     private final StudentProjectService studentProjectService;
+    private final AuthService authService;
 
     @Value("${labex-agent.project-git.public-base-url:}")
     private String configuredPublicBaseUrl;
@@ -47,11 +51,13 @@ public class ProjectGitController {
     public ProjectGitController(ProjectGitService gitService,
                                 ProjectGitHistoryService historyService,
                                 ProjectGitCloneTokenService cloneTokens,
-                                StudentProjectService studentProjectService) {
+                                StudentProjectService studentProjectService,
+                                AuthService authService) {
         this.gitService = gitService;
         this.historyService = historyService;
         this.cloneTokens = cloneTokens;
         this.studentProjectService = studentProjectService;
+        this.authService = authService;
     }
 
     @GetMapping(value = {"/{projectId}/git/status"})
@@ -81,11 +87,21 @@ public class ProjectGitController {
                                                       @RequestBody(required = false) CommitRequest request,
                                                       Authentication auth) {
         try {
-            return Result.success(gitService.commit(ownedProject(projectId, auth),
-                    request == null ? null : request.message()));
+            StudentProject project = ownedProject(projectId, auth);
+            return Result.success(gitService.commit(project,
+                    request == null ? null : request.message(),
+                    commitIdentity(auth)));
         } catch (RuntimeException e) {
             return errorResult(e);
         }
+    }
+
+    /** 面板提交的作者 = 当前登录用户；查不到资料时返回 null，回落到仓库兜底身份。 */
+    private ProjectGitIdentity commitIdentity(Authentication auth) {
+        Integer userId = Integer.parseInt(auth.getName());
+        AppUser user = authService.getById(userId);
+        return user == null ? null
+                : ProjectGitIdentity.of(userId, user.getDisplayName(), user.getUsername(), user.getEmail());
     }
 
     @GetMapping(value = {"/{projectId}/git/commits"})

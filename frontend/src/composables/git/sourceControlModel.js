@@ -5,8 +5,21 @@
  * 放在组件里就只能靠浏览器测，而它们的输入输出完全确定。
  */
 
-/** 版本库的唯一分支：bare 仓库以 `--initial-branch=master` 初始化，产品内没有切换分支的入口。 */
-export const BRANCH_NAME = 'master'
+/**
+ * 仓库初始化分支：{@code ProjectGitRepository} 以 `--initial-branch=master` 建库。
+ *
+ * <p>只作为 `/git/status` 返回空分支名时的兜底显示。真实分支名来自 `git status --branch`：
+ * 用户可以在终端里 `git checkout -b`，提交图跟随 HEAD，徽章不能写死。
+ */
+export const DEFAULT_BRANCH_NAME = 'master'
+
+/** 从 `/git/status` 的响应里取当前分支名；空值回落到仓库初始分支。 */
+export function resolveBranchName(status) {
+  const value = status == null ? '' : status.branch
+  if (typeof value !== 'string') return DEFAULT_BRANCH_NAME
+  const trimmed = value.trim()
+  return trimmed || DEFAULT_BRANCH_NAME
+}
 
 const STATUS_LABELS = {
   A: 'A',

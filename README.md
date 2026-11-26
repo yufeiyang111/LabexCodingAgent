@@ -209,6 +209,10 @@ git 是后端的**运行期依赖**：版本库面板（status / stage / commit 
 
 「回滚到此提交」不会改写历史：它把工作区恢复到目标树并新增一条 `Revert "..."` 提交，因此回滚本身可以再回滚。工作区有未提交改动时拒绝执行，不覆盖用户正在写的内容。其余可调参数（查询/写入超时、分页大小、状态条目上限、diff 字节上限、clone 对外基地址）见 `labex-agent.project-git.*` 与 `.env.example` 的 `LABEX_AGENT_PROJECT_GIT_*`。
 
+改动文件很多时（几千个）有两个上限需要注意：暂存路径经 `--pathspec-from-file` 传给 git，不受命令行长度限制；`status` / 提交详情的清单按 `LABEX_AGENT_PROJECT_GIT_STATUS_MAX_ENTRIES`（默认 2000）截断，超出部分需分批提交。细节见 `backend/src/main/java/com/labex/labexagent/git/README.md` §6.8。
+
+面板读的是工作区唯一仓库（`.labex/git-snapshots`）的 `HEAD`，因此**面板提交、终端里的 `git commit`、Agent 在 shell 里的提交都会出现在同一张提交图里**；Agent 直接改文件不会产生提交，只进 change-set。面板提交记当前登录用户，终端/Agent 提交的兜底身份是 `Labex Agent`，回滚提交同样是 `Labex Agent`；沙箱 `HOME/.gitconfig` 里的 `user.name` 可被用户改写。分支徽章显示 `HEAD` 的真实分支，但**没有图形化的分支切换/合并**（在终端里 `git checkout -b` 之后面板会跟随显示）。
+
 完整环境变量表见 `.env.example` 与 `backend/src/main/resources/application.yml`。
 
 ---

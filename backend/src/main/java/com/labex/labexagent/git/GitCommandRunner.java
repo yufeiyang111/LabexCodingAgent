@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,6 +30,13 @@ public class GitCommandRunner {
     private static final Logger log = LoggerFactory.getLogger(GitCommandRunner.class);
     /** 单次 git 输出上限：超过即截断，防止 `git log`/`git diff` 撑爆堆内存。 */
     public static final int MAX_OUTPUT = 120_000;
+    /**
+     * 逐条列出文件（{@code status --porcelain}、{@code diff-tree --name-status}）时单个条目的保守字符上界。
+     *
+     * <p>这些命令的输出长度由仓库里的文件数决定，固定的 {@link #MAX_OUTPUT} 会在 1000 个文件左右
+     * 把列表切断——实测 1563 条改动共 17.6 万字符。调用方按条目上限换算输出上限，两者才不打架。
+     */
+    public static final int MAX_PORCELAIN_ENTRY_CHARS = 512;
     /** 截断标记。同步供给据此判定内容完整性，被截断的内容不能作为回退依据。 */
     public static final String TRUNCATION_MARKER = "\n...[truncated]";
 
@@ -49,11 +57,25 @@ public class GitCommandRunner {
      */
     public CommandResult run(Path workingDirectory, List<String> command, int timeoutSeconds, Path indexFile)
             throws IOException, InterruptedException {
-        return execute(workingDirectory, command, timeoutSeconds, indexFile, Set.of(0));
+        return execute(workingDirectory, command, timeoutSeconds, indexFile, Set.of(0), MAX_OUTPUT);
     }
 
     private CommandResult execute(Path workingDirectory, List<String> command, int timeoutSeconds, Path indexFile,
                                   Set<Integer> acceptedExitCodes) throws IOException, InterruptedException {
+        return execute(workingDirectory, command, timeoutSeconds, indexFile, acceptedExitCodes, MAX_OUTPUT);
+    }
+
+    private CommandResult execute(Path workingDirectory, List<String> command, int timeoutSeconds, Path indexFile,
+                                  Set<Integer> acceptedExitCodes, int maxOutputChars)
+            throws IOException, InterruptedException {
+        return execute(workingDirectory, command, timeoutSeconds, indexFile, acceptedExitCodes, maxOutputChars,
+                Map.of());
+    }
+
+    private CommandResult execute(Path workingDirectory, List<String> command, int timeoutSeconds, Path indexFile,
+                                  Set<Integer> acceptedExitCodes, int maxOutputChars,
+                                  Map<String, String> extraEnvironment)
+            throws IOException, InterruptedException {
         long startedNanos = System.nanoTime();
         String operation = gitOperation(command);
         log.info("GIT_COMMAND_START operation={} timeoutSeconds={} indexMode={}",
@@ -64,8 +86,9 @@ public class GitCommandRunner {
         if (indexFile != null) {
             builder.environment().put("GIT_INDEX_FILE", indexFile.toString());
         }
+        builder.environment().putAll(extraEnvironment);
         Process process = builder.start();
-        OutputCollector collector = new OutputCollector(process.getInputStream(), MAX_OUTPUT);
+        OutputCollector collector = new OutputCollector(process.getInputStream(), maxOutputChars);
         Thread reader = new Thread(collector, "labex-git-output");
         reader.setDaemon(true);
         reader.start();
@@ -93,7 +116,7 @@ public class GitCommandRunner {
         }
         log.info("GIT_COMMAND_COMPLETE operation={} exitCode={} elapsedMs={} outputChars={} truncated={}",
                 operation, process.exitValue(), elapsedMs(startedNanos), output.length(), collector.truncated());
-        return new CommandResult(process.exitValue(), output);
+        return new CommandResult(process.exitValue(), output, collector.truncated());
     }
 
     /**
@@ -106,7 +129,21 @@ public class GitCommandRunner {
 
     public CommandResult git(Path workTree, Path gitDir, int timeoutSeconds, List<String> args, Path indexFile)
             throws IOException, InterruptedException {
-        return execute(workTree, gitCommand(workTree, gitDir, args), timeoutSeconds, indexFile, Set.of(0));
+        return git(workTree, gitDir, timeoutSeconds, args, indexFile, Map.of());
+    }
+
+    /**
+     * 带额外环境变量的仓库命令。
+     *
+     * <p>唯一的用途是 {@code GIT_AUTHOR_*} / {@code GIT_COMMITTER_*}：面板提交要记在真实用户名下，
+     * 而仓库本地配置里的 {@code user.name} 只是终端与 Agent 提交的兜底身份。用环境变量而不是
+     * {@code git config} 是因为后者会污染仓库配置本身，让「谁提交的」这件事在之后无从区分。
+     */
+    public CommandResult git(Path workTree, Path gitDir, int timeoutSeconds, List<String> args,
+                             Path indexFile, Map<String, String> extraEnvironment)
+            throws IOException, InterruptedException {
+        return execute(workTree, gitCommand(workTree, gitDir, args), timeoutSeconds, indexFile, Set.of(0),
+                MAX_OUTPUT, extraEnvironment);
     }
 
     /**
@@ -119,6 +156,20 @@ public class GitCommandRunner {
     public CommandResult gitDiffNoIndex(Path workTree, Path gitDir, int timeoutSeconds, List<String> args)
             throws IOException, InterruptedException {
         return execute(workTree, gitCommand(workTree, gitDir, args), timeoutSeconds, null, Set.of(0, 1));
+    }
+
+    /**
+     * 逐条列出文件（{@code status --porcelain}、{@code diff-tree --name-status}）时的输出预算。
+     *
+     * <p>这些命令的输出长度由仓库里的文件数决定，固定的 {@link #MAX_OUTPUT} 会在 1000 个文件左右
+     * 把列表切断——实测 1563 条改动共 17.6 万字符。调用方给出条目上限，这里按
+     * {@link #MAX_PORCELAIN_ENTRY_CHARS} 换算成字符上限，两者才不会互相打架。
+     */
+    public CommandResult gitListing(Path workTree, Path gitDir, int timeoutSeconds, List<String> args, int maxEntries)
+            throws IOException, InterruptedException {
+        long maxOutputChars = (long) maxEntries * MAX_PORCELAIN_ENTRY_CHARS;
+        return execute(workTree, gitCommand(workTree, gitDir, args), timeoutSeconds, null, Set.of(0),
+                (int) Math.min(Integer.MAX_VALUE, maxOutputChars));
     }
 
     private List<String> gitCommand(Path workTree, Path gitDir, List<String> args) {
@@ -155,7 +206,7 @@ public class GitCommandRunner {
         return command == null || command.isEmpty() ? "unknown" : command.get(0);
     }
 
-    public record CommandResult(int exitCode, String output) {
+    public record CommandResult(int exitCode, String output, boolean truncated) {
         public String trimmed() {
             return output == null ? "" : output.trim();
         }

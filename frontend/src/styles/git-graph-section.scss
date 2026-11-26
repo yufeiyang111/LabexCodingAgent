@@ -159,6 +159,11 @@
   color: var(--theme-text-muted);
   font-size: 11px;
 }
+.gg-error {
+  padding: 4px 2px;
+  color: var(--theme-danger, #d9534f);
+  font-size: 11px;
+}
 
 .gg-files {
   margin: 0;
