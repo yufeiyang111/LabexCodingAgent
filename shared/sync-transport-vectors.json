@@ -1,0 +1,110 @@
+{
+  "$comment": "双端共享的传输分片向量。由 SyncTransportVectorsTest 从服务端实现生成，Go 侧 TestSharedTransportVectors 断言能复现同样的片数、片长与校验和。改这里必须两端同时跑通。",
+  "version": 1,
+  "frameLimitBytes": 262144,
+  "chunkPayloadBytes": 195840,
+  "checksumAlgorithm": "crc32-ieee",
+  "vectors": [
+    {
+      "name": "empty",
+      "payloadBytes": 0,
+      "payloadSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "total": 1,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 0, "checksum": "00000000" }
+      ]
+    },
+    {
+      "name": "single-byte",
+      "payloadBytes": 1,
+      "payloadSha256": "4a64a107f0cb32536e5bce6c98c393db21cca7f4ea187ba8c4dca8b51d4ea80a",
+      "total": 1,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 1, "checksum": "b8b2cf7f" }
+      ]
+    },
+    {
+      "name": "one-byte-short-of-chunk",
+      "payloadBytes": 195839,
+      "payloadSha256": "f13936b52c1cffa5eb49a65ff8f01046e1b1d297f804662d7e99caf26bf927e4",
+      "total": 1,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 195839, "checksum": "40351e50" }
+      ]
+    },
+    {
+      "name": "exactly-one-chunk",
+      "payloadBytes": 195840,
+      "payloadSha256": "5b2983352d2f33c88e4570f94e042f8d9268dea2ee8c9f9e344c689c509a2166",
+      "total": 1,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 195840, "checksum": "b3292540" }
+      ]
+    },
+    {
+      "name": "one-byte-over-chunk",
+      "payloadBytes": 195841,
+      "payloadSha256": "04a364cba450e190c290a8495d70ba66d47dfb01f0c51f2f45acfd843c908c84",
+      "total": 2,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 1, "decodedBytes": 1, "checksum": "b8b2cf7f" }
+      ]
+    },
+    {
+      "name": "half-mib",
+      "payloadBytes": 524288,
+      "payloadSha256": "f28db4dcb00db2447b33538538601081ec1fc575b23e667bfb33ebe740c8df5a",
+      "total": 3,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 1, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 2, "decodedBytes": 132608, "checksum": "fbb4243d" }
+      ]
+    },
+    {
+      "name": "one-mib",
+      "payloadBytes": 1048576,
+      "payloadSha256": "ea53eb498f9b7dc054aae73924bf25c569604d2c20aa9016f0b8714a1c180c7b",
+      "total": 6,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 1, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 2, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 3, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 4, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 5, "decodedBytes": 69376, "checksum": "4fddb376" }
+      ]
+    },
+    {
+      "name": "exactly-http-threshold",
+      "payloadBytes": 4194304,
+      "payloadSha256": "f1401cb701d2ada7a87f87091698a150196cc48f6a90c609640d62b67efa0fa3",
+      "total": 22,
+      "chunks": [
+        { "seq": 0, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 1, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 2, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 3, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 4, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 5, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 6, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 7, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 8, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 9, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 10, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 11, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 12, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 13, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 14, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 15, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 16, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 17, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 18, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 19, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 20, "decodedBytes": 195840, "checksum": "b3292540" },
+        { "seq": 21, "decodedBytes": 81664, "checksum": "e6e11a43" }
+      ]
+    }
+  ]
+}

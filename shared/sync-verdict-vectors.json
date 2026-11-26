@@ -1,0 +1,374 @@
+{
+  "$comment": "双端共享的冲突判定向量。改这里必须两端同时跑通；生成器见 frontend/scripts/acceptance/generate-verdict-vectors.mjs",
+  "version": 1,
+  "defaults": {
+    "file": {
+      "changeId": "00000000-0000-0000-0000-000000000001",
+      "changeSetId": 1,
+      "path": "src/app.js",
+      "changeType": "modify",
+      "status": "pending",
+      "beforeExisted": true,
+      "beforeContent": "A",
+      "afterContent": "B",
+      "beforeTruncated": false,
+      "afterTruncated": false
+    },
+    "local": {
+      "exists": true,
+      "content": "A",
+      "unknown": false,
+      "createdInBatch": false,
+      "delivered": true
+    }
+  },
+  "vectors": [
+    {
+      "name": "delete-already-absent",
+      "desc": "删除但本地已不存在：本地与云端一致，无需动作",
+      "file": {
+        "changeType": "delete",
+        "afterContent": null
+      },
+      "local": {
+        "exists": false,
+        "content": null
+      },
+      "expect": {
+        "kind": "skip",
+        "reason": "already-absent"
+      }
+    },
+    {
+      "name": "delete-truncated-baseline",
+      "desc": "删除且基线被截断：无法确认本地就是被删的那份",
+      "file": {
+        "changeType": "delete",
+        "afterContent": null,
+        "beforeTruncated": true
+      },
+      "local": {},
+      "expect": {
+        "kind": "conflict",
+        "reason": "truncated-baseline"
+      }
+    },
+    {
+      "name": "delete-content-drift",
+      "desc": "删除但本地内容已变：用户改过，不能删",
+      "file": {
+        "changeType": "delete",
+        "afterContent": null
+      },
+      "local": {
+        "content": "C"
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "content-drift"
+      }
+    },
+    {
+      "name": "delete-null-baseline-with-local-content",
+      "desc": "删除且基线为 null：无法比对，按删除执行（实现如此，不额外拦）",
+      "file": {
+        "changeType": "delete",
+        "beforeContent": null,
+        "afterContent": null
+      },
+      "local": {
+        "content": "C"
+      },
+      "expect": {
+        "kind": "step",
+        "op": "delete"
+      }
+    },
+    {
+      "name": "delete-after-truncated-ignored",
+      "desc": "删除时 afterTruncated 无意义：删除不写内容，截断不构成阻碍",
+      "file": {
+        "changeType": "delete",
+        "afterContent": null,
+        "afterTruncated": true
+      },
+      "local": {},
+      "expect": {
+        "kind": "step",
+        "op": "delete"
+      }
+    },
+    {
+      "name": "delete-null-baseline-missing-local",
+      "desc": "删除且基线为 null 且本地不存在：走 already-absent（不是可删步骤）。与 delete-null-baseline-with-local-content 配对，用来区分 delete 分支是否真的执行",
+      "file": {
+        "changeType": "delete",
+        "beforeContent": null,
+        "afterContent": null
+      },
+      "local": {
+        "exists": false,
+        "content": null
+      },
+      "expect": {
+        "kind": "skip",
+        "reason": "already-absent"
+      }
+    },
+    {
+      "name": "create-absent",
+      "desc": "新建且本地不存在：正常写入",
+      "file": {
+        "changeType": "create",
+        "beforeExisted": false,
+        "beforeContent": null
+      },
+      "local": {
+        "exists": false,
+        "content": null
+      },
+      "expect": {
+        "kind": "step",
+        "op": "write"
+      }
+    },
+    {
+      "name": "create-already-applied",
+      "desc": "新建但本地已是目标内容：重叠窗口重复投递，跳过",
+      "file": {
+        "changeType": "create",
+        "beforeExisted": false,
+        "beforeContent": null
+      },
+      "local": {
+        "content": "B"
+      },
+      "expect": {
+        "kind": "skip",
+        "reason": "already-applied"
+      }
+    },
+    {
+      "name": "create-local-occupied",
+      "desc": "新建但本地已有同名不同内容文件：用户文件，不能覆盖",
+      "file": {
+        "changeType": "create",
+        "beforeExisted": false,
+        "beforeContent": null
+      },
+      "local": {
+        "content": "Z"
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "local-occupied"
+      }
+    },
+    {
+      "name": "create-in-batch-modified",
+      "desc": "本批次刚创建的文件被再次修改：继续写，不算占用",
+      "file": {
+        "changeType": "create",
+        "beforeExisted": false,
+        "beforeContent": null
+      },
+      "local": {
+        "content": "Z",
+        "createdInBatch": true
+      },
+      "expect": {
+        "kind": "step",
+        "op": "write"
+      }
+    },
+    {
+      "name": "create-in-batch-already-target",
+      "desc": "本批次刚创建且内容已是目标：跳过",
+      "file": {
+        "changeType": "create",
+        "beforeExisted": false,
+        "beforeContent": null
+      },
+      "local": {
+        "content": "B",
+        "createdInBatch": true
+      },
+      "expect": {
+        "kind": "skip",
+        "reason": "already-applied"
+      }
+    },
+    {
+      "name": "modify-with-before-existed-false",
+      "desc": "changeType=modify 但 beforeExisted=false：按新建处理（不是修改）",
+      "file": {
+        "beforeExisted": false,
+        "beforeContent": null
+      },
+      "local": {
+        "content": "Z"
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "local-occupied"
+      }
+    },
+    {
+      "name": "modify-missing-local-delivered",
+      "desc": "修改但本地被删且曾交付过：用户删的，不能悄悄复活",
+      "file": {},
+      "local": {
+        "exists": false,
+        "content": null
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "missing-local"
+      }
+    },
+    {
+      "name": "modify-missing-local-never-delivered",
+      "desc": "修改且本地不存在但从未交付：首次同步到空目录，正常写",
+      "file": {},
+      "local": {
+        "exists": false,
+        "content": null,
+        "delivered": false
+      },
+      "expect": {
+        "kind": "step",
+        "op": "write"
+      }
+    },
+    {
+      "name": "modify-already-applied",
+      "desc": "修改但本地已是目标内容：跳过（先比目标态再比基线）",
+      "file": {},
+      "local": {
+        "content": "B"
+      },
+      "expect": {
+        "kind": "skip",
+        "reason": "already-applied"
+      }
+    },
+    {
+      "name": "modify-truncated-baseline",
+      "desc": "修改且基线被截断：不能把截断内容当基线",
+      "file": {
+        "beforeTruncated": true
+      },
+      "local": {},
+      "expect": {
+        "kind": "conflict",
+        "reason": "truncated-baseline"
+      }
+    },
+    {
+      "name": "modify-null-baseline",
+      "desc": "修改且基线为 null：无从比对，按可写处理",
+      "file": {
+        "beforeContent": null
+      },
+      "local": {
+        "content": "Z"
+      },
+      "expect": {
+        "kind": "step",
+        "op": "write"
+      }
+    },
+    {
+      "name": "modify-clean",
+      "desc": "修改且本地等于基线：正常写入",
+      "file": {},
+      "local": {},
+      "expect": {
+        "kind": "step",
+        "op": "write"
+      }
+    },
+    {
+      "name": "modify-content-drift",
+      "desc": "修改且本地既非基线也非目标：用户改过，冲突",
+      "file": {},
+      "local": {
+        "content": "C"
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "content-drift"
+      }
+    },
+    {
+      "name": "modify-after-truncated",
+      "desc": "目标内容被截断：写下去就是残缺文件",
+      "file": {
+        "afterTruncated": true
+      },
+      "local": {},
+      "expect": {
+        "kind": "conflict",
+        "reason": "truncated-target"
+      }
+    },
+    {
+      "name": "create-after-truncated",
+      "desc": "新建但目标内容被截断：同样不允许写",
+      "file": {
+        "changeType": "create",
+        "beforeExisted": false,
+        "beforeContent": null,
+        "afterTruncated": true
+      },
+      "local": {
+        "exists": false,
+        "content": null
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "truncated-target"
+      }
+    },
+    {
+      "name": "probe-unknown-modify",
+      "desc": "本地不可读：任何策略都不得绕过",
+      "file": {},
+      "local": {
+        "unknown": true
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "probe-unknown"
+      }
+    },
+    {
+      "name": "probe-unknown-delete",
+      "desc": "本地不可读 + 删除：未知优先于删除分支",
+      "file": {
+        "changeType": "delete",
+        "afterContent": null
+      },
+      "local": {
+        "unknown": true
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "probe-unknown"
+      }
+    },
+    {
+      "name": "local-exists-null-not-unknown",
+      "desc": "exists=null 在判定层不等于未知：归一层（local view）负责把 exists=null 转成 unknown=true，漏转就会得到 missing-local。Go 侧必须在视图层归一，不能在判定层补",
+      "file": {},
+      "local": {
+        "exists": null,
+        "content": null
+      },
+      "expect": {
+        "kind": "conflict",
+        "reason": "missing-local"
+      }
+    }
+  ]
+}

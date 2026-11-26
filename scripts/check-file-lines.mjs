@@ -22,7 +22,14 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 
 const DEFAULT_TARGETS = [
   'frontend/src/composables/sync',
-  'frontend/src/components/sync'
+  'frontend/src/components/sync',
+  'frontend/src/composables/device',
+  'frontend/src/components/device',
+  // I7 桌面端同步：daemon 的同步模块同样受 ≤400 行约束。
+  // 没有这一行，applier_batch.go 长到 600+ 行也不会被拦下（S2 期间真实发生过）。
+  'daemon/internal/sync',
+  // I7 设备通道（S4）：连接状态机与凭据存储同样受约束。
+  'daemon/internal/device'
 ]
 const SOURCE_EXTENSIONS = ['.js', '.mjs', '.vue', '.ts', '.go', '.java']
 const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git'])
