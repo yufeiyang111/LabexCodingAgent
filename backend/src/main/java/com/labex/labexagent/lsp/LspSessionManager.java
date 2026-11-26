@@ -116,6 +116,11 @@ public class LspSessionManager {
         this.sandboxWorker = sandboxWorker;
     }
 
+    /** 一次 lsp 工具调用的最坏路径：冷启动一个语言服务器 + 一次请求；工具 watchdog 的预算必须大于它。 */
+    public long worstCaseToolCallMs() {
+        return (Math.max(0, startTimeoutSeconds) + Math.max(0, requestTimeoutSeconds)) * 1_000L;
+    }
+
     public Optional<String> status(Path workspaceRoot, Path file) {
         if (!lspEnabled) {
             return Optional.of("disabled by configuration");

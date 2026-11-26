@@ -20,6 +20,16 @@ class ToolExecutionBudgetTest {
     }
 
     @Test
+    void lspWatchdogOutlivesTheWorstCaseLanguageServerStartPlusRequest() {
+        // 冷启动 90s + 请求 6s 是 lsp 调用的最坏路径；watchdog 若不比它晚，启动失败就永远显示成"工具超时"。
+        assertEquals(101_000L, ToolExecutionBudget.timeoutMs("lsp", new JsonObject(), 900_000L, 96_000L));
+        assertEquals(101_000L, ToolExecutionBudget.timeoutMs("lsp_symbols", new JsonObject(), 900_000L, 96_000L));
+        assertEquals(90_000L, ToolExecutionBudget.timeoutMs("mcp_call", new JsonObject(), 900_000L, 96_000L));
+        // 没有语言服务器超时信息（测试切片）时保持原有保守值。
+        assertEquals(90_000L, ToolExecutionBudget.timeoutMs("lsp", new JsonObject(), 900_000L, 0L));
+    }
+
+    @Test
     void derivesBuildSizedBudgetsForMavenAndNodeShellCommands() {
         JsonObject maven = new JsonObject();
         maven.addProperty("command", "mvn -q test");

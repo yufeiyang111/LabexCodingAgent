@@ -42,6 +42,32 @@ class LabexAgentDatasourceConfigurationTest {
         }
     }
 
+    @Test
+    void connectionAcquisitionGivesUpWellBeforeTheExecutionLeaseExpires() throws Exception {
+        String originalUserDir = System.getProperty("user.dir");
+        Path projectDir = Files.createTempDirectory("labex-agent-config-");
+        try {
+            System.setProperty("user.dir", projectDir.toString());
+            try (ConfigurableApplicationContext context = new SpringApplicationBuilder(TestConfiguration.class)
+                    .web(WebApplicationType.NONE)
+                    .properties("spring.config.location=classpath:/")
+                    .run()) {
+                long connectionTimeout = context.getEnvironment()
+                        .getProperty("spring.datasource.hikari.connection-timeout", Long.class);
+                long leaseDuration = context.getEnvironment()
+                        .getProperty("labex-agent.execution-lease-duration-ms", Long.class);
+                Integer poolSize = context.getEnvironment()
+                        .getProperty("spring.datasource.hikari.maximum-pool-size", Integer.class);
+
+                assertThat(poolSize).isGreaterThanOrEqualTo(20);
+                // 租约心跳续租要先借到连接；借连接的等待必须远小于租约时长，否则等到失败时租约已过期。
+                assertThat(connectionTimeout).isPositive().isLessThanOrEqualTo(leaseDuration / 3);
+            }
+        } finally {
+            System.setProperty("user.dir", originalUserDir);
+        }
+    }
+
     @Configuration
     static class TestConfiguration {
     }

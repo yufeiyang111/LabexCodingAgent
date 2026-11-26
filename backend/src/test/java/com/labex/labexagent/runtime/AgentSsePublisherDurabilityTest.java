@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -31,6 +33,19 @@ import org.mockito.InOrder;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 class AgentSsePublisherDurabilityTest {
+
+    @Test
+    void keepaliveCommentFramesStopOnceTheConnectionIsGone() throws Exception {
+        SseEmitter emitter = mock(SseEmitter.class);
+        doThrow(new IOException("broken pipe")).when(emitter).send(any(SseEmitter.SseEventBuilder.class));
+        AgentSsePublisher publisher = new AgentSsePublisher(emitter);
+
+        publisher.sendKeepalive();
+        publisher.sendKeepalive();
+        AgentSsePublisher.detached(null).sendKeepalive();
+
+        verify(emitter, times(1)).send(any(SseEmitter.SseEventBuilder.class));
+    }
 
     @Test
     void exposesWhetherDurableRunBindingExists() {

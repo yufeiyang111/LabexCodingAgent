@@ -305,9 +305,34 @@ class AgentRunLeaseReconcilerTest {
             // 过期租约 -> 候选；活动租约 -> 排除；NULL owner/expires -> 候选；
             // 终态 -> 排除；waiting_approval/waiting_user -> 排除；
             // 空字符串 owner 在租约未过期时与 claim CAS 一致地被排除，租约过期后才成为候选。
+            // 顺序按"需要接管优先"再按租约过期时间：可执行的 running/preparing/queued 先于
+            // 永久留在候选集里的 waiting_workspace/waiting_environment（避免批次饥饿）。
             assertThat(candidates)
                     .extracting(AgentTask::getTaskId)
-                    .containsExactly(101L, 103L, 108L, 109L, 110L, 113L, 114L);
+                    .containsExactly(101L, 113L, 108L, 103L, 114L, 109L, 110L);        }
+    }
+
+    /**
+     * 遗留等待态永远留在候选集里。若按 task_id 升序取批，积压超过批量后 running/recovering
+     * 任务会被挤出批次而永远得不到接管；这里固定"可推进的接管任务排在等待态之前"。
+     */
+    @Test
+    void waitingStatesNeverStarveTakeoverCandidatesOutOfTheBatch() throws Exception {
+        DataSource dataSource = dataSource(UUID.randomUUID().toString());
+        createLeaseSchema(dataSource);
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            for (long taskId = 301L; taskId <= 305L; taskId++) {
+                insertLeaseTask(statement, taskId, "waiting_environment", "instance-w", "2026-08-02 09:00:00");
+            }
+            insertLeaseTask(statement, 306L, "recovering", "instance-r", "2026-08-02 11:00:00");
+        }
+        SqlSessionFactory sessionFactory = factory(dataSource);
+
+        try (SqlSession session = sessionFactory.openSession(true)) {
+            assertThat(session.getMapper(AgentTaskMapper.class)
+                    .selectExpiredLeaseCandidates(LocalDateTime.of(2026, 8, 2, 12, 0), 2))
+                    .extracting(AgentTask::getTaskId)
+                    .containsExactly(306L, 301L);
         }
     }
 

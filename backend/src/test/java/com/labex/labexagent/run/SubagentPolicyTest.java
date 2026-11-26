@@ -17,12 +17,18 @@ class SubagentPolicyTest {
     }
 
     @Test
-    void rejectsBeyondDepthLimitAndOverParallel() {
+    void rejectsBeyondDepthLimit() {
         int maxDepth = new AgentSubagentProperties().getMaxSpawnDepth();
         assertDoesNotThrow(() -> policy.validateSpawn(maxDepth - 1, 0, 100));
         assertThrows(IllegalStateException.class, () -> policy.validateSpawn(maxDepth, 0, 100));
+    }
+
+    @Test
+    void parallelismIsQueuedByTheThrottleNotRejectedByThePolicy() {
         int maxParallel = new AgentSubagentProperties().getMaxParallel();
-        assertThrows(IllegalStateException.class, () -> policy.validateSpawn(null, maxParallel, 100));
+        // 超出行数不再由创建守卫拒绝；SubagentDispatchThrottle 负责排队放行。
+        assertDoesNotThrow(() -> policy.validateSpawn(null, maxParallel, 100));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateSpawn(null, 0, 0));
     }
 
     @Test

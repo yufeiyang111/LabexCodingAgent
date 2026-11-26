@@ -18,13 +18,8 @@ class SubagentDepthAndCompletionTest {
         policy.validateSpawn(1, 0, 100);
         policy.validateSpawn(2, 0, 100);
         assertThrows(IllegalStateException.class, () -> policy.validateSpawn(3, 0, 100));
-        // 并行与预算约束保留。
-        assertThrows(IllegalStateException.class, () -> policy.validateSpawn(0, policy_maxParallel(), 100));
+        // 并行约束由 SubagentDispatchThrottle 排队承担；预算约束保留。
         assertThrows(IllegalArgumentException.class, () -> policy.validateSpawn(0, 0, 0));
-    }
-
-    private int policy_maxParallel() {
-        return new AgentSubagentProperties().getMaxParallel();
     }
 
     @Test

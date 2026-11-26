@@ -196,6 +196,33 @@ public class AgentLoopEngine {
     private static final java.util.concurrent.ConcurrentHashMap<Long, AgentSsePublisher> ACTIVE_TASK_PUBLISHERS =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    static void registerActivePublisher(Long taskId, AgentSsePublisher publisher) {
+        if (taskId != null && publisher != null) {
+            ACTIVE_TASK_PUBLISHERS.put(taskId, publisher);
+        }
+    }
+
+    static void unregisterActivePublisher(Long taskId, AgentSsePublisher publisher) {
+        if (taskId != null) {
+            ACTIVE_TASK_PUBLISHERS.remove(taskId, publisher);
+        }
+    }
+
+    /**
+     * 直连 HTTP 流的保活：与 /subscribe 订阅共用同一心跳周期。没有客户端连接的发布者
+     * （detached 运行、子代理镜像）由 {@link AgentSsePublisher#sendKeepalive()} 自行跳过。
+     */
+    static void sendDirectStreamKeepalves() {
+        for (AgentSsePublisher publisher : ACTIVE_TASK_PUBLISHERS.values()) {
+            publisher.sendKeepalive();
+        }
+    }
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "${labex.agent.task-event-heartbeat-ms:15000}")
+    public void sendDirectStreamKeepalvesScheduled() {
+        sendDirectStreamKeepalves();
+    }
+
     public static AgentSsePublisher getActivePublisher(Long taskId) {
         return taskId == null ? null : ACTIVE_TASK_PUBLISHERS.get(taskId);
     }
@@ -897,7 +924,7 @@ public class AgentLoopEngine {
                 subagentRuntimeInfo = this.resolveSubagentRuntimeByTask(task.getTaskId());
                 if (subagentRuntimeInfo != null) {
                     mode = subagentRuntimeInfo.readOnly() ? "explore" : "build";
-                    sse = new SubagentProgressMirroringPublisher(emitter,
+                    sse = new SubagentProgressMirroringPublisher(detached ? null : emitter,
                             detached ? null
                                     : this.taskEventSubscriptionService == null
                                     ? null : this.taskEventSubscriptionService::publishTransient,
@@ -948,7 +975,7 @@ public class AgentLoopEngine {
             }
             sse.bindRun(this.runLifecycleService, task.getTaskId(), executionFence);
             if (task.getTaskId() != null) {
-                ACTIVE_TASK_PUBLISHERS.put(task.getTaskId(), sse);
+                registerActivePublisher(task.getTaskId(), sse);
             }
             // 取得执行租约后立即注册取消令牌，不能先暴露 preparing/SESSION 再留下不可取消窗口。
             activeCancellation = this.cancellationRegistry.register(
@@ -2138,7 +2165,7 @@ You are permitted to make file changes, run shell commands, and utilize your ars
                 log.error("Unable to finalize agent task timing for taskId={}", task == null ? null : task.getTaskId(), timingFailure);
             } finally {
                 if (task != null && task.getTaskId() != null) {
-                    ACTIVE_TASK_PUBLISHERS.remove(task.getTaskId(), sse);
+                    unregisterActivePublisher(task.getTaskId(), sse);
                 }
                 if (task != null) {
                     this.diffService.awaitDeferredSnapshots(task.getTaskId(), "agent_terminal_cleanup");

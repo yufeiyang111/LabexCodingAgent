@@ -46,6 +46,7 @@ public class SubagentLaunchService {
     private final SubagentCompletionRegistry completions;
     private final SubagentResultSummaryService summaries;
     private final SubagentRunSyncService runSync;
+    private final SubagentDispatchThrottle dispatchThrottle;
     private final AgentTaskMapper taskMapper;
     private final AgentLoopEngine engine;
 
@@ -58,6 +59,22 @@ public class SubagentLaunchService {
                                  SubagentRunSyncService runSync,
                                  AgentTaskMapper taskMapper,
                                  @Lazy AgentLoopEngine engine) {
+        this(subagents, conversations, projectIndexService, properties, completions, summaries, runSync,
+                taskMapper, engine, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SubagentLaunchService(AgentSubagentService subagents,
+                                 AgentConversationService conversations,
+                                 ProjectIndexService projectIndexService,
+                                 AgentSubagentProperties properties,
+                                 SubagentCompletionRegistry completions,
+                                 SubagentResultSummaryService summaries,
+                                 SubagentRunSyncService runSync,
+                                 AgentTaskMapper taskMapper,
+                                 @Lazy AgentLoopEngine engine,
+                                 @org.springframework.beans.factory.annotation.Autowired(required = false)
+                                 SubagentDispatchThrottle dispatchThrottle) {
         this.subagents = subagents;
         this.conversations = conversations;
         this.projectIndexService = projectIndexService;
@@ -65,6 +82,7 @@ public class SubagentLaunchService {
         this.completions = completions;
         this.summaries = summaries;
         this.runSync = runSync;
+        this.dispatchThrottle = dispatchThrottle;
         this.taskMapper = taskMapper;
         this.engine = engine;
     }
@@ -91,6 +109,31 @@ public class SubagentLaunchService {
         String instructions = SubagentInstructions.build(type, spec.name(), spec.description(),
                 spec.prompt(), digest, this.properties);
 
+        // 并发闸门：超出并行上限的派发在主线程上排队，等先派出的子任务到达真终态再轮到它，
+        // 而不是创建时直接失败丢掉超额子代理的报告。等待期间行尚未创建，active 计数不变。
+        boolean slotAcquired = false;
+        if (this.dispatchThrottle != null) {
+            try {
+                this.dispatchThrottle.acquire(spec.parentTaskId(), identity);
+                slotAcquired = true;
+            } catch (RuntimeException acquireFailure) {
+                throw new IllegalStateException("Subagent dispatch was interrupted while waiting for a slot",
+                        acquireFailure);
+            }
+        }
+
+        try {
+            return dispatchAfterSlotAcquired(spec, identity, childDepth, type, instructions, slotAcquired);
+        } catch (RuntimeException failure) {
+            if (slotAcquired && this.dispatchThrottle != null) {
+                this.dispatchThrottle.release(spec.parentTaskId());
+            }
+            throw failure;
+        }
+    }
+
+    private Launch dispatchAfterSlotAcquired(LaunchSpec spec, String identity, int childDepth, SubagentType type,
+                                             String instructions, boolean slotAcquired) {
         AgentSubagent row = this.subagents.create(spec.parentTaskId(), identity, instructions,
                 spec.modelConfigId(), this.properties.getDefaultTokenBudget(), "[]", "[]",
                 spec.background(), childDepth, type);

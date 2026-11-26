@@ -145,6 +145,45 @@ public class CommandApprovalOrchestrator {
         return DecisionResult.available(decided, resumeAgentLoop);
     }
 
+    /**
+     * 过期清扫器在 approval 已由条件更新置为 expired 后调用。过期的语义与拒绝一致：未执行的
+     * Tool Part 必须收尾成一条明确的 tool result，任务才允许续跑；只改 approval 状态会让
+     * resume 的前置条件（tool result 已持久化）永远不成立，任务永久停在 waiting_approval。
+     *
+     * <p>历史记录可能连 tool call Part 都没有（审批建立时 transcript 尚未投影）。这类 task
+     * 没有可续跑的协议上下文，补 tool result 会破坏 transcript 一致性，因此直接收敛为 failed。
+     */
+    public boolean resolveExpired(CommandApproval approval) {
+        if (approval == null || !"expired".equals(approval.getStatus())) {
+            return false;
+        }
+        if (!hasToolCallPart(approval)) {
+            return failExpiredWithoutToolCall(approval);
+        }
+        return resolveRejected(approval, "expired", "expiry-sweep");
+    }
+
+    private boolean hasToolCallPart(CommandApproval approval) {
+        return approval.getTaskId() != null && approval.getToolCallId() != null
+                && transcriptService.hasToolCallPart(approval.getTaskId(), approval.getToolCallId());
+    }
+
+    private boolean failExpiredWithoutToolCall(CommandApproval approval) {
+        AgentTask task = taskService.getOwnedTask(approval.getStudentId(), approval.getProjectId(),
+                approval.getTaskId());
+        if (task == null || !"waiting_approval".equals(task.getStatus())) {
+            return false;
+        }
+        String summary = "Command approval expired before the tool call was recorded";
+        lifecycleService.transition(approval.getTaskId(), AgentRunState.FAILED, "COMMAND_APPROVAL_EXPIRED",
+                publicPayload(approval, Map.of("decision", "expired", "resumeAgentLoop", false,
+                        "detail", summary)),
+                summary, summary, lifecycleKey(approval, "resolution:expiry-sweep"));
+        log.info("COMMAND_APPROVAL_EXPIRED_WITHOUT_TOOL_CALL taskId={} approvalId={}",
+                approval.getTaskId(), approval.getApprovalId());
+        return true;
+    }
+
     public ExecutionResult execute(Integer studentId, Integer projectId, String approvalId) {
         long requestStartedNanos = System.nanoTime();
         StudentProject project = projectService.getOwnedProject(studentId, projectId);

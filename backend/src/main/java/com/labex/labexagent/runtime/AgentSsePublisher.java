@@ -116,6 +116,21 @@ public class AgentSsePublisher {
         }
     }
 
+    /**
+     * 空闲保活注释帧。长命令期间这条连接几分钟没有事件，代理与浏览器会把静默连接回收成半开状态；
+     * 注释帧既保活，也让前端能区分"连接存活但无事件"与"连接已死"。
+     */
+    public synchronized void sendKeepalive() {
+        if (this.emitter == null || this.connectionClosed) {
+            return;
+        }
+        try {
+            this.emitter.send(SseEmitter.event().comment("keepalive"));
+        } catch (IOException | RuntimeException ignored) {
+            this.connectionClosed = true;
+        }
+    }
+
     @FunctionalInterface
     public interface TransientEventListener {
         void publish(Long taskId, String type, Object data);

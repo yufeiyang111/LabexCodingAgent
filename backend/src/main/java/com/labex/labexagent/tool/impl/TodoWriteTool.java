@@ -11,6 +11,8 @@ import com.labex.labexagent.tool.ToolResult;
 import com.labex.labexagent.tool.ToolSupport;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -19,8 +21,12 @@ import org.springframework.stereotype.Component;
 public class TodoWriteTool implements AgentTool {
     private static final int MAX_ITEMS = 30;
     private static final Pattern LIST_ITEM = Pattern.compile(
-            "^\\s*(?:(?:[-*+])|(?:\\d+[.)]))\\s+(?:\\[([xX ])]\\s*)?(.*?)\\s*$");
-    private static final Pattern BARE_CHECKBOX = Pattern.compile("^\\s*\\[([xX ])]\\s*(.*?)\\s*$");
+            "^\\s*(?:(?:[-*+])|(?:\\d+[.)]))\\s+(?:\\[([^\\]]*)\\]\\s*)?(.*?)\\s*$");
+    private static final Pattern BARE_CHECKBOX = Pattern.compile("^\\s*\\[([^\\]]*)\\]\\s*(.*?)\\s*$");
+    /** bullet/checkbox 之后的剩余状态符号：✅、🔄、[in progress]、已完成 等。 */
+    private static final Pattern STATUS_PREFIX = Pattern.compile(
+            "^(✅|☑|✓|✔|🔄|⏳|👉|⬜|\\[[^\\]]*\\]|已完成|进行中|当前|待办)\\s*[:：]?\\s*",
+            Pattern.CASE_INSENSITIVE);
 
     private final AgentRunPlanService planService;
 
@@ -67,39 +73,36 @@ public class TodoWriteTool implements AgentTool {
         return fence;
     }
 
+    /**
+     * 模型实际写出的状态标记远不止 [x]/[ ]：[completed]、[done]、[in progress]、✅、🔄 都常见。
+     * 这里把括号内与前置符号归一为 completed 布尔，标题只剥掉 bullet 与状态标记本身，
+     * 绝不吃掉标题开头的字母或数字（"2FA login" 不能变成 "FA login"）。
+     */
     private List<AgentRunPlanService.PlanDraft> parse(String todos) {
         List<AgentRunPlanService.PlanDraft> drafts = new ArrayList<>();
         for (String rawLine : todos.split("\\R")) {
             String line = rawLine == null ? "" : rawLine.strip();
             if (line.isBlank() || line.startsWith("#")) continue;
+
             boolean completed = false;
             String title = line;
-
-            // Check for completed prefix or checkbox
-            if (line.startsWith("✅") || line.startsWith("☑") || line.startsWith("✓") || line.startsWith("✔")
-                    || line.startsWith("[已完成]") || line.startsWith("- [x]") || line.startsWith("- [X]")
-                    || line.startsWith("* [x]") || line.startsWith("* [X]") || line.startsWith("[x]") || line.startsWith("[X]")) {
-                completed = true;
-            }
-
             Matcher listItem = LIST_ITEM.matcher(line);
             if (listItem.matches()) {
-                if (!completed && listItem.group(1) != null && !listItem.group(1).isBlank()) {
-                    completed = true;
-                }
-                title = listItem.group(2) == null || listItem.group(2).isBlank() ? line : listItem.group(2).strip();
+                completed = isCompletedMarker(listItem.group(1));
+                title = listItem.group(2) == null ? "" : listItem.group(2);
             } else {
                 Matcher checkbox = BARE_CHECKBOX.matcher(line);
                 if (checkbox.matches()) {
-                    if (!completed && checkbox.group(1) != null && !checkbox.group(1).isBlank()) {
-                        completed = true;
-                    }
-                    title = checkbox.group(2) == null || checkbox.group(2).isBlank() ? line : checkbox.group(2).strip();
+                    completed = isCompletedMarker(checkbox.group(1));
+                    title = checkbox.group(2) == null ? "" : checkbox.group(2);
                 }
             }
-
-            // Strip leading bullet/checkbox/emoji tags from title
-            title = title.replaceAll("^[\\-*\t+0-9.)\\[\\]xX✅☑✓✔🔄⏳👉⬜已完成进行中当前待办:\\s]+", "").strip();
+            Matcher prefix = STATUS_PREFIX.matcher(title);
+            if (prefix.find()) {
+                completed = completed || isCompletedMarker(prefix.group(1));
+                title = title.substring(prefix.end());
+            }
+            title = title.strip();
             if (title.isBlank()) {
                 title = line.replaceAll("^[\\s#\\-*+0-9.)]+", "").strip();
             }
@@ -111,4 +114,15 @@ public class TodoWriteTool implements AgentTool {
         }
         return List.copyOf(drafts);
     }
+
+    /** 括号内或前置符号 → 是否已完成；空、pending、todo、in progress 等一律视为未完成。 */
+    private static boolean isCompletedMarker(String marker) {
+        if (marker == null) return false;
+        String normalized = marker.strip().toLowerCase(Locale.ROOT)
+                .replaceAll("[\\[\\]]", "").replaceAll("[_\\-]+", " ").replaceAll("\\s+", " ").strip();
+        return COMPLETED_MARKERS.contains(normalized);
+    }
+
+    private static final Set<String> COMPLETED_MARKERS = Set.of(
+            "x", "✓", "✔", "✅", "☑", "done", "completed", "complete", "finished", "ok", "yes", "true");
 }

@@ -32,6 +32,7 @@ public class SubagentCompletionRegistry {
     private static final class Entry {
         final CompletableFuture<Void> future;
         volatile Long taskId;
+        volatile Long parentTaskId;
         final TaskBinder binder;
         final TaskFinisher finisher;
 
@@ -44,6 +45,13 @@ public class SubagentCompletionRegistry {
 
     private final Map<Long, Entry> byRowId = new ConcurrentHashMap<>();
     private final Map<Long, Long> taskIdIndex = new ConcurrentHashMap<>();
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    /** 事件总线在完整应用上下文中始终可用；测试切片缺省时退化为不发事件（无并发闸门参与）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
+    }
 
     public CompletableFuture<Void> register(Long subagentRowId, TaskBinder binder) {
         return register(subagentRowId, binder, null);
@@ -63,6 +71,7 @@ public class SubagentCompletionRegistry {
         synchronized (entry) {
             entry.binder.bind(subagentRowId, task);
             entry.taskId = task.getTaskId();
+            entry.parentTaskId = task.getParentTaskId();
             taskIdIndex.put(task.getTaskId(), subagentRowId);
         }
     }
@@ -74,6 +83,7 @@ public class SubagentCompletionRegistry {
         if (rowId == null) return;
         Entry entry = byRowId.get(rowId);
         if (entry == null) return;
+        Long parentTaskId;
         synchronized (entry) {
             try {
                 // finisher 只有在子任务到达真终态时才返回 true：
@@ -89,22 +99,54 @@ public class SubagentCompletionRegistry {
                 taskIdIndex.remove(taskId);
                 byRowId.remove(rowId);
                 entry.future.completeExceptionally(failure);
+                notifyFinished(taskId, entry.parentTaskId);
                 return;
             }
+            parentTaskId = entry.parentTaskId;
             taskIdIndex.remove(taskId);
             byRowId.remove(rowId);
             entry.future.complete(null);
         }
+        notifyFinished(taskId, parentTaskId);
     }
 
     /** 派发失败（入队被拒/前置校验异常）时由 launcher 主动完成并清理。 */
     public void failed(Long subagentRowId, Throwable error) {
         if (subagentRowId == null) return;
         Entry entry = byRowId.remove(subagentRowId);
-        if (entry != null) entry.future.completeExceptionally(error);
+        if (entry != null) {
+            entry.future.completeExceptionally(error);
+            notifyFinished(entry.taskId, entry.parentTaskId);
+        }
     }
 
     public boolean isPending(Long subagentRowId) {
         return byRowId.containsKey(subagentRowId);
+    }
+
+    private void notifyFinished(Long childTaskId, Long parentTaskId) {
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new SubagentFinishedEvent(this, childTaskId, parentTaskId));
+        }
+    }
+
+    /** 子任务收束到真终态（或派发失败）后发布；SubagentDispatchThrottle 据此放行排队中的下一个派发。 */
+    public static final class SubagentFinishedEvent extends org.springframework.context.ApplicationEvent {
+        private final Long childTaskId;
+        private final Long parentTaskId;
+
+        public SubagentFinishedEvent(Object source, Long childTaskId, Long parentTaskId) {
+            super(source);
+            this.childTaskId = childTaskId;
+            this.parentTaskId = parentTaskId;
+        }
+
+        public Long childTaskId() {
+            return childTaskId;
+        }
+
+        public Long parentTaskId() {
+            return parentTaskId;
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.labex.labexagent.runtime;
 
 import com.google.gson.JsonObject;
+import com.labex.labexagent.lsp.LspSessionManager;
 import com.labex.labexagent.run.AgentRunExecutionLeaseService;
 import com.labex.labexagent.run.AgentSubagentProperties;
 import com.labex.labexagent.run.ExecutionFence;
@@ -41,6 +42,7 @@ public class AgentToolTurnExecutor {
     private final AgentSubagentProperties subagentProperties;
     private final ToolArgumentSchemaValidator argumentSchemaValidator = new ToolArgumentSchemaValidator();
     private AgentRunExecutionLeaseService executionLeaseService;
+    private LspSessionManager lspSessionManager;
 
     public AgentToolTurnExecutor(ToolRegistry registry) {
         this(registry, new AgentSubagentProperties());
@@ -153,7 +155,7 @@ public class AgentToolTurnExecutor {
 
     public ToolResult execute(AgentTool tool, AgentContext context, JsonObject arguments, String toolName) throws Exception {
         this.requireActiveExecutionFence(context);
-        long budgetMs = ToolExecutionBudget.timeoutMs(toolName, arguments, subagentProperties.getTaskTimeoutMs());
+        long budgetMs = budgetMs(toolName, arguments);
         Future<ToolResult> future = EXECUTOR.submit(() -> {
             clearCurrentToolCallId();
             try {
@@ -183,7 +185,7 @@ public class AgentToolTurnExecutor {
     public ToolResult execute(AgentTool tool, AgentContext context, JsonObject arguments, String toolName,
                               String toolCallId) throws Exception {
         this.requireActiveExecutionFence(context);
-        long budgetMs = ToolExecutionBudget.timeoutMs(toolName, arguments, subagentProperties.getTaskTimeoutMs());
+        long budgetMs = budgetMs(toolName, arguments);
         Future<ToolResult> future = EXECUTOR.submit(() -> {
             bindCurrentToolCallId(toolCallId);
             try {
@@ -216,6 +218,17 @@ public class AgentToolTurnExecutor {
         if (this.executionLeaseService != null) {
             this.executionLeaseService.requireActiveFence(fence, LocalDateTime.now());
         }
+    }
+
+    /** 可选注入语言服务器超时：lsp 工具的 watchdog 预算按它自己的最坏路径推导，而不是一个相等的常量。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLspSessionManager(LspSessionManager lspSessionManager) {
+        this.lspSessionManager = lspSessionManager;
+    }
+
+    private long budgetMs(String toolName, JsonObject arguments) {
+        long lspWorstCaseCallMs = this.lspSessionManager == null ? 0L : this.lspSessionManager.worstCaseToolCallMs();
+        return ToolExecutionBudget.timeoutMs(toolName, arguments, subagentProperties.getTaskTimeoutMs(), lspWorstCaseCallMs);
     }
 
     private String local(String language, String zh, String en) {

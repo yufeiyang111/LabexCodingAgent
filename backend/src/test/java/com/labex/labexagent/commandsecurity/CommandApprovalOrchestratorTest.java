@@ -84,6 +84,92 @@ class CommandApprovalOrchestratorTest {
                 eq("Command approval was rejected"));
     }
 
+    /**
+     * 过期审批从未执行，必须补写一条明确的 tool result 后才能续跑。只把 approval 标成 expired
+     * 会让 resume 的前置条件（tool result 已持久化）永远不成立，任务永久停在 waiting_approval。
+     */
+    @Test
+    void expiryResolvesTheUnexecutedToolCallAndResumesTheSameRun() {
+        CommandApprovalService approvals = mock(CommandApprovalService.class);
+        CommandAuditService audit = mock(CommandAuditService.class);
+        AgentRunLifecycleService lifecycle = mock(AgentRunLifecycleService.class);
+        CommandApproval expired = approval("expired");
+        when(approvals.findLatestForTask(7, 12, 71L)).thenReturn(expired);
+        AgentToolCallJournalService toolCalls = mock(AgentToolCallJournalService.class);
+        AgentRunTranscriptService transcript = mock(AgentRunTranscriptService.class);
+        when(transcript.hasToolCallPart(71L, "tool-71")).thenReturn(true);
+        CommandApprovalResumeScheduler resumeScheduler = mock(CommandApprovalResumeScheduler.class);
+        when(resumeScheduler.resumeIfWaiting(expired)).thenReturn(CommandApprovalResumeScheduler.ResumeResult.RESUMED);
+        CommandApprovalOrchestrator orchestrator = new CommandApprovalOrchestrator(approvals, audit,
+                mock(AgentApprovedCommandExecutor.class), mock(StudentProjectService.class), lifecycle,
+                mock(AgentProjectMetadataRefreshScheduler.class), resumeScheduler, null, toolCalls, transcript,
+                mock(AgentCancellationRegistry.class), mock(AgentTaskService.class));
+
+        boolean resolved = orchestrator.resolveExpired(expired);
+
+        org.assertj.core.api.Assertions.assertThat(resolved).isTrue();
+        verify(lifecycle).appendEvent(eq(71L), eq("COMMAND_APPROVAL_EXPIRED"), any(),
+                eq("command-lifecycle:v1:approval-71:resolution:expiry-sweep"));
+        verify(transcript).appendDeferredToolResult(eq(71L), eq("tool-71"), eq(""),
+                eq("Command approval expired"));
+        verify(toolCalls).completedExisting(eq(71L), eq("tool-71"), eq("Command approval expired"));
+        verify(resumeScheduler).resumeIfWaiting(expired);
+    }
+
+    /**
+     * 历史记录可能连 tool call Part 都没有；此时补 tool result 会破坏 transcript 的
+     * assistant tool_calls / role=tool 一一对应，只能把任务收敛为明确的终态。
+     */
+    @Test
+    void expiryWithoutAnyProjectedToolCallFailsTheTaskInsteadOfInventingAToolResult() {
+        CommandApprovalService approvals = mock(CommandApprovalService.class);
+        AgentRunLifecycleService lifecycle = mock(AgentRunLifecycleService.class);
+        AgentTaskService tasks = mock(AgentTaskService.class);
+        CommandApproval expired = approval("expired");
+        when(approvals.findLatestForTask(7, 12, 71L)).thenReturn(expired);
+        when(tasks.getOwnedTask(7, 12, 71L)).thenReturn(waitingTask());
+        AgentRunTranscriptService transcript = mock(AgentRunTranscriptService.class);
+        when(transcript.hasToolCallPart(71L, "tool-71")).thenReturn(false);
+        AgentToolCallJournalService toolCalls = mock(AgentToolCallJournalService.class);
+        CommandApprovalResumeScheduler resumeScheduler = mock(CommandApprovalResumeScheduler.class);
+        CommandApprovalOrchestrator orchestrator = new CommandApprovalOrchestrator(approvals,
+                mock(CommandAuditService.class), mock(AgentApprovedCommandExecutor.class),
+                mock(StudentProjectService.class), lifecycle,
+                mock(AgentProjectMetadataRefreshScheduler.class), resumeScheduler, null, toolCalls, transcript,
+                mock(AgentCancellationRegistry.class), tasks);
+
+        boolean resolved = orchestrator.resolveExpired(expired);
+
+        org.assertj.core.api.Assertions.assertThat(resolved).isTrue();
+        verify(lifecycle).transition(eq(71L), eq(AgentRunState.FAILED), eq("COMMAND_APPROVAL_EXPIRED"),
+                any(), any(), any(), eq("command-lifecycle:v1:approval-71:resolution:expiry-sweep"));
+        verify(transcript, org.mockito.Mockito.never()).appendDeferredToolResult(any(), any(), any(), any());
+        verify(resumeScheduler, org.mockito.Mockito.never()).resumeIfWaiting(any());
+    }
+
+    @Test
+    void expiryResolutionDoesNotTouchASupersededApproval() {
+        CommandApprovalService approvals = mock(CommandApprovalService.class);
+        CommandApproval expired = approval("expired");
+        CommandApproval current = approval("pending");
+        current.setApprovalId("approval-72");
+        when(approvals.findLatestForTask(7, 12, 71L)).thenReturn(current);
+        AgentRunTranscriptService transcript = mock(AgentRunTranscriptService.class);
+        CommandApprovalResumeScheduler resumeScheduler = mock(CommandApprovalResumeScheduler.class);
+        CommandApprovalOrchestrator orchestrator = new CommandApprovalOrchestrator(approvals,
+                mock(CommandAuditService.class), mock(AgentApprovedCommandExecutor.class),
+                mock(StudentProjectService.class), mock(AgentRunLifecycleService.class),
+                mock(AgentProjectMetadataRefreshScheduler.class), resumeScheduler, null,
+                mock(AgentToolCallJournalService.class), transcript,
+                mock(AgentCancellationRegistry.class), mock(AgentTaskService.class));
+
+        boolean resolved = orchestrator.resolveExpired(expired);
+
+        org.assertj.core.api.Assertions.assertThat(resolved).isFalse();
+        verify(transcript, org.mockito.Mockito.never()).appendDeferredToolResult(any(), any(), any(), any());
+        verify(resumeScheduler, org.mockito.Mockito.never()).resumeIfWaiting(any());
+    }
+
     @Test
     void successfulApprovedMutationPublishesWorkspaceChangedBeforeResumingTheAgentLoop() {
         CommandApprovalService approvals = mock(CommandApprovalService.class);

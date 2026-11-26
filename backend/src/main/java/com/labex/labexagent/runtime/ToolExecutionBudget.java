@@ -11,11 +11,12 @@ import java.util.Locale;
  */
 public final class ToolExecutionBudget {
     private static final long READ_ONLY_MS = 30_000L;
-    private static final long REMOTE_OR_LSP_MS = 90_000L;
+    private static final long REMOTE_MS = 90_000L;
     private static final long REPOSITORY_OPERATION_MS = 180_000L;
     private static final long DEFAULT_MS = 60_000L;
     private static final long COMMAND_MARGIN_MS = 5_000L;
     private static final long MAX_COMMAND_MS = 605_000L;
+    private static final long LSP_MARGIN_MS = 5_000L;
 
     private ToolExecutionBudget() {
     }
@@ -25,6 +26,15 @@ public final class ToolExecutionBudget {
     }
 
     public static long timeoutMs(String toolName, JsonObject arguments, long subagentTimeoutMs) {
+        return timeoutMs(toolName, arguments, subagentTimeoutMs, 0L);
+    }
+
+    /**
+     * @param lspWorstCaseCallMs 一次 lsp 工具调用的最坏路径（冷启动一个语言服务器 + 一次请求）；
+     *                           不大于 0 表示未知，退回保守常量。
+     */
+    public static long timeoutMs(String toolName, JsonObject arguments, long subagentTimeoutMs,
+                                 long lspWorstCaseCallMs) {
         String normalized = toolName == null ? "" : toolName.toLowerCase(Locale.ROOT);
         if (isBlockingWaitTool(normalized)) {
             return Math.max(60_000L, Math.min(3_600_000L, subagentTimeoutMs));
@@ -34,7 +44,11 @@ public final class ToolExecutionBudget {
             return Math.min(MAX_COMMAND_MS, requestedMs + COMMAND_MARGIN_MS);
         }
         if (isReadOnlyTool(normalized)) return READ_ONLY_MS;
-        if (isRemoteOrLspTool(normalized)) return REMOTE_OR_LSP_MS;
+        // watchdog 必须比语言服务器自己的超时晚，否则启动失败永远只能看到"工具超时"。
+        if (isLspTool(normalized)) {
+            return lspWorstCaseCallMs > 0L ? lspWorstCaseCallMs + LSP_MARGIN_MS : REMOTE_MS;
+        }
+        if (isRemoteTool(normalized)) return REMOTE_MS;
         if ("repo_clone".equals(normalized) || "repo_map".equals(normalized)) return REPOSITORY_OPERATION_MS;
         return DEFAULT_MS;
     }
@@ -84,9 +98,12 @@ public final class ToolExecutionBudget {
                 || "retrieve_context".equals(toolName);
     }
 
-    private static boolean isRemoteOrLspTool(String toolName) {
+    private static boolean isLspTool(String toolName) {
+        return "lsp".equals(toolName) || "lsp_symbols".equals(toolName);
+    }
+
+    private static boolean isRemoteTool(String toolName) {
         return "mcp_call".equals(toolName) || "web_search".equals(toolName)
-                || "web_fetch".equals(toolName) || "lsp".equals(toolName)
-                || "lsp_symbols".equals(toolName) || "understand_image".equals(toolName);
+                || "web_fetch".equals(toolName) || "understand_image".equals(toolName);
     }
 }

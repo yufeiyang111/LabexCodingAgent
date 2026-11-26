@@ -134,6 +134,11 @@ Windows 本地开发（命令执行走沙箱）建议安装 WSL2 + Debian；仅�
 |---|---|---|
 | `LABEX_AGENT_DB_URL` | `jdbc:mysql://localhost:3306/labex_agent?...` | MySQL 连接串 |
 | `LABEX_AGENT_DB_USERNAME` / `LABEX_AGENT_DB_PASSWORD` | `root` / 无 | 数据库账号 |
+| `LABEX_AGENT_DB_CONNECTION_TIMEOUT_MS` | `5000` | 借数据库连接最多等多久；必须远小于租约时长（`LABEX_AGENT_EXECUTION_LEASE_DURATION_MS`，默认 30000），否则租约心跳等不到连接时租约已过期，任务会被判给新 epoch 重跑 |
+| `LABEX_AGENT_DB_POOL_MAX_SIZE` / `LABEX_AGENT_DB_POOL_MIN_IDLE` | `30` / `10` | Hikari 连接池上限 / 空闲下限 |
+| `LABEX_AGENT_EXECUTION_HEARTBEAT_RETRY_ATTEMPTS` / `LABEX_AGENT_EXECUTION_HEARTBEAT_RETRY_PAUSE_MS` | `3` / `1000` | 租约心跳遇到瞬态数据库故障时同一拍内的续租尝试次数与间隔；总耗时要留在租约时长内 |
+| `LABEX_AGENT_TASK_EVENT_POLL_MS` | `2000` | SSE 订阅的 durable 游标兜底轮询间隔；outbox 正常时它只是兜底，250ms 会让每个浏览器标签页每秒打 4 次查询 |
+| `LABEX_AGENT_TASK_EVENT_HEARTBEAT_MS` | `15000` | 直连 Agent 流与 `/subscribe` 订阅共用的 SSE 心跳间隔；代理/浏览器回收静默连接的周期必须比它长 |
 | `LABEX_AGENT_JWT_SECRET` | 占位 | JWT 签名密钥，生产必须为 ≥64 字节的高熵串 |
 | `LABEX_AGENT_SECRET_STORE_MASTER_KEY` | 占位 | AES-GCM 主密钥（加密模型 API Key 与 MCP 凭证） |
 | `LABEX_AGENT_AUTH_REDIS_URL` | `redis://localhost:6379` | 认证限流 / 验证码 / OAuth 状态存储（Redis 必用）；Web Search L2 复用该连接 |

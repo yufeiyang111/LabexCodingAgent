@@ -649,6 +649,21 @@ public class AgentRunTranscriptService {
         return ready;
     }
 
+    /**
+     * 审批过期收敛用：判断该 tool call 是否真的投影进了 transcript。没有投影的历史记录无法
+     * 补写 tool result（协议一一对应会被破坏），只能把任务收敛为 failed。
+     */
+    @Transactional(readOnly = true)
+    public boolean hasToolCallPart(Long taskId, String toolCallId) {
+        if (taskId == null || taskId <= 0 || toolCallId == null || toolCallId.isBlank()) {
+            return false;
+        }
+        return partMapper.selectCount(new LambdaQueryWrapper<AgentRunPart>()
+                .eq(AgentRunPart::getTaskId, taskId)
+                .eq(AgentRunPart::getToolCallId, toolCallId)
+                .eq(AgentRunPart::getPartType, "tool_call")) > 0;
+    }
+
     private void replaceDeferredToolResult(AgentRunPart result, String toolName, String content) {
         if (result.getMessageId() == null) {
             throw new IllegalStateException("Deferred tool result placeholder has no owning message");

@@ -3,6 +3,7 @@ package com.labex.labexagent.commandsecurity;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.labex.entity.CommandApproval;
+import com.labex.labexagent.run.AgentRunTranscriptService;
 import com.labex.mapper.CommandApprovalMapper;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -13,8 +14,14 @@ import org.springframework.stereotype.Service;
 
 /**
  * Periodically expires pending command approvals whose TTL has passed, so a task stuck in
- * waiting_approval is never left hanging forever when the user never decides. Expiring here hands
- * the approval to the existing resume scheduler, which wakes the task and lets the model reassess.
+ * waiting_approval is never left hanging forever when the user never decides.
+ *
+ * <p>过期必须走与拒绝相同的收尾路径：{@link CommandApprovalOrchestrator#resolveExpired} 会补写
+ * 未执行命令的 tool result 再续跑任务。只把 approval 交给 resume scheduler 会让任务永久停在
+ * waiting_approval——resume 的前置条件是 tool result 已持久化，而过期路径不产生它。
+ *
+ * <p>{@link #reconcileResolvedExpiries} 负责已经标成 expired 但任务仍在等待的存量：这类记录
+ * 早于收尾路径存在，或产生于进程重启期间的漏扫，只靠 TTL 扫描永远不会再碰到它们。
  */
 @Service
 public class CommandApprovalExpirySweeper {
@@ -22,12 +29,18 @@ public class CommandApprovalExpirySweeper {
     private static final int BATCH_SIZE = 100;
 
     private final CommandApprovalMapper approvalMapper;
-    private final CommandApprovalResumeScheduler resumeScheduler;
+    private final CommandApprovalOrchestrator approvalOrchestrator;
+    private final CommandApprovalService approvalService;
+    private final AgentRunTranscriptService transcriptService;
 
     public CommandApprovalExpirySweeper(CommandApprovalMapper approvalMapper,
-                                        CommandApprovalResumeScheduler resumeScheduler) {
+                                        CommandApprovalOrchestrator approvalOrchestrator,
+                                        CommandApprovalService approvalService,
+                                        AgentRunTranscriptService transcriptService) {
         this.approvalMapper = approvalMapper;
-        this.resumeScheduler = resumeScheduler;
+        this.approvalOrchestrator = approvalOrchestrator;
+        this.approvalService = approvalService;
+        this.transcriptService = transcriptService;
     }
 
     @Scheduled(fixedDelayString = "${labex-agent.command-approval.expiry-sweep-interval-ms:30000}")
@@ -42,6 +55,33 @@ public class CommandApprovalExpirySweeper {
         }
         for (CommandApproval approval : expired) {
             expire(approval);
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${labex-agent.command-approval.expiry-sweep-interval-ms:30000}")
+    public void reconcileResolvedExpiries() {
+        if (approvalService == null || transcriptService == null) {
+            return;
+        }
+        List<CommandApproval> resolved = approvalService.findResolvedAgentApprovalsAwaitingResume(BATCH_SIZE);
+        if (resolved == null || resolved.isEmpty()) {
+            return;
+        }
+        for (CommandApproval approval : resolved) {
+            if (!"expired".equals(approval.getStatus())) {
+                continue;
+            }
+            try {
+                if (transcriptService.hasPersistedToolResult(approval.getTaskId(), approval.getToolCallId())) {
+                    continue;
+                }
+                log.info("COMMAND_APPROVAL_EXPIRY_RECONCILED approvalId={} taskId={}",
+                        approval.getApprovalId(), approval.getTaskId());
+                approvalOrchestrator.resolveExpired(approval);
+            } catch (RuntimeException failure) {
+                log.warn("COMMAND_APPROVAL_EXPIRY_RECONCILE_FAILED approvalId={} taskId={} reason={}",
+                        approval.getApprovalId(), approval.getTaskId(), failure.getMessage());
+            }
         }
     }
 
@@ -64,7 +104,7 @@ public class CommandApprovalExpirySweeper {
             approval.setUpdateTime(now);
             log.info("COMMAND_APPROVAL_EXPIRED approvalId={} taskId={} displayCommand={}",
                     approval.getApprovalId(), approval.getTaskId(), approval.getDisplayCommand());
-            resumeScheduler.resumeIfWaiting(approval);
+            approvalOrchestrator.resolveExpired(approval);
         } catch (RuntimeException failure) {
             log.warn("COMMAND_APPROVAL_EXPIRY_FAILED approvalId={} taskId={} reason={}",
                     approval.getApprovalId(), approval.getTaskId(), failure.getMessage());

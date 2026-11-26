@@ -129,6 +129,36 @@ class WorkspaceScanToolsTest {
     }
 
     @Test
+    void grepNamesFilesSkippedForExceedingTheSizeLimitInsteadOfReportingNoMatches() throws Exception {
+        write("src/Small.java", "class Small { }");
+        write("src/Huge.java", "// " + "f".repeat(310_000) + "\nString marker = \"needle\";\n");
+
+        ToolResultView result = executeGrep("needle", 20);
+
+        assertThat(result.content()).doesNotContain("No matches.");
+        assertThat(result.content()).contains("src/Huge.java").contains("300000");
+    }
+
+    @Test
+    void grepAppendsTheSkippedFileNoticeToRealMatches() throws Exception {
+        write("src/Small.java", "class Small { String marker = \"needle\"; }");
+        write("src/Huge.java", "// " + "f".repeat(310_000) + "\nString marker = \"needle\";\n");
+
+        ToolResultView result = executeGrep("needle", 20);
+
+        assertThat(result.content()).contains("src/Small.java:1:").contains("src/Huge.java");
+    }
+
+    @Test
+    void grepKeepsReportingNoMatchesWhenNothingWasSkipped() throws Exception {
+        write("src/Small.java", "class Small { }");
+
+        ToolResultView result = executeGrep("needle", 20);
+
+        assertThat(result.content()).isEqualTo("No matches.");
+    }
+
+    @Test
     void grepReportsAnInvalidRegularExpressionAsStructuredToolFailure() throws Exception {
         var result = new GrepTool(new WorkspaceScanner()).execute(context(), args("["));
 

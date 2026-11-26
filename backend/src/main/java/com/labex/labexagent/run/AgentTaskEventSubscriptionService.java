@@ -113,8 +113,10 @@ public class AgentTaskEventSubscriptionService {
 
     /**
      * 每个订阅实例都从数据库事件日志追赶自己的游标，避免 outbox 被其他 JVM 消费后本机 SSE 永久丢事件。
+     * 这是 outbox 广播丢失时的兜底通道：正常路径靠 1s 的 outbox 轮询 + 事件监听，这里每 2s 做一次
+     * 游标对齐即可；250ms 会让每个浏览器标签页每秒打 4 次查询，把共享连接池耗尽。
      */
-    @Scheduled(fixedDelayString = "${labex.agent.task-event-poll-ms:250}")
+    @Scheduled(fixedDelayString = "${labex.agent.task-event-poll-ms:2000}")
     public void pollDurableEvents() {
         for (CopyOnWriteArraySet<Subscription> taskSubscriptions : subscriptions.values()) {
             for (Subscription subscription : taskSubscriptions) {

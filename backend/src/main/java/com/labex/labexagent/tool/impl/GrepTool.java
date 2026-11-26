@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 public class GrepTool implements AgentTool {
     private static final long MAX_FILE_BYTES = 300_000;
     private static final long MAX_TOTAL_BYTES = 8_000_000;
+    private static final int MAX_SKIPPED_SAMPLES = 5;
     private final WorkspaceScanner workspaceScanner;
 
     public GrepTool(WorkspaceScanner workspaceScanner) {
@@ -61,36 +62,49 @@ public class GrepTool implements AgentTool {
 
         String include = ToolSupport.stringArg(args, "include", "");
         int max = Math.min(200, Math.max(1, ToolSupport.intArg(args, "max_results", 50)));
-        ArrayList<String> hits = new ArrayList<>();
-        long[] bytesRead = {0L};
-        boolean[] byteBudgetReached = {false};
+        SearchState state = new SearchState();
         Path workspaceRoot = paths.workspaceRoot();
 
         WorkspaceScanner.ScanResult scan = null;
         if (Files.isDirectory(searchRoot, LinkOption.NOFOLLOW_LINKS)) {
             scan = workspaceScanner.scan(paths, searchRoot, WorkspaceScanner.INTERACTIVE_SEARCH_BUDGET,
                     context.getCancellationToken(), (file, attributes) -> collectMatches(file, attributes, searchRoot,
-                            workspaceRoot, pattern, include, max, hits, bytesRead, byteBudgetReached));
+                            workspaceRoot, pattern, include, max, state));
         } else if (Files.isRegularFile(searchRoot, LinkOption.NOFOLLOW_LINKS)) {
             BasicFileAttributes attributes = Files.readAttributes(searchRoot, BasicFileAttributes.class,
                     LinkOption.NOFOLLOW_LINKS);
-            collectMatches(searchRoot, attributes, searchRoot.getParent(), workspaceRoot, pattern, include, max,
-                    hits, bytesRead, byteBudgetReached);
+            collectMatches(searchRoot, attributes, searchRoot.getParent(), workspaceRoot, pattern, include, max, state);
         } else {
             return ToolResult.failed("code=SEARCH_PATH_UNSUPPORTED\n"
                     + "next_action=use a regular workspace file or directory");
         }
 
-        String content = hits.isEmpty() ? "No matches." : String.join("\n", hits);
-        if (byteBudgetReached[0]) {
-            content += "\n\nScan truncated: read byte budget reached (read_bytes=" + bytesRead[0] + ").";
+        StringBuilder content = new StringBuilder();
+        // 有文件因体积被跳过时，单独一句 "No matches." 会被读成"确实不存在"；必须点名说明哪些文件没有搜。
+        content.append(state.hits.isEmpty()
+                ? (state.skippedOversizeCount == 0 ? "No matches." : "No matches in searched files.")
+                : String.join("\n", state.hits));
+        appendSkippedOversize(content, state);
+        if (state.byteBudgetReached) {
+            content.append("\n\nScan truncated: read byte budget reached (read_bytes=").append(state.bytesRead).append(").");
         } else if (scan != null && scan.truncated()) {
-            content += "\n\nScan truncated: " + scan.stopReason().name().toLowerCase(Locale.ROOT)
-                    + " (visited=" + scan.visitedEntries() + ", candidates=" + scan.candidateFiles()
-                    + ", skipped_directories=" + scan.skippedDirectories() + ", elapsed_ms=" + scan.elapsedMillis()
-                    + ").";
+            content.append("\n\nScan truncated: ").append(scan.stopReason().name().toLowerCase(Locale.ROOT))
+                    .append(" (visited=").append(scan.visitedEntries()).append(", candidates=").append(scan.candidateFiles())
+                    .append(", skipped_directories=").append(scan.skippedDirectories())
+                    .append(", elapsed_ms=").append(scan.elapsedMillis()).append(").");
         }
-        return ToolResult.ok(content);
+        return ToolResult.ok(content.toString());
+    }
+
+    private void appendSkippedOversize(StringBuilder content, SearchState state) {
+        if (state.skippedOversizeCount == 0) return;
+        content.append("\n\nSkipped ").append(state.skippedOversizeCount)
+                .append(state.skippedOversizeCount == 1 ? " file" : " files")
+                .append(" larger than ").append(MAX_FILE_BYTES).append(" bytes (not searched): ")
+                .append(String.join(", ", state.skippedOversizeSamples));
+        int unlisted = state.skippedOversizeCount - state.skippedOversizeSamples.size();
+        if (unlisted > 0) content.append(", and ").append(unlisted).append(" more");
+        content.append(". Narrow `path` to a specific file or search it with read_file.");
     }
 
     private Path resolveSearchRoot(AgentContext context, JsonObject args, SecureWorkspacePath paths) {
@@ -111,34 +125,44 @@ public class GrepTool implements AgentTool {
     }
 
     private boolean collectMatches(Path file, BasicFileAttributes attributes, Path scopeRoot, Path workspaceRoot,
-                                   Pattern pattern, String include, int max, ArrayList<String> hits,
-                                   long[] bytesRead, boolean[] byteBudgetReached) {
-        if (hits.size() >= max || byteBudgetReached[0] || attributes.size() > MAX_FILE_BYTES || isLikelyBinary(file)) {
-            return hits.size() < max && !byteBudgetReached[0];
+                                   Pattern pattern, String include, int max, SearchState state) {
+        if (state.hits.size() >= max || state.byteBudgetReached) {
+            return state.hits.size() < max;
         }
+        // include 过滤只看路径，先于体积与二进制探测：被排除的文件连打开都不必打开。
         String scopedRelative = relative(scopeRoot, file);
         if (!include.isBlank() && !scopedRelative.contains(include)) {
             return true;
         }
-        if (bytesRead[0] + attributes.size() > MAX_TOTAL_BYTES) {
-            byteBudgetReached[0] = true;
+        if (attributes.size() > MAX_FILE_BYTES) {
+            state.skippedOversizeCount++;
+            if (state.skippedOversizeSamples.size() < MAX_SKIPPED_SAMPLES) {
+                state.skippedOversizeSamples.add(relative(workspaceRoot, file));
+            }
+            return true;
+        }
+        if (isLikelyBinary(file)) {
+            return true;
+        }
+        if (state.bytesRead + attributes.size() > MAX_TOTAL_BYTES) {
+            state.byteBudgetReached = true;
             return false;
         }
-        bytesRead[0] += attributes.size();
+        state.bytesRead += attributes.size();
         String relative = relative(workspaceRoot, file);
         try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String line;
             int lineNumber = 0;
-            while ((line = reader.readLine()) != null && hits.size() < max) {
+            while ((line = reader.readLine()) != null && state.hits.size() < max) {
                 lineNumber++;
                 if (pattern.matcher(line).find()) {
-                    hits.add(relative + ":" + lineNumber + ": " + ToolSupport.limit(line.trim(), 240));
+                    state.hits.add(relative + ":" + lineNumber + ": " + ToolSupport.limit(line.trim(), 240));
                 }
             }
         } catch (Exception ignored) {
             // 不可读或非 UTF-8 文件不是 grep 候选，继续扫描其他安全文件。
         }
-        return hits.size() < max;
+        return state.hits.size() < max;
     }
 
     private String relative(Path root, Path file) {
@@ -164,5 +188,14 @@ public class GrepTool implements AgentTool {
         } catch (Exception ignored) {
             return true;
         }
+    }
+
+    /** 单次 grep 的累计状态；collectMatches 在扫描回调里就地更新。 */
+    private static final class SearchState {
+        private final ArrayList<String> hits = new ArrayList<>();
+        private final ArrayList<String> skippedOversizeSamples = new ArrayList<>();
+        private int skippedOversizeCount;
+        private long bytesRead;
+        private boolean byteBudgetReached;
     }
 }

@@ -59,6 +59,38 @@ class TodoWriteToolDurabilityTest {
     }
 
     @Test
+    void recognizesWordedStatusMarkersAndKeepsTitlesIntact() {
+        AgentRunPlanService plans = Mockito.mock(AgentRunPlanService.class);
+        ExecutionFence fence = new ExecutionFence(71L, "instance-a", 4L);
+        when(plans.replace(eq(fence), eq(71L), eq(4L), Mockito.anyList(), eq("todo_write")))
+                .thenReturn(projection(List.of(new AgentRunPlanService.PlanItem("x", "", "pending"))));
+        TodoWriteTool tool = new TodoWriteTool(plans);
+        AgentContext context = context();
+        context.setExecutionFence(fence);
+        JsonObject args = new JsonObject();
+        args.addProperty("todos", String.join("\n",
+                "- [completed] 识别项目结构、语言与关键入口",
+                "- [done] 2FA login flow",
+                "- [in progress] 复核高风险发现",
+                "- [pending] 汇总按严重程度排序的问题",
+                "- ✅ Ship it",
+                "- 🔄 Still in flight",
+                "- [x] Classic checkbox"));
+
+        ToolResult result = tool.execute(context, args);
+
+        assertThat(result.isSuccess()).isTrue();
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<AgentRunPlanService.PlanDraft>> drafts = ArgumentCaptor.forClass(List.class);
+        verify(plans).replace(eq(fence), eq(71L), eq(4L), drafts.capture(), eq("todo_write"));
+        assertThat(drafts.getValue()).extracting(AgentRunPlanService.PlanDraft::title).containsExactly(
+                "识别项目结构、语言与关键入口", "2FA login flow", "复核高风险发现",
+                "汇总按严重程度排序的问题", "Ship it", "Still in flight", "Classic checkbox");
+        assertThat(drafts.getValue()).extracting(AgentRunPlanService.PlanDraft::completed)
+                .containsExactly(true, true, false, false, true, false, true);
+    }
+
+    @Test
     void rejectsMoreThanThirtyTodoItemsWithoutWriting() {
         AgentRunPlanService plans = Mockito.mock(AgentRunPlanService.class);
         TodoWriteTool tool = new TodoWriteTool(plans);

@@ -24,6 +24,14 @@ spring:
     url: ${LABEX_AGENT_DB_URL:jdbc:mysql://localhost:3306/labex_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${LABEX_AGENT_DB_USERNAME:root}
     password: ${LABEX_AGENT_DB_PASSWORD:}
+    hikari:
+      # 借连接的等待上限必须远小于 labex-agent.execution-lease-duration-ms（默认 30s）：
+      # 租约心跳续租要先借到连接；Hikari 默认等 30s 才失败，等到失败时租约已经过期，
+      # 回收器会把仍在执行的任务判给新 epoch 重跑。
+      connection-timeout: ${LABEX_AGENT_DB_CONNECTION_TIMEOUT_MS:5000}
+      # Hikari 默认 10 个连接撑不住并发：工具线程池、runLoop 池、SSE 订阅轮询与约 30 个定时任务会同时借连接。
+      maximum-pool-size: ${LABEX_AGENT_DB_POOL_MAX_SIZE:30}
+      minimum-idle: ${LABEX_AGENT_DB_POOL_MIN_IDLE:10}
   data:
     redis:
       url: ${LABEX_AGENT_AUTH_REDIS_URL:redis://localhost:6379}
