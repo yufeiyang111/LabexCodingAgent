@@ -160,6 +160,25 @@ onBeforeUnmount(() => {
 .token-body {
   padding: 4px 12px 10px;
 }
+
+.tc-slide-enter-active,
+.tc-slide-leave-active {
+  transition: max-height 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+  overflow: hidden;
+}
+
+.tc-slide-enter-from,
+.tc-slide-leave-to {
+  max-height: 0;
+  opacity: 0;
+}
+
+.tc-slide-enter-to,
+.tc-slide-leave-from {
+  max-height: 600px;
+  opacity: 1;
+}
+
 .token-stats {
   display: flex;
   gap: 16px;

@@ -36,6 +36,7 @@
       </div>
     </div>
 
+    <Transition name="plan-slide">
     <div class="plan-body" v-if="open">
       <div class="plan-progress-bar">
         <div class="plan-progress-fill" :style="{ width: (progressRatio * 100) + '%' }"></div>
@@ -72,96 +73,18 @@
         </template>
       </div>
     </div>
+    </Transition>
   </div>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue'
+import { projectPlanItems } from '@/composables/planDisplayProjection'
 
 const props = defineProps({ plan: [String, Array], planJson: String })
 const open = ref(true)
 
-function cleanItemText(raw) {
-  if (!raw) return ''
-  return String(raw)
-    .replace(/^#+\s*/, '')
-    .replace(/^-\s*\[[xX ]\]\s*/, '')
-    .replace(/^\[[xX ]\]\s*/, '')
-    .replace(/^[✅☑✓✔🔄⏳👉⬜\[\]已完成进行中当前待办:\s]+/, '')
-    .trim()
-}
-
-function detectStatus(raw, defaultCompleted = false, defaultCurrent = false) {
-  if (defaultCompleted) return 'completed'
-  const str = String(raw || '').trim()
-  if (
-    str.startsWith('✅') || str.startsWith('☑') || str.startsWith('✓') || str.startsWith('✔') ||
-    str.startsWith('[已完成]') || str.startsWith('- [x]') || str.startsWith('- [X]') ||
-    str.startsWith('[x]') || str.startsWith('[X]') || str.toLowerCase().includes('completed')
-  ) {
-    return 'completed'
-  }
-  if (
-    defaultCurrent || str.startsWith('🔄') || str.startsWith('⏳') || str.startsWith('👉') ||
-    str.startsWith('[当前]') || str.startsWith('[进行中]') || str.toLowerCase().includes('in_progress')
-  ) {
-    return 'current'
-  }
-  return 'pending'
-}
-
-const planItems = computed(() => {
-  // 1. 结构化 JSON 解析
-  if (props.planJson) {
-    try {
-      const arr = JSON.parse(props.planJson)
-      if (Array.isArray(arr) && arr.length > 0) {
-        return arr.map((item, idx) => {
-          const rawText = item.title || item.text || ''
-          const isHeader = rawText.startsWith('#')
-          const status = detectStatus(rawText, Boolean(item.completed), Boolean(item.current || item.status === 'in_progress'))
-          return {
-            text: isHeader ? rawText.replace(/^#+\s*/, '').trim() : (cleanItemText(rawText) || rawText),
-            status,
-            isHeader,
-            index: item.index || idx
-          }
-        })
-      }
-    } catch (e) {}
-  }
-
-  // 2. 数组格式解析
-  if (Array.isArray(props.plan) && props.plan.length > 0) {
-    return props.plan.map((item, idx) => {
-      const rawText = typeof item === 'string' ? item : (item.title || item.text || '')
-      const isHeader = rawText.startsWith('#')
-      const status = detectStatus(rawText, Boolean(item?.completed), Boolean(item?.current || item?.status === 'in_progress'))
-      return {
-        text: isHeader ? rawText.replace(/^#+\s*/, '').trim() : (cleanItemText(rawText) || rawText),
-        status,
-        isHeader,
-        index: item?.index || idx
-      }
-    })
-  }
-
-  // 3. 纯文本 / Markdown 字符串格式兜底解析
-  if (!props.plan) return []
-  const planStr = typeof props.plan === 'string' ? props.plan : ''
-  const lines = planStr.split('\n').map(l => l.trim()).filter(Boolean)
-
-  return lines.map((line, idx) => {
-    const isHeader = line.startsWith('#')
-    const status = detectStatus(line)
-    return {
-      text: isHeader ? line.replace(/^#+\s*/, '').trim() : (cleanItemText(line) || line),
-      status,
-      isHeader,
-      index: idx
-    }
-  })
-})
+const planItems = computed(() => projectPlanItems(props.plan, props.planJson))
 
 const checkableItems = computed(() => planItems.value.filter(i => !i.isHeader))
 const checkableTotalCount = computed(() => checkableItems.value.length)
@@ -239,6 +162,24 @@ const progressRatio = computed(() => checkableTotalCount.value > 0 ? completedCo
 
 .plan-body {
   padding: 8px 12px 10px;
+}
+
+.plan-slide-enter-active,
+.plan-slide-leave-active {
+  transition: max-height 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+  overflow: hidden;
+}
+
+.plan-slide-enter-from,
+.plan-slide-leave-to {
+  max-height: 0;
+  opacity: 0;
+}
+
+.plan-slide-enter-to,
+.plan-slide-leave-from {
+  max-height: 2000px;
+  opacity: 1;
 }
 
 .plan-progress-bar {

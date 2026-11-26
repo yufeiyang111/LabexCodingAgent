@@ -1,7 +1,9 @@
 import { computed, ref } from 'vue'
 import { projectApi } from '@/api'
 import { consumeAgentSse } from './agentSse'
+import { createIdleWatchdog } from './agentStreamWatchdog'
 import { initialAgentStreamState, reduceAgentStreamState } from './agentStreamState'
+import { DIRECT_STREAM_IDLE_WATCHDOG } from '../constants/agentTaskRuntime'
 
 export function useAgentStream() {
   const streamState = ref(initialAgentStreamState())
@@ -20,6 +22,12 @@ export function useAgentStream() {
     streamState.value = reduceAgentStreamState(streamState.value, {
       type: 'START',
       sessionId: payload?.sessionId
+    })
+    // 直连流没有事件时不代表连接还活着；超过空闲窗口没有任何字节就主动中断，
+    // 让调用方的 finally 走 durable 对账并改用 /subscribe 续订。
+    const watchdog = createIdleWatchdog({
+      idleMs: options.idleTimeoutMs ?? DIRECT_STREAM_IDLE_WATCHDOG.idleMs,
+      onIdle: () => controller.abort()
     })
 
     try {
@@ -58,8 +66,13 @@ export function useAgentStream() {
         } catch (error) {
           console.warn('Agent event handler failed:', error)
         }
-      })
+      }, () => watchdog.touch())
+    } catch (error) {
+      // 看门狗中断不是失败：按正常结束返回，调用方据此对账恢复，而不是给消息打上"连接已中断"。
+      if (watchdog.triggered && error?.name === 'AbortError') return
+      throw error
     } finally {
+      watchdog.dispose()
       if (abortController.value === controller) {
         abortController.value = null
         streamState.value = reduceAgentStreamState(streamState.value, { type: 'STREAM_ENDED' })

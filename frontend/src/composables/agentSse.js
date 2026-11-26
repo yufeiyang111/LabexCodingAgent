@@ -1,4 +1,8 @@
-export async function consumeAgentSse(body, onEvent) {
+/**
+ * 逐帧消费 Agent SSE 流。注释帧（`: keepalive`）不产生事件，但每个到达的字节块都会通知 onActivity，
+ * 供空闲看门狗区分"连接存活但无事件"与"连接已死"。
+ */
+export async function consumeAgentSse(body, onEvent, onActivity = () => {}) {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
@@ -8,6 +12,7 @@ export async function consumeAgentSse(body, onEvent) {
     if (done) break
 
     buffer += decoder.decode(value, { stream: true })
+    onActivity()
     const frames = buffer.split(/\r?\n\r?\n/)
     buffer = frames.pop() || ''
     frames.forEach(frame => dispatchFrame(frame, onEvent))

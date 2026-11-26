@@ -235,13 +235,25 @@ function toggleExpand() {
   overflow: hidden;
 }
 
-.thinking-content-body {
+/* 思考正文统一 serif 斜体。
+   CloudWorkspace 把正文作为 slot 传入，slot 节点不携带本组件的 scope id，
+   因此这里必须用 :deep() 才能同时命中默认内容与 slot 内容。 */
+:deep(.thinking-content-body) {
   padding-top: 8px;
   font-size: 12.5px;
   line-height: 1.6;
   color: var(--ai-text-secondary, #3f3f46);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', Georgia, 'Times New Roman', 'Songti SC', SimSun, serif;
+  font-style: italic;
   user-select: text;
+}
+
+/* 代码块与表格保持正体：等宽字形被合成斜体机械倾斜后不可读。 */
+:deep(.thinking-content-body pre),
+:deep(.thinking-content-body code),
+:deep(.thinking-content-body .msg-table),
+:deep(.thinking-content-body .msg-table *) {
+  font-style: normal;
 }
 
 .icon {
@@ -272,7 +284,7 @@ function toggleExpand() {
   -webkit-text-fill-color: transparent;
 }
 
-:root[data-theme='dark'] .thinking-content-body {
+:root[data-theme='dark'] .clean-thinking-card :deep(.thinking-content-body) {
   color: #bac2de;
 }
 </style>
