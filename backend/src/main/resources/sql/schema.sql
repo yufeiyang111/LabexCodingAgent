@@ -1020,8 +1020,7 @@ CREATE TABLE IF NOT EXISTS t_agent_device (
     UNIQUE KEY uk_device_id (device_id),
     INDEX idx_device_user (user_id, status),
     INDEX idx_device_last_seen (last_seen_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='云本混合设备注册表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='云本混合设备注册表';
 
 CREATE TABLE IF NOT EXISTS t_agent_device_pair_code (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -1032,8 +1031,7 @@ CREATE TABLE IF NOT EXISTS t_agent_device_pair_code (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_pair_user (user_id, used_at),
     INDEX idx_pair_expiry (expires_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='设备配对码（一次性握手用）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='设备配对码（一次性握手用）';
 
 CREATE TABLE IF NOT EXISTS t_agent_device_session (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -1046,8 +1044,7 @@ CREATE TABLE IF NOT EXISTS t_agent_device_session (
     client_ip VARCHAR(64) DEFAULT NULL COMMENT '审计用',
     UNIQUE KEY uk_dsession_ticket (session_ticket_hash),
     INDEX idx_dsession_device (device_id, issued_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='设备连接会话（审计与强制下线）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='设备连接会话（审计与强制下线）';
 
 CREATE TABLE IF NOT EXISTS t_agent_device_sync_cursor (
     device_id VARCHAR(36) NOT NULL,
@@ -1059,8 +1056,7 @@ CREATE TABLE IF NOT EXISTS t_agent_device_sync_cursor (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (device_id, project_id),
     INDEX idx_device_cursor_project (project_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='设备已应用游标（barrier 判定）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='设备已应用游标（barrier 判定）';
 
 CREATE TABLE IF NOT EXISTS t_agent_device_download_ticket (
     ticket_id VARCHAR(36) NOT NULL,
@@ -1074,7 +1070,6 @@ CREATE TABLE IF NOT EXISTS t_agent_device_download_ticket (
     PRIMARY KEY (ticket_id),
     INDEX idx_ticket_expiry (expires_at),
     INDEX idx_ticket_device (device_id, project_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='同步下载票据（多实例部署时启用落库）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='同步下载票据（多实例部署时启用落库）';
 
 
