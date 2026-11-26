@@ -11,12 +11,14 @@
       :terminal-visible="terminalPanelVisible"
       :preview-visible="webPreviewVisible"
       :ai-panel-visible="!aiCollapsed && !isAgentInCenter"
+      :pending-device-count="pendingDeviceCount"
       @go-back="goBack"
       @toggle-explorer="explorerVisible = !explorerVisible"
       @toggle-terminal="toggleTerminalPanel"
       @toggle-preview="webPreviewVisible = !webPreviewVisible"
       @toggle-ai-panel="toggleAiPanelLayout"
       @open-theme-settings="themeStore.openSettings()"
+      @open-devices="openDevicesPage"
       @open-tutorials="openTutorials"
       @export-project="exportProject"
       @save-file="saveFile"
@@ -782,24 +784,31 @@
                 @open-diff="handleOpenFileDiff"
               />
               <SyncPanel
-                :state="syncSession.state"
-                :busy="syncBusy"
+                :state="syncPanelState"
+                :busy="syncPanelBusy"
                 :has-directory="syncHasDirectory"
                 :directory-name="syncDirectoryName"
                 :summary="syncSummary"
-                :progress-view="syncProgress"
+                :progress-view="syncPanelProgress"
                 :up-to-date="syncUpToDate"
-                :error="syncSession.error || ''"
+                :error="syncPanelError"
                 :steps="syncSession.steps || []"
                 :applied="syncSession.applied || 0"
                 :conflicts="syncSession.conflicts || []"
                 :skipped="syncSession.skipped || []"
-                :can-rollback="(syncSession.applied || 0) > 0 && !syncBusy"
+                :can-rollback="(syncSession.applied || 0) > 0 && !syncPanelBusy"
+                :execution-state="syncExecutionState"
+                :execution-label="syncExecutionLabel"
+                :can-switch-back="syncCanSwitchBack"
+                :pending-device-count="pendingDeviceCount"
+                :daemon-ready="syncRouter.daemonOnline.value || syncRouter.usingDaemon.value"
                 @sync="handleSyncRequest"
                 @pick-directory="pickSyncDirectory"
                 @rollback="handleSyncRollback"
                 @review-conflicts="showSyncConflicts = true"
                 @reset-progress="handleResetSyncProgress"
+                @switch-executor="handleSwitchSyncExecutor"
+                @open-devices="openDevicesPage"
                 @cancel="handleCancelSync"
               />
             </div>
@@ -810,6 +819,14 @@
               @update:policy="value => syncConflictPolicy = value"
               @retry="handleSyncRetry"
               @close="showSyncConflicts = false"
+            />
+            <SyncExecutorConfirmDialog
+              :open="syncConfirmDialog.open"
+              :reason="syncConfirmDialog.reason"
+              :message="syncConfirmDialog.message"
+              :directory-name="syncDirectoryName"
+              @choose="handleSyncConfirmChoose"
+              @cancel="handleSyncConfirmCancel"
             />
           </div>
 
@@ -1132,8 +1149,10 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, d
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useResponsive } from '@/composables/useResponsive'
-import { projectApi, modelConfigApi, agentExtensionApi } from '@/api'
+import { projectApi, modelConfigApi, agentExtensionApi, syncApi, deviceApi } from '@/api'
 import { DEFAULT_MAX_TOKENS, modelConfigPresets } from '@/constants/modelPresets'
+import { isNoConfirmedDeviceError } from '@/constants/device'
+import { countPendingDevices } from '@/composables/device/deviceHelpers'
 import { useAgentImageAttachments } from '@/composables/useAgentImageAttachments'
 import WorkspaceTopBar from '@/components/cloud/layout/WorkspaceTopBar.vue'
 import DynamicResizer from '@/components/cloud/layout/DynamicResizer.vue'
@@ -1168,6 +1187,9 @@ import { useFileUploads } from '@/composables/useFileUploads'
 import { useFilePreviewActions } from '@/composables/useFilePreviewActions'
 import { useProjectExport } from '@/composables/useProjectExport'
 import { useChangeSetSync } from '@/composables/sync/useChangeSetSync'
+import { useDaemonSync } from '@/composables/sync/useDaemonSync'
+import { useSyncExecutorRouter } from '@/composables/sync/useSyncExecutorRouter'
+import { SYNC_EXECUTORS } from '@/composables/sync/syncExecutor'
 import { createFsAccessDirectoryAdapter } from '@/composables/sync/fsAccessDirectoryAdapter'
 import { SYNC_DEFAULT_CONFLICT_POLICY, SYNC_DIRECTORY_PICKER_OPTIONS } from '@/constants/sync'
 import { createWorkspaceMutationProjection } from '@/composables/workspaceMutationProjection'
@@ -1220,6 +1242,7 @@ const SubagentSessionTab = defineAsyncComponent({ loader: () => import('@/compon
 const ChangesPanel = defineAsyncComponent(() => import('@/components/cloud/ChangesPanel.vue'))
 const SyncPanel = defineAsyncComponent(() => import('@/components/sync/SyncPanel.vue'))
 const SyncConflictDialog = defineAsyncComponent(() => import('@/components/sync/SyncConflictDialog.vue'))
+const SyncExecutorConfirmDialog = defineAsyncComponent(() => import('@/components/sync/SyncExecutorConfirmDialog.vue'))
 const SourceControlPanel = defineAsyncComponent(() => import('@/components/git/SourceControlPanel.vue'))
 const UsagePanel = defineAsyncComponent(() => import('@/components/cloud/UsagePanel.vue'))
 const CenterDiffViewer = defineAsyncComponent(() => import('@/components/cloud/CenterDiffViewer.vue'))
@@ -2372,7 +2395,8 @@ onMounted(async () => {
     () => loadImageInputPolicy(),
     () => loadAgentExtensions(),
     () => loadConversations(),
-    () => loadCommandCatalog()
+    () => loadCommandCatalog(),
+    () => refreshPendingDevices()
   ])
   await Promise.all([loadRoot(), projectDetail])
   // 活动栏角标要在进入工作区时正确，但不该和首屏抢：延后到页面稳定后再查，见 scheduleGitPendingCount
@@ -2401,6 +2425,8 @@ onBeforeUnmount(() => {
   document.body.classList.remove('is-resizing-sidebar')
   invalidateTaskRuntime()
   filePreviewActions.dispose()
+  syncRouter.stop()
+  cancelSyncConfirmDialog()
   if (gitBadgeTimer) {
     clearTimeout(gitBadgeTimer)
     gitBadgeTimer = null
@@ -3090,7 +3116,8 @@ const {
   run: runSync,
   cancel: cancelSync,
   rollback: rollbackSync,
-  reset: resetSync
+  reset: resetSync,
+  browserAvailable: syncBrowserAvailable
 } = useChangeSetSync({
   projectId: () => projectId.value,
   api: projectApi,
@@ -3098,6 +3125,103 @@ const {
   adapterFactory: handle => createFsAccessDirectoryAdapter(handle),
   notify: ElMessage
 })
+
+// 页面内同步执行主体确认弹窗（替代原生确认弹窗，防止无头或弹窗拦截环境下点同步无反应）。
+const syncConfirmDialog = reactive({ open: false, reason: '', message: '' })
+let resolveSyncConfirm = null
+
+function settleSyncConfirm(choice) {
+  const resolver = resolveSyncConfirm
+  resolveSyncConfirm = null
+  syncConfirmDialog.open = false
+  syncConfirmDialog.reason = ''
+  syncConfirmDialog.message = ''
+  if (resolver) resolver(choice)
+}
+
+function confirmSyncExecutor(message, decision) {
+  if (resolveSyncConfirm) settleSyncConfirm(false)
+  return new Promise((resolve) => {
+    resolveSyncConfirm = resolve
+    syncConfirmDialog.reason = decision?.reason || ''
+    syncConfirmDialog.message = message || ''
+    syncConfirmDialog.open = true
+  })
+}
+
+function handleSyncConfirmChoose(executor) {
+  settleSyncConfirm(executor)
+}
+
+function handleSyncConfirmCancel() {
+  settleSyncConfirm(false)
+}
+
+function cancelSyncConfirmDialog() {
+  if (syncConfirmDialog.open || resolveSyncConfirm) settleSyncConfirm(false)
+}
+
+async function runBrowserSyncWithDirectory(runOptions = {}) {
+  if (!syncHasDirectory.value) {
+    const picked = await pickSyncDirectory()
+    if (!picked) return syncSession.value
+  }
+  return runSync(runOptions)
+}
+
+// daemon 模式（I7）：触发只投递通知，进度靠轮询 status。
+const daemonSync = useDaemonSync({ api: syncApi })
+// 执行主体路由：决定这次由谁写盘，并把 FR-D-03 的三态文案交给面板。
+const syncRouter = useSyncExecutorRouter({
+  daemonSync,
+  browserSync: {
+    browserAvailable: syncBrowserAvailable,
+    busy: syncBusy,
+    progress: syncProgress,
+    run: runBrowserSyncWithDirectory
+  },
+  daemonAvailable: async () => {
+    // 用可用性端点而不是 status：点同步之前没有会话，status 会连带查游标与待同步数，
+    // 而且没设备时直接返回错误码——一次探测变成三次查询且拿不到布尔值。
+    const body = await syncApi.deviceAvailability(projectId.value)
+    return Boolean((body?.data ?? body)?.online)
+  },
+  confirm: confirmSyncExecutor,
+  notify: ElMessage
+})
+const syncExecutionState = computed(() => syncRouter.uiState.value.state)
+const syncExecutionLabel = computed(() => syncRouter.uiState.value.label)
+// 只在"当前是浏览器降级、且桌面端已恢复在线"时给出切回入口。
+const syncCanSwitchBack = computed(() => (
+  syncRouter.preference.value === SYNC_EXECUTORS.BROWSER && syncRouter.daemonOnline.value
+))
+const syncPanelState = computed(() => (
+  syncRouter.usingDaemon.value
+    ? (daemonSync.progressView.value?.state || 'idle')
+    : syncSession.value.state
+))
+const syncPanelBusy = computed(() => syncRouter.busy.value)
+const syncPanelProgress = computed(() => syncRouter.progressView.value)
+const syncPanelError = computed(() => (
+  syncRouter.usingDaemon.value
+    ? (daemonSync.progressView.value?.error || '')
+    : (syncSession.value.error || '')
+))
+const pendingDeviceCount = ref(0)
+
+async function refreshPendingDevices() {
+  try {
+    const response = await deviceApi.list()
+    const list = Array.isArray(response?.data) ? response.data : (Array.isArray(response) ? response : [])
+    pendingDeviceCount.value = countPendingDevices(list)
+  } catch {
+    // 静默探查：不阻断工作区
+  }
+}
+
+function openDevicesPage() {
+  router.push({ name: 'Devices' })
+}
 
 // 刷新页面后自动恢复上次授权的目录，避免每次都要重选。
 // 浏览器可能拒绝静默恢复权限（需要用户手势），此时保持"未选目录"状态由用户手动选择。
@@ -3113,15 +3237,31 @@ function pickSyncTargetDirectory() {
 }
 
 async function handleSyncRequest() {
-  if (!syncHasDirectory.value) {
+  await syncRouter.refreshDaemonAvailability()
+  if (syncRouter.preference.value !== 'daemon' && !syncHasDirectory.value && !syncRouter.daemonOnline.value) {
     const picked = await pickSyncDirectory()
     if (!picked) return
   }
   // 普通同步永远用安全策略。对话框里选过的策略只对「那一次重试」有效：
   // 否则用户为一次冲突选了「覆盖」之后，之后每次点同步都会静默覆盖本地改动、
   // 也不再弹冲突提示——等于把冲突保护永久关掉，而界面上看不出任何区别。
-  await runSync({ policy: SYNC_DEFAULT_CONFLICT_POLICY })
+  //
+  // 策略显式传下去而不是让路由层兜底：它决定会不会覆盖本地文件，
+  // 必须在调用点就能看出来用的是哪一个。daemon 模式下它被忽略（冲突判定在 daemon 侧）。
+  const result = await syncRouter.run(projectId.value, { policy: SYNC_DEFAULT_CONFLICT_POLICY })
+  if (isNoConfirmedDeviceError(result?.outcome?.error)) {
+    void refreshPendingDevices()
+  }
+  if (result.executor === 'daemon' && result.outcome?.queued) return
   if (syncConflictCount.value > 0) showSyncConflicts.value = true
+}
+
+/** 用户在面板上点「切回桌面端」：显式切换执行主体（FR-D-01 的切回入口）。 */
+function handleSwitchSyncExecutor(executor) {
+  syncRouter.switchTo(executor)
+  ElMessage.success(executor === 'daemon'
+    ? '已切回桌面端同步'
+    : '已改用浏览器同步')
 }
 
 async function handleSyncRetry() {
@@ -3163,7 +3303,11 @@ async function handleResetSyncProgress() {
 }
 
 // 切换项目后旧的目录授权与 journal 不属于新项目，必须丢弃。
-watch(projectId, () => resetSync())
+watch(projectId, () => {
+  syncRouter.stop()
+  cancelSyncConfirmDialog()
+  resetSync()
+})
 
 // 当代码变更生效时自动触发预览无缝热刷新
 watch(
@@ -3644,6 +3788,10 @@ async function selectAiTab(key) {
   }
   activeAiTab.value = key
   if (key === 'usage') await initUsageCharts()
+  if (key === 'review') {
+    void refreshPendingDevices()
+    void syncRouter.refreshDaemonAvailability()
+  }
 }
 
 async function toggleTerminalPanel() {

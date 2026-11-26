@@ -11,7 +11,13 @@ async function readComponent(name) {
   return readFile(new URL(name, COMPONENT_DIR), 'utf8')
 }
 
-const COMPONENTS = ['SyncToLocalButton.vue', 'SyncPanel.vue', 'SyncProgressList.vue', 'SyncConflictDialog.vue']
+const COMPONENTS = [
+  'SyncToLocalButton.vue',
+  'SyncPanel.vue',
+  'SyncProgressList.vue',
+  'SyncConflictDialog.vue',
+  'SyncExecutorConfirmDialog.vue'
+]
 
 test('sync components style themselves only through theme tokens', async () => {
   for (const name of COMPONENTS) {
@@ -44,15 +50,39 @@ test('each sync component documents its single responsibility', async () => {
 
 test('the container component delegates actions upward instead of performing them', async () => {
   const source = await readComponent('SyncPanel.vue')
-  for (const action of ['sync', 'pick-directory', 'rollback', 'review-conflicts', 'reset-progress']) {
+  for (const action of ['sync', 'pick-directory', 'rollback', 'review-conflicts', 'reset-progress', 'switch-executor']) {
+    // 事件可能带参数（emit('switch-executor', 'daemon')），所以只匹配事件名开头。
     assert.ok(
-      source.includes(`emit('${action}')`) || source.includes(`@${action}`),
+      source.includes(`emit('${action}'`) || source.includes(`@${action}`),
       `SyncPanel must delegate ${action}`
     )
   }
   assert.ok(source.includes('defineEmits'))
   // 容器组件自己不得直接调用同步实现。
   assert.ok(!source.includes('@/composables/sync/'))
+})
+
+test('SyncPanel renders the three FR-D-03 states from a single source of copy', async () => {
+  const source = await readComponent('SyncPanel.vue')
+  // 三态文案只能来自 props（由 syncExecutor.SYNC_UI_COPY 提供）：
+  // 模板里重写一遍就会出现"面板说一套、状态机说另一套"。
+  assert.ok(source.includes('executionLabel'), 'SyncPanel must render the execution label from props')
+  assert.ok(source.includes('executionState'), 'SyncPanel must take the three-state value from props')
+  for (const literal of ['正在同步…', '设备离线，已排队', '当前使用浏览器同步']) {
+    assert.ok(!source.includes(literal), `SyncPanel must not hardcode the copy "${literal}"`)
+  }
+})
+
+test('the executor router never switches to the browser without a user decision', async () => {
+  const { resolveExecutor } = await import('./syncExecutor.js')
+  // 选过 daemon、daemon 离线、浏览器可用 —— 这三条同时成立时最容易写成"直接降级"。
+  const decision = resolveExecutor({
+    preference: 'daemon',
+    daemonAvailable: false,
+    browserAvailable: true
+  })
+  assert.equal(decision.executor, null)
+  assert.equal(decision.needsDecision, true)
 })
 
 test('the conflict dialog offers exactly the three documented strategies', async () => {
@@ -62,6 +92,21 @@ test('the conflict dialog offers exactly the three documented strategies', async
   for (const policy of ['strict', 'skip', 'overwrite']) {
     assert.ok(constants.includes(`value: '${policy}'`), `missing policy ${policy}`)
   }
+})
+
+test('sync executor confirmation uses an in-page dialog instead of blocking window.confirm', async () => {
+  const [dialogSource, workspaceSource, routerSource] = await Promise.all([
+    readComponent('SyncExecutorConfirmDialog.vue'),
+    readFile(new URL('../../views/CloudWorkspace.vue', import.meta.url), 'utf8'),
+    readFile(new URL('./useSyncExecutorRouter.js', import.meta.url), 'utf8')
+  ])
+  assert.ok(dialogSource.includes('role="dialog"'))
+  assert.ok(dialogSource.includes('first-use-choose'))
+  assert.ok(dialogSource.includes('daemon-offline-must-confirm'))
+  assert.ok(workspaceSource.includes('SyncExecutorConfirmDialog'))
+  assert.ok(workspaceSource.includes('confirm: confirmSyncExecutor'))
+  assert.ok(!/\bwindow\.confirm\s*\(/.test(workspaceSource))
+  assert.ok(!/\bwindow\.confirm\s*\(/.test(routerSource))
 })
 
 test('sync state labels cover every state the session machine can emit', async () => {

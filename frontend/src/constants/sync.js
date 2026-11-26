@@ -10,6 +10,14 @@ export const SYNC_CONFLICT_POLICY_OPTIONS = Object.freeze([
 
 export const SYNC_DEFAULT_CONFLICT_POLICY = 'strict'
 
+/**
+ * daemon 模式下轮询 GET /sync/{ws}/status 的间隔。
+ *
+ * 500ms：daemon 的进度上限是 4 条/秒（FR-P-02），轮询再快也拿不到更多；
+ * 再慢会让"12/73"一格一格跳得肉眼可见。每次响应只有几百字节（分片内容不随状态下发）。
+ */
+export const DAEMON_SYNC_POLL_INTERVAL_MS = 500
+
 /** File System Access API 的选择器选项：只允许选目录，不创建新目录。 */
 export const SYNC_DIRECTORY_PICKER_OPTIONS = Object.freeze({
   mode: 'readwrite',

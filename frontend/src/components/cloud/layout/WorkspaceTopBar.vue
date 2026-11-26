@@ -67,6 +67,18 @@
         </button>
       </slot>
 
+      <button
+        class="topbar-btn"
+        @click="emit('open-devices')"
+        :title="pendingDeviceCount > 0 ? `设备管理（${pendingDeviceCount} 台待确认）` : '设备管理'"
+      >
+        <span class="icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </span>
+        <span>设备</span>
+        <span v-if="pendingDeviceCount > 0" class="topbar-device-badge">{{ pendingDeviceCount }}</span>
+      </button>
+
       <button class="topbar-btn" @click="emit('open-tutorials')" title="使用教程">
         <span class="icon">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
@@ -136,6 +148,11 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  /** 待确认（pending）桌面端设备数量。 */
+  pendingDeviceCount: {
+    type: Number,
+    default: 0,
+  },
 })
 
 const emit = defineEmits([
@@ -145,6 +162,7 @@ const emit = defineEmits([
   'toggle-preview',
   'toggle-ai-panel',
   'open-theme-settings',
+  'open-devices',
   'open-tutorials',
   'export-project',
   'save-file',
@@ -285,6 +303,21 @@ const fileName = computed(() => {
   border-radius: 4px;
 }
 
+.topbar-device-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--theme-warning);
+  color: var(--theme-accent-contrast);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .icon {
   display: inline-flex;
   align-items: center;
@@ -379,7 +412,7 @@ const fileName = computed(() => {
     padding: 0 7px;
     height: 28px;
   }
-  .topbar-btn:not(.solid-black) span:not(.icon) {
+  .topbar-btn:not(.solid-black) span:not(.icon):not(.topbar-device-badge) {
     display: none;
   }
   .topbar-btn.solid-black {

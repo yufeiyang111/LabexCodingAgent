@@ -24,6 +24,7 @@
     >
       {{ directoryName }}
     </button>
+    <span v-else-if="daemonReady" class="sync-target is-empty">桌面端目标目录</span>
     <span v-else class="sync-target is-empty">未选择本地目录</span>
   </div>
 </template>
@@ -38,19 +39,22 @@ const props = defineProps({
   state: { type: String, default: 'idle' },
   busy: { type: Boolean, default: false },
   hasDirectory: { type: Boolean, default: false },
-  directoryName: { type: String, default: '' }
+  directoryName: { type: String, default: '' },
+  daemonReady: { type: Boolean, default: false }
 })
 
 defineEmits(['sync', 'pick-directory'])
 
 const label = computed(() => {
   if (props.busy) return syncStateLabel(props.state)
-  return props.hasDirectory ? '同步到本地' : '选择本地目录'
+  return (props.hasDirectory || props.daemonReady) ? '同步到本地' : '选择本地目录'
 })
 
-const buttonTitle = computed(() => (props.hasDirectory
-  ? '把云端 Agent 的改动同步到已选择的本地目录'
-  : '先选择一个本地目录作为同步目标'))
+const buttonTitle = computed(() => {
+  if (props.hasDirectory) return '把云端 Agent 的改动同步到已选择的本地目录'
+  if (props.daemonReady) return '通过桌面端或浏览器把云端 Agent 的改动同步到本地'
+  return '先选择一个本地目录作为同步目标'
+})
 </script>
 
 <style scoped>

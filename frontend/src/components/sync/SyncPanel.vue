@@ -8,12 +8,22 @@
           <line x1="12" y1="15" x2="12" y2="3" />
         </svg>
         <span>同步到本地</span>
+        <button
+          type="button"
+          class="sync-devices-entry"
+          :title="pendingDeviceCount > 0 ? `有 ${pendingDeviceCount} 台设备待确认` : '管理桌面端同步设备'"
+          @click="emit('open-devices')"
+        >
+          <span>设备管理</span>
+          <span v-if="pendingDeviceCount > 0" class="sync-device-badge">{{ pendingDeviceCount }}</span>
+        </button>
       </div>
       <SyncToLocalButton
         :state="state"
         :busy="busy"
         :has-directory="hasDirectory"
         :directory-name="directoryName"
+        :daemon-ready="daemonReady"
         @sync="emit('sync')"
         @pick-directory="emit('pick-directory')"
       />
@@ -35,7 +45,32 @@
       </button>
     </div>
 
-    <div v-if="error" class="sync-panel-error">{{ error }}</div>
+    <!--
+      FR-D-03 三态：文案来自 syncExecutor.SYNC_UI_COPY，不在模板里另写一遍。
+      「已排队」与「已降级」都用 warn 色：它们都不是"正在正常写盘"。
+    -->
+    <div v-if="executionState" class="sync-panel-executor" :class="'is-' + executionState">
+      <span class="sync-executor-label">{{ executionLabel }}</span>
+      <button
+        v-if="canSwitchBack"
+        class="sync-hint-action"
+        @click="emit('switch-executor', 'daemon')"
+      >
+        桌面端在线了，切回桌面端同步
+      </button>
+    </div>
+
+    <div v-if="error" class="sync-panel-error">
+      <span>{{ error }}</span>
+      <button
+        v-if="needsDevicePairing"
+        type="button"
+        class="sync-error-action"
+        @click="emit('open-devices')"
+      >
+        去添加设备
+      </button>
+    </div>
 
     <SyncProgressList
       class="sync-panel-list"
@@ -66,6 +101,7 @@ import { computed } from 'vue'
 import SyncProgressBar from './SyncProgressBar.vue'
 import SyncProgressList from './SyncProgressList.vue'
 import SyncToLocalButton from './SyncToLocalButton.vue'
+import { isNoConfirmedDeviceError } from '@/constants/device'
 import { syncStateLabel } from '@/constants/sync'
 
 const props = defineProps({
@@ -82,12 +118,26 @@ const props = defineProps({
   applied: { type: Number, default: 0 },
   conflicts: { type: Array, default: () => [] },
   skipped: { type: Array, default: () => [] },
-  canRollback: { type: Boolean, default: false }
+  canRollback: { type: Boolean, default: false },
+  /** FR-D-03 三态：'running' | 'queued' | 'degraded'；null 表示还没开始，不显示。 */
+  executionState: { type: String, default: null },
+  /** 三态文案，由 syncExecutor.SYNC_UI_COPY 提供，不在模板里重写。 */
+  executionLabel: { type: String, default: '' },
+  /** 当前降级到浏览器、且桌面端已恢复在线：显示"切回桌面端"。 */
+  canSwitchBack: { type: Boolean, default: false },
+  /** 待确认（pending）桌面端设备数量，用于在入口处展示角标。 */
+  pendingDeviceCount: { type: Number, default: 0 },
+  /** 桌面端已在线或当前正在走桌面端通道。 */
+  daemonReady: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['sync', 'pick-directory', 'rollback', 'review-conflicts', 'reset-progress', 'cancel'])
+const emit = defineEmits([
+  'sync', 'pick-directory', 'rollback', 'review-conflicts', 'reset-progress', 'cancel',
+  'switch-executor', 'open-devices'
+])
 
 const canReviewConflicts = computed(() => props.conflicts.length > 0)
+const needsDevicePairing = computed(() => isNoConfirmedDeviceError(props.error))
 
 // 只在"确实有事可显示"时出现：空闲时不占版面。
 const showProgress = computed(() => (
@@ -139,6 +189,38 @@ const statusText = computed(() => {
   font-weight: 700;
   color: var(--theme-text);
 }
+.sync-devices-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+  color: var(--theme-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sync-devices-entry:hover {
+  border-color: var(--theme-accent);
+  color: var(--theme-accent);
+}
+.sync-device-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--theme-warning);
+  color: var(--theme-accent-contrast);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
 .sync-panel-status {
   display: flex;
   align-items: center;
@@ -165,6 +247,10 @@ const statusText = computed(() => {
   color: var(--theme-text-muted);
 }
 .sync-panel-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   margin: 8px 14px 0;
   padding: 7px 10px;
   border-radius: calc(var(--theme-radius) - 6px);
@@ -173,6 +259,47 @@ const statusText = computed(() => {
   color: var(--theme-danger);
   font-size: 11.5px;
   line-height: 1.5;
+}
+.sync-error-action {
+  padding: 2px 8px;
+  border-radius: calc(var(--theme-radius) - 6px);
+  border: 1px solid var(--theme-accent);
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sync-error-action:hover {
+  background: var(--theme-accent);
+  color: var(--theme-accent-contrast);
+}
+.sync-panel-executor {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 8px 14px 0;
+  padding: 7px 10px;
+  border-radius: calc(var(--theme-radius) - 6px);
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--theme-text-secondary);
+}
+/* 排队与降级都不是"正在正常写盘"，用同一种警示色把它们和 running 区分开。 */
+.sync-panel-executor.is-queued,
+.sync-panel-executor.is-degraded {
+  border-color: var(--theme-danger);
+  color: var(--theme-danger);
+}
+.sync-panel-executor.is-running {
+  border-color: var(--theme-accent);
+  color: var(--theme-accent);
+}
+.sync-executor-label {
+  font-weight: 600;
 }
 .sync-panel-hint {
   display: flex;

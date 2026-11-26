@@ -7,6 +7,7 @@ const Login = () => import('@/views/Login.vue')
 const Legal = () => import('@/views/Legal.vue')
 const CloudSpace = () => import('@/views/CloudSpace.vue')
 const CloudWorkspace = () => import('@/views/CloudWorkspace.vue')
+const Devices = () => import('@/views/Devices.vue')
 const Monitor = () => import('@/views/Monitor.vue')
 const Tutorials = () => import('@/views/Tutorials.vue')
 
@@ -17,6 +18,7 @@ const routes = [
   { path: '/legal/:slug', name: 'Legal', component: Legal, meta: { requiresAuth: false, title: '法律条款' } },
   { path: '/projects', name: 'Projects', component: CloudSpace, meta: { requiresAuth: true, title: '项目空间' } },
   { path: '/workspace/:projectId', name: 'CloudWorkspace', component: CloudWorkspace, meta: { requiresAuth: true, title: '工作空间' } },
+  { path: '/devices', name: 'Devices', component: Devices, meta: { requiresAuth: true, title: '设备管理' } },
   { path: '/ops', name: 'Monitor', component: Monitor, meta: { requiresAuth: false, title: '运维监控' } },
   { path: '/tutorials', name: 'Tutorials', component: Tutorials, meta: { requiresAuth: false, title: '开发教程' } },
   { path: '/tutorials/:slug', name: 'TutorialDetail', component: Tutorials, meta: { requiresAuth: false, title: '教程详情' } },

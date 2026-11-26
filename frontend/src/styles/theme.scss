@@ -10,6 +10,8 @@
   --theme-accent-strong: #4338ca;
   --theme-accent-soft: #eef2ff;
   --theme-accent-contrast: #ffffff;
+  --theme-success: #10b981;
+  --theme-warning: #d97706;
   --theme-danger: #dc3f4d;
   --theme-shadow: 0 14px 36px rgba(24, 33, 51, .12);
   --theme-radius: 12px;
@@ -90,6 +92,8 @@ html[data-theme='dark'] {
   --theme-text: #edf1fb;
   --theme-text-secondary: #b5bfd1;
   --theme-text-muted: #778195;
+  --theme-success: #34d399;
+  --theme-warning: #fbbf24;
   --theme-accent-soft: color-mix(in srgb, var(--theme-accent) 20%, #181b24);
   --theme-shadow: 0 18px 48px rgba(0, 0, 0, .34);
 

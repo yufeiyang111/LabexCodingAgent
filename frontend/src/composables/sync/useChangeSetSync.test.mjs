@@ -73,8 +73,12 @@ test('refuses to run before a local directory is authorized, without touching th
 
 test('picking a directory makes the adapter available and keeps the picker failure explicit', async () => {
   const { sync } = createHarness()
+  // 必须先读一次初始值：真页面挂载时就会求值 computed，非响应式字段会被 Vue 永久缓存为 false。
+  assert.equal(sync.hasDirectory.value, false)
   assert.equal(await sync.pickDirectory(), true)
   assert.equal(sync.hasDirectory.value, true)
+  sync.reset()
+  assert.equal(sync.hasDirectory.value, false)
 
   const failing = useChangeSetSync({
     projectId: () => 7,
@@ -259,4 +263,36 @@ test('refuses rollback when the local file drifted after the sync, leaving the f
   assert.equal(session.state, SYNC_STATES.FAILED)
   assert.match(session.error, /rollback target changed/)
   assert.equal(adapter.files.get('src/app.js'), 'user edited afterwards')
+})
+
+test('surfaces NotAllowedError and denied directory handle permission explicitly instead of failing silently', async () => {
+  const deniedError = new Error("Failed to execute 'showDirectoryPicker' on 'Window': The request is not allowed by the user agent or the platform in the current context.")
+  deniedError.name = 'NotAllowedError'
+  const blockedSync = useChangeSetSync({
+    projectId: () => 7,
+    api: { agentChangeFeed: async () => ({ data: feedPage() }) },
+    journalStore: { load: async () => null, save: async () => {} },
+    adapterFactory: async () => createMemoryAdapter(),
+    directoryPicker: async () => { throw deniedError },
+    handleStore: { load: async () => null, save: async () => {}, clear: async () => {} },
+    notify: { success() {}, error() {}, warning() {} }
+  })
+  assert.equal(await blockedSync.pickDirectory(), false)
+  assert.match(blockedSync.session.value.error, /读写权限/)
+
+  const partialGrantSync = useChangeSetSync({
+    projectId: () => 7,
+    api: { agentChangeFeed: async () => ({ data: feedPage() }) },
+    journalStore: { load: async () => null, save: async () => {} },
+    adapterFactory: async () => createMemoryAdapter(),
+    directoryPicker: async () => ({
+      name: 'ro-dir',
+      queryPermission: async () => 'prompt',
+      requestPermission: async () => 'denied'
+    }),
+    handleStore: { load: async () => null, save: async () => {}, clear: async () => {} },
+    notify: { success() {}, error() {}, warning() {} }
+  })
+  assert.equal(await partialGrantSync.pickDirectory(), false)
+  assert.match(partialGrantSync.session.value.error, /编辑文件/)
 })

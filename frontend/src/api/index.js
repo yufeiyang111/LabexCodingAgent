@@ -657,3 +657,47 @@ export const tutorialApi = {
     return request.get('/tutorials/' + encodeURIComponent(slug))
   }
 }
+
+/**
+ * daemon 模式的同步入口（I7 / S5）。
+ *
+ * trigger 只投递通知、不承载内容：响应里的 queued / inProgress 决定面板显示
+ * 「正在同步」「已排队」还是合并到进行中的那一次（FR-D-03）。
+ */
+export const syncApi = {
+  trigger(workspaceId) {
+    return request.post('/sync/' + encodeURIComponent(workspaceId) + '/pull')
+  },
+  status(workspaceId) {
+    return request.get('/sync/' + encodeURIComponent(workspaceId) + '/status', { silent: true })
+  },
+  /** 设备可用性：决定这次同步走 daemon 还是浏览器（FR-D-01）。没有设备不是错误。 */
+  deviceAvailability(workspaceId) {
+    return request.get(
+      '/sync/' + encodeURIComponent(workspaceId) + '/device-availability',
+      { silent: true }
+    )
+  }
+}
+
+/**
+ * 桌面端设备管理入口（I7 / S4，协议 §5）。
+ *
+ * pairCode / list / confirm / revoke 均走用户 JWT；
+ * /devices/register 是 daemon 持配对码自证的入口，前端不调用。
+ */
+export const deviceApi = {
+  pairCode() {
+    return request.post('/devices/pair-code', {})
+  },
+  list() {
+    return request.get('/devices', { silent: true })
+  },
+  confirm(deviceId) {
+    return request.post('/devices/' + encodeURIComponent(deviceId) + '/confirm', {})
+  },
+  revoke(deviceId, reason) {
+    const data = { reason: reason || '' }
+    return request.delete('/devices/' + encodeURIComponent(deviceId), { data })
+  }
+}

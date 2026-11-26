@@ -9,27 +9,17 @@ import { createChangeSetSyncOrchestrator } from './changeSetSyncOrchestrator.js'
 import { createSyncPersistence } from './syncPersistence.js'
 import { buildSyncProgressView } from './syncProgressView.js'
 import { createUnloadGuard } from './syncUnloadGuard.js'
+import {
+  ensureReadWritePermission,
+  formatDirectoryPickerError,
+  isDirectoryPickCancelled,
+  syncErrorMessage as errorMessage
+} from './syncDirectoryPermission.js'
 import { SYNC_STATES, createSyncSession, describeSession } from './syncSessionState.js'
 
 const noopNotify = { success: noop, error: noop, warning: noop, info: noop }
 
 function noop() {}
-
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/**
- * 用户取消目录选择是**正常操作**，不是错误。
- * showDirectoryPicker 在用户点取消时抛出 AbortError / "The user aborted a request"，
- * 把它显示成红色报错会让用户以为功能坏了。
- */
-function isUserCancelled(error) {
-  if (!error) return false
-  const name = error.name ?? ''
-  const message = errorMessage(error)
-  return name === 'AbortError' || /aborted|user cancelled|未选择目录/i.test(message)
-}
 
 function projectKeyOf(value) {
   const key = String(value ?? '').trim()
@@ -62,12 +52,16 @@ export function useChangeSetSync(options = {}) {
   const unloadGuard = createUnloadGuard()
   if (typeof window !== 'undefined') unloadGuard.attach(window)
   let adapter = null
+  const adapterReady = ref(false)
   let adapterProjectKey = ''
   let orchestrator = null
   let orchestratorProjectKey = ''
 
   const busy = computed(() => describeSession(session.value).busy)
-  const hasDirectory = computed(() => adapter !== null)
+  const hasDirectory = computed(() => adapterReady.value)
+  // 浏览器是否具备写本地目录的能力：只判断"有没有选择器"。权限要用户手势才能确认，
+  // 提前探测会弹窗，所以不在这里查。
+  const browserAvailable = computed(() => typeof options.directoryPicker === 'function')
   const conflictCount = computed(() => (session.value.conflicts ?? []).length)
   const summary = computed(() => session.value.summary ?? null)
   // 进度视图：UI 只消费它，不再自己算百分比/剩余时间。
@@ -105,21 +99,15 @@ export function useChangeSetSync(options = {}) {
 
   async function attachHandle(handle) {
     adapter = await options.adapterFactory(handle)
+    adapterReady.value = true
     adapterProjectKey = projectKeyOf(projectIdOf())
     directoryName.value = handle.name ?? ''
     orchestrator = null
     session.value = { ...session.value, error: null }
   }
 
-  /**
-   * 目录选择器同一时刻只能有一个在飞。
-   *
-   * 为什么必须防重入：入口有两条（面板按钮、首次点同步时自动弹出），
-   * 且都没有天然互斥。用户快速点两下就会同时发起两次 showDirectoryPicker，
-   * 浏览器只允许一个选择器，第二个立即以 AbortError 失败——
-   * 用户明明没点取消却看到 "The user aborted a request"。
-   * 这里让并发调用复用同一个 Promise，只弹一次。
-   */
+  /** 目录选择器同一时刻只能有一个在飞：两条入口都无天然互斥，连点会让第二个
+   *  选择器立即以 AbortError 失败，用户明明没点取消却看到 "user aborted a request"。 */
   let pickerInFlight = null
 
   async function pickDirectory() {
@@ -133,14 +121,17 @@ export function useChangeSetSync(options = {}) {
       try {
         const handle = await options.directoryPicker()
         if (!handle) throw new Error('未选择目录')
+        if (!(await ensureReadWritePermission(handle))) {
+          throw new Error('未获得本地目录读写权限，请在浏览器权限弹窗中允许「编辑文件」')
+        }
         await attachHandle(handle)
         // 句柄必须持久化：否则刷新页面后绑定丢失，用户会看到"按钮又变回选择本地目录"。
         await handleStore().save(requireProjectKey(), handle)
         return true
       } catch (error) {
         // 用户取消是正常路径：不报错、不改变已有绑定状态。
-        if (isUserCancelled(error)) return false
-        session.value = { ...session.value, error: errorMessage(error) }
+        if (isDirectoryPickCancelled(error)) return false
+        session.value = { ...session.value, error: formatDirectoryPickerError(error) }
         return false
       } finally {
         // 无论成功失败都必须释放，否则一次失败会让按钮永久失效。
@@ -167,15 +158,7 @@ export function useChangeSetSync(options = {}) {
 
     try {
       // 浏览器要求显式重新确认权限；queryPermission 不存在时直接尝试使用。
-      if (typeof handle.queryPermission === 'function') {
-        const state = await handle.queryPermission({ mode: 'readwrite' })
-        if (state !== 'granted') {
-          const requested = typeof handle.requestPermission === 'function'
-            ? await handle.requestPermission({ mode: 'readwrite' })
-            : 'denied'
-          if (requested !== 'granted') return false
-        }
-      }
+      if (!(await ensureReadWritePermission(handle))) return false
       await attachHandle(handle)
       return true
     } catch (error) {
@@ -369,6 +352,7 @@ export function useChangeSetSync(options = {}) {
   /** 切换项目时丢弃旧项目的适配器与编排器，避免把 A 项目的变化写进 B 项目的目录。 */
   function reset() {
     adapter = null
+    adapterReady.value = false
     adapterProjectKey = ''
     orchestrator = null
     orchestratorProjectKey = ''
@@ -380,6 +364,7 @@ export function useChangeSetSync(options = {}) {
     session,
     busy,
     hasDirectory,
+    browserAvailable,
     conflictCount,
     summary,
     progress,
