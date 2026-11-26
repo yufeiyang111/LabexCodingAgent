@@ -1,5 +1,6 @@
 package com.labex.config;
 
+import com.labex.labexagent.device.DeviceChannelHandler;
 import com.labex.labexagent.terminal.TerminalHandshakeInterceptor;
 import com.labex.labexagent.terminal.TerminalWebSocketHandler;
 import java.util.ArrayList;
@@ -17,14 +18,17 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
     private final TerminalWebSocketHandler terminalHandler;
     private final TerminalHandshakeInterceptor handshakeInterceptor;
+    private final DeviceChannelHandler deviceChannelHandler;
     private final String[] allowedOriginPatterns;
 
     public WebSocketConfig(
             TerminalWebSocketHandler terminalHandler,
             TerminalHandshakeInterceptor handshakeInterceptor,
+            DeviceChannelHandler deviceChannelHandler,
             @Value("${labex-agent.websocket.allowed-origins:http://localhost:3000,http://127.0.0.1:3000}") String allowedOrigins) {
         this.terminalHandler = terminalHandler;
         this.handshakeInterceptor = handshakeInterceptor;
+        this.deviceChannelHandler = deviceChannelHandler;
         this.allowedOriginPatterns = resolveAllowedOriginPatterns(allowedOrigins);
     }
 
@@ -49,5 +53,13 @@ public class WebSocketConfig implements WebSocketConfigurer {
         registry.addHandler(terminalHandler, "/ws/terminal")
                 .addInterceptors(handshakeInterceptor)
                 .setAllowedOriginPatterns(allowedOriginPatterns);
+        // 设备通道：daemon 主动连接的出站长连接。
+        //
+        // 这里**不加**握手拦截器也不校验 Origin：调用方是 Go 程序，不是浏览器，
+        // 没有 Origin 头，凭据在连接建立后的 auth.hello 里交换（见 DeviceChannelHandler
+        // 的类注释：refresh token 不能放进 URL，会落进代理访问日志）。
+        // 鉴权失败会返回 auth.error 并以 4401 关闭，不会进入稳态。
+        registry.addHandler(deviceChannelHandler, "/ws/device")
+                .setAllowedOriginPatterns("*");
     }
 }

@@ -163,6 +163,50 @@ labex-agent:
     max-changed-files-per-page: ${LABEX_AGENT_SYNC_FEED_MAX_CHANGED_FILES_PER_PAGE:200}
     # 尾巴扫描重叠窗口（秒）：由秒级 DATETIME 精度与 MySQL 四舍五入决定，不能设 0
     tail-overlap-seconds: ${LABEX_AGENT_SYNC_FEED_TAIL_OVERLAP_SECONDS:2}
+  # 云本混合 I7 传输层（FR-T-02a）：按载荷字节数分流 WSS 单帧 / WSS 分片 / HTTP Range
+  sync:
+    transport:
+      # 协议 §3 硬上限，只能调低。调高会让服务端发出对端必然拒收的帧。
+      wss-single-frame-max-bytes: ${LABEX_AGENT_SYNC_WSS_SINGLE_FRAME_MAX_BYTES:262144}
+      # 超过此字节数改走 HTTP 下载。下界由单帧上限夹取。
+      http-threshold-bytes: ${LABEX_AGENT_SYNC_HTTP_THRESHOLD_BYTES:4194304}
+      download-ticket-ttl: ${LABEX_AGENT_SYNC_DOWNLOAD_TICKET_TTL:10m}
+      # 必须 ≥ 票据有效期：否则持票 daemon 会在续传中途发现文件已被清理
+      package-ttl: ${LABEX_AGENT_SYNC_PACKAGE_TTL:30m}
+      package-storage-dir: ${LABEX_AGENT_SYNC_PACKAGE_STORAGE_DIR:D:/LabexAgent/uploads/exports/sync-packages}
+      max-package-bytes: ${LABEX_AGENT_SYNC_MAX_PACKAGE_BYTES:268435456}
+      # daemon 自行对账（无触发请求可推导地址）时签票用的对外根地址。
+      # 留空表示"只能由网页触发同步"；生产必须填 https://<域名>
+      public-base-url: ${LABEX_AGENT_SYNC_PUBLIC_BASE_URL:}
+    # 网页触发链路（FR-T-01~07）
+    trigger:
+      # sync.notify 投递到 daemon 回 sync.pull 的上限
+      pull-timeout: ${LABEX_AGENT_SYNC_TRIGGER_PULL_TIMEOUT:30s}
+      # 从 sync.pull 到 sync.applied 的上限；超过即判本次失败（FR-T-06）
+      apply-timeout: ${LABEX_AGENT_SYNC_TRIGGER_APPLY_TIMEOUT:120s}
+      # 离线队列保留期（FR-T-05、Q-06）
+      offline-queue-ttl: ${LABEX_AGENT_SYNC_TRIGGER_OFFLINE_QUEUE_TTL:7d}
+      # 单设备离线队列上限（按 project 去重）
+      max-queued-per-device: ${LABEX_AGENT_SYNC_TRIGGER_MAX_QUEUED_PER_DEVICE:16}
+      # 会话在内存里保留多久，供 status 展示"上次结果"
+      session-retention: ${LABEX_AGENT_SYNC_TRIGGER_SESSION_RETENTION:30m}
+      # 超时会话扫描间隔（毫秒）
+      timeout-scan-interval-ms: ${LABEX_AGENT_SYNC_TRIGGER_TIMEOUT_SCAN_INTERVAL_MS:5000}
+  # 云本混合 I7 设备通道（协议 §2、§4.1）
+  device:
+    # 配对码有效期。5 分钟：够用户从网页抄到 daemon，又不足以被慢慢猜
+    pair-code-ttl: ${LABEX_AGENT_DEVICE_PAIR_CODE_TTL:5m}
+    # 单用户并发有效配对码上限（1-20）
+    max-active-pair-codes: ${LABEX_AGENT_DEVICE_MAX_ACTIVE_PAIR_CODES:3}
+    # 心跳间隔与离线判定阈值（后者自动 ≥ 2 个心跳周期）
+    heartbeat-interval: ${LABEX_AGENT_DEVICE_HEARTBEAT_INTERVAL:30s}
+    offline-ttl: ${LABEX_AGENT_DEVICE_OFFLINE_TTL:90s}
+    # session ticket 寿命（仅内存，连接级凭据）
+    session-ticket-ttl: ${LABEX_AGENT_DEVICE_SESSION_TICKET_TTL:12h}
+    # 协议兼容区间，区间外握手返回 PROTOCOL_OUT_OF_RANGE
+    protocol-min: ${LABEX_AGENT_DEVICE_PROTOCOL_MIN:1}
+    protocol-max: ${LABEX_AGENT_DEVICE_PROTOCOL_MAX:1}
+    clock-skew-tolerance: ${LABEX_AGENT_DEVICE_CLOCK_SKEW_TOLERANCE:5m}
   instance-id: ${LABEX_AGENT_INSTANCE_ID:}
   process-host-id: ${LABEX_AGENT_PROCESS_HOST_ID:}
   acceptance:

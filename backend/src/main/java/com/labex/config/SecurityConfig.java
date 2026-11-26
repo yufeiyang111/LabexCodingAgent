@@ -92,6 +92,12 @@ public class SecurityConfig {
                         // git 客户端无法附加 JWT 头，clone 端点由 URL 里的短期只读令牌自证；
                         // 令牌校验在 ProjectGitHttpController 里，失败一律 401。
                         .requestMatchers("/git/**").permitAll()
+                        // 同步数据面下载由 daemon 直接 GET，鉴权是 URL 里的短期票据
+                        // （绑定设备 + 包哈希 + 10 分钟有效），校验在 SyncDownloadController。
+                        .requestMatchers("/sync/download/**").permitAll()
+                        // 设备注册由 daemon 调用，此时它还没有任何用户凭据——这正是它
+                        // 用配对码换凭据的入口。其余 /devices/** 仍要求 JWT（设备管理页）。
+                        .requestMatchers("/devices/register").permitAll()
                         // 教程是公开内容：控制器只返回已发布（listPublished / getPublished）的文档，
                         // 前端路由也声明为不需要登录，故此处一并放行，否则未登录访客会拿到 403。
                         .requestMatchers("/tutorials", "/tutorials/**").permitAll()
