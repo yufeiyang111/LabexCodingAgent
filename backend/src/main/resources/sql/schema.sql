@@ -993,3 +993,88 @@ CREATE TABLE IF NOT EXISTS t_ops_audit_log (
     INDEX idx_ops_audit_operator (operator_id, create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ============================================================================
+-- 云本混合 I7：桌面端同步的设备、配对码、连接会话、游标与下载票据
+--
+-- 设备表与《数据设计》§2.1 对齐；配对码与会话表是 §2.2 的落地形态。
+-- 下载票据当前存内存（单实例部署），表结构先备好，多实例前启用落库。
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS t_agent_device (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    device_id VARCHAR(36) NOT NULL COMMENT '对外标识（ULID/uuid）',
+    user_id INT NOT NULL COMMENT '归属用户（与 t_user.user_id 同型）',
+    device_name VARCHAR(128) DEFAULT NULL COMMENT '用户可改备注名，默认主机名',
+    os VARCHAR(16) NOT NULL COMMENT 'windows / linux / darwin',
+    os_version VARCHAR(64) DEFAULT NULL,
+    hostname VARCHAR(128) DEFAULT NULL,
+    pubkey_fingerprint VARCHAR(128) NOT NULL COMMENT '设备公钥指纹（绑定时上传）',
+    refresh_token_hash VARCHAR(128) NOT NULL COMMENT 'refresh token 仅存哈希',
+    status VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT 'pending / active / revoked',
+    daemon_version VARCHAR(32) DEFAULT NULL COMMENT '最近握手自报版本',
+    last_seen_at DATETIME DEFAULT NULL COMMENT '心跳更新；离线判定依据',
+    bound_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    confirmed_at DATETIME DEFAULT NULL COMMENT 'Web 确认添加时间',
+    revoked_at DATETIME DEFAULT NULL,
+    revoke_reason VARCHAR(255) DEFAULT NULL,
+    UNIQUE KEY uk_device_id (device_id),
+    INDEX idx_device_user (user_id, status),
+    INDEX idx_device_last_seen (last_seen_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='云本混合设备注册表';
+
+CREATE TABLE IF NOT EXISTS t_agent_device_pair_code (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    code_hash VARCHAR(128) NOT NULL COMMENT '配对码的 SHA-256（码本身 8 位、5 分钟、单次）',
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME DEFAULT NULL COMMENT '消费时间；非空即不可再用',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_pair_user (user_id, used_at),
+    INDEX idx_pair_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='设备配对码（一次性握手用）';
+
+CREATE TABLE IF NOT EXISTS t_agent_device_session (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_ticket_hash VARCHAR(128) NOT NULL COMMENT 'session ticket 仅存哈希',
+    device_id VARCHAR(36) NOT NULL,
+    issued_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME NOT NULL,
+    closed_at DATETIME DEFAULT NULL,
+    close_reason VARCHAR(32) DEFAULT NULL COMMENT 'disconnect / revoked / expired / superseded',
+    client_ip VARCHAR(64) DEFAULT NULL COMMENT '审计用',
+    UNIQUE KEY uk_dsession_ticket (session_ticket_hash),
+    INDEX idx_dsession_device (device_id, issued_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='设备连接会话（审计与强制下线）';
+
+CREATE TABLE IF NOT EXISTS t_agent_device_sync_cursor (
+    device_id VARCHAR(36) NOT NULL,
+    project_id INT NOT NULL,
+    applied_cursor BIGINT NOT NULL DEFAULT 0 COMMENT '该设备在该项目上已完整应用的最大 change_set_id',
+    last_pull_at DATETIME DEFAULT NULL,
+    last_apply_at DATETIME DEFAULT NULL,
+    conflict_count INT NOT NULL DEFAULT 0 COMMENT '哈希冲突累计（UI 提示）',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (device_id, project_id),
+    INDEX idx_device_cursor_project (project_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='设备已应用游标（barrier 判定）';
+
+CREATE TABLE IF NOT EXISTS t_agent_device_download_ticket (
+    ticket_id VARCHAR(36) NOT NULL,
+    device_id VARCHAR(36) NOT NULL,
+    project_id INT NOT NULL,
+    package_hash VARCHAR(64) NOT NULL COMMENT '绑定到具体包，换包不可用',
+    size_bytes BIGINT NOT NULL DEFAULT 0,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME DEFAULT NULL COMMENT '首次成功响应时间；当前不算作失效依据',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ticket_id),
+    INDEX idx_ticket_expiry (expires_at),
+    INDEX idx_ticket_device (device_id, project_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='同步下载票据（多实例部署时启用落库）';
+
+
