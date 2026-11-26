@@ -8,6 +8,11 @@ dist-*/
 frontend/dist*/
 target/
 
+# Go daemon build outputs（go build 不带 -o 时会把可执行文件落在包目录）
+daemon/**/*.exe
+daemon/**/*.test
+daemon/daemon
+
 # Runtime data
 workspaces/
 uploads/
