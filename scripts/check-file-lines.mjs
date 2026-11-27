@@ -29,7 +29,9 @@ const DEFAULT_TARGETS = [
   // 没有这一行，applier_batch.go 长到 600+ 行也不会被拦下（S2 期间真实发生过）。
   'daemon/internal/sync',
   // I7 设备通道（S4）：连接状态机与凭据存储同样受约束。
-  'daemon/internal/device'
+  'daemon/internal/device',
+  // I7 桌面端 CLI 入口（D6）：版本注入与子命令入口同样受约束。
+  'daemon/cmd/labex-daemon'
 ]
 const SOURCE_EXTENSIONS = ['.js', '.mjs', '.vue', '.ts', '.go', '.java']
 const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git'])

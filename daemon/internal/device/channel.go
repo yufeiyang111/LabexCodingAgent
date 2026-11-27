@@ -216,7 +216,7 @@ func (c *Channel) handshake(conn *websocket.Conn) error {
 			"protocol_version": protocolVersion,
 			"os":               runtimeGOOS(),
 			"hostname":         c.config.Credentials.DeviceName,
-			"daemon_version":   DaemonVersion,
+			"daemon_version":   EffectiveDaemonVersion(),
 			"capabilities":     []string{"sync"},
 			"client_time":      time.Now().UnixMilli(),
 		},

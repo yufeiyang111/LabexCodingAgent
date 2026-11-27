@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Credentials 是配对成功后持久化的设备身份。
@@ -174,5 +175,14 @@ func machineFingerprint(hostname, goos, goarch string) (string, error) {
 // protocolVersion 是本 daemon 实现的协议版本，必须与云端 protocol-min/max 相交。
 const protocolVersion = 1
 
-// DaemonVersion 在构建时可通过 -ldflags 覆盖，用于协议兼容判断与排障。
-var DaemonVersion = "0.4.0-s4"
+// DaemonVersion 由入口 main 根据 -ldflags "-X main.version=..." 写入，
+// 用于注册与 WSS auth.hello 自报；未注入时通过 EffectiveDaemonVersion() 返回 "dev"。
+var DaemonVersion string
+
+// EffectiveDaemonVersion 返回用于 CLI 输出与云端上报的版本号。
+func EffectiveDaemonVersion() string {
+	if v := strings.TrimSpace(DaemonVersion); v != "" {
+		return v
+	}
+	return "dev"
+}

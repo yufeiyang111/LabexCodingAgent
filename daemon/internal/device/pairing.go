@@ -87,7 +87,7 @@ func (c *PairingClient) Pair(ctx context.Context, pairCode string) (Credentials,
 		OS:                runtime.GOOS,
 		OSVersion:         osVersion(),
 		Hostname:          hostname,
-		DaemonVersion:     DaemonVersion,
+		DaemonVersion:     EffectiveDaemonVersion(),
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {

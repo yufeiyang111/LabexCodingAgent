@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,7 +31,24 @@ import (
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync"
 )
 
+// version 由构建命令通过 -ldflags "-X main.version=<tag>" 注入；
+// 未注入时的本地构建由 resolveVersion 退回模块构建元信息或 "dev"，不硬编码发布号。
+var version string
+
+func resolveVersion() string {
+	if v := strings.TrimSpace(version); v != "" {
+		return v
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if v := strings.TrimSpace(info.Main.Version); v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	return "dev"
+}
+
 func main() {
+	device.DaemonVersion = resolveVersion()
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -45,6 +63,9 @@ func main() {
 		err = runStatus(os.Args[2:])
 	case "unpair":
 		err = runUnpair(os.Args[2:])
+	case "--version", "-version", "version":
+		fmt.Printf("labex-daemon %s\n", device.EffectiveDaemonVersion())
+		return
 	case "-h", "--help", "help":
 		usage()
 		return
@@ -63,12 +84,13 @@ func usage() {
 	fmt.Fprint(os.Stderr, `labex-daemon —— LabexAgent 桌面端常驻进程
 
 子命令：
-  pair   用网页生成的配对码注册本机
-         labex-daemon pair --server <URL> --code <CODE>
-  run    建立并保持与云端的连接（Ctrl+C 退出）
-         labex-daemon run [--server <URL>]
-  status 显示本机配对状态与配置文件位置
-  unpair 删除本机凭据（服务端设备记录不会自动撤销）
+  pair       用网页生成的配对码注册本机
+             labex-daemon pair --server <URL> --code <CODE>
+  run        建立并保持与云端的连接（Ctrl+C 退出）
+             labex-daemon run [--server <URL>]
+  status     显示版本号、本机配对状态与配置文件位置
+  unpair     删除本机凭据（服务端设备记录不会自动撤销）
+  --version  显示当前构建版本号
 `)
 }
 
@@ -92,7 +114,7 @@ func runPair(args []string) error {
 	if err != nil {
 		return err
 	}
-	store := &device.CredentialStore{}
+	store := &device.CredentialStore{Path: device.DefaultCredentialPath()}
 	if err := store.Save(credentials); err != nil {
 		return err
 	}
@@ -197,9 +219,10 @@ func runDaemon(args []string) error {
 	return runErr
 }
 
-// runStatus 显示本机状态，不需要网络。
+// runStatus 显示版本与本机状态，不需要网络。
 func runStatus(args []string) error {
-	store := &device.CredentialStore{}
+	fmt.Printf("版本：%s\n", device.EffectiveDaemonVersion())
+	store := &device.CredentialStore{Path: device.DefaultCredentialPath()}
 	fmt.Printf("凭据文件：%s\n", store.Path)
 	credentials, err := store.Load()
 	if err != nil {
