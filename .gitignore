@@ -12,6 +12,7 @@ target/
 daemon/**/*.exe
 daemon/**/*.test
 daemon/daemon
+daemon/dist/
 
 # Runtime data
 workspaces/

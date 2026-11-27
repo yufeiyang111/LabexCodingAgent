@@ -1,0 +1,84 @@
+name: Release Desktop Daemon
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '测试或补发 Release 使用的版本标签（例如 v1.0.9-daemon-test）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+
+      - name: Run Daemon Unit Tests
+        run: |
+          cd daemon
+          go test ./internal/... ./cmd/labex-daemon/... -count=1
+
+      - name: Resolve Release Tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_VERSION"
+          else
+            TAG="$REF_NAME"
+          fi
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+
+      # 只编译 cmd/labex-daemon：仓库内还存在 bench-* 与 live-* 辅助命令，禁止 go build ./... 全仓编译。
+      - name: Cross-Compile labex-daemon Binaries
+        env:
+          CGO_ENABLED: "0"
+          RELEASE_VERSION: ${{ steps.meta.outputs.tag }}
+        run: |
+          cd daemon
+          mkdir -p dist
+
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-windows-amd64.exe ./cmd/labex-daemon
+          GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-linux-amd64       ./cmd/labex-daemon
+          GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-linux-arm64       ./cmd/labex-daemon
+
+          chmod +x dist/labex-daemon-linux-amd64 dist/labex-daemon-linux-arm64
+          ./dist/labex-daemon-linux-amd64 --version
+
+          cd dist
+          for f in labex-daemon-windows-amd64.exe labex-daemon-linux-amd64 labex-daemon-linux-arm64; do
+            sha256sum "$f" > "${f}.sha256"
+          done
+          sha256sum -c *.sha256
+          ls -lh
+
+      - name: Publish GitHub Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
+          generate_release_notes: true
+          files: |
+            daemon/dist/labex-daemon-windows-amd64.exe
+            daemon/dist/labex-daemon-windows-amd64.exe.sha256
+            daemon/dist/labex-daemon-linux-amd64
+            daemon/dist/labex-daemon-linux-amd64.sha256
+            daemon/dist/labex-daemon-linux-arm64
+            daemon/dist/labex-daemon-linux-arm64.sha256

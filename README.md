@@ -40,9 +40,10 @@ LabexAgent 是一个自托管的 AI 编程 Agent 平台：Spring Boot 3 后端 +
 - [4. 启动后端](#4-启动后端)
 - [5. 启动前端](#5-启动前端)
 - [6. 使用流程](#6-使用流程)
-- [7. Agent 工具集](#7-agent-工具集)
-- [8. 生产部署](#8-生产部署)
-- [9. 常见问题](#9-常见问题)
+- [7. 桌面端 daemon](#7-桌面端-daemon)
+- [8. Agent 工具集](#8-agent-工具集)
+- [9. 生产部署](#9-生产部署)
+- [10. 常见问题](#10-常见问题)
 - [License](#license)
 
 ---
@@ -107,6 +108,7 @@ LabexAgent/
 │       └── styles/                   # 全局主题样式
 ├── deploy/linux/                     # 生产部署（Dockerfile、docker-compose、Caddy）
 ├── deploy/windows/                   # Windows 公网部署脚本
+├── daemon/                           # 桌面端同步常驻程序（Go 1.24，cmd/labex-daemon）
 └── scripts/                          # 验收脚本等
 ```
 
@@ -297,7 +299,170 @@ npm run dev
 
 ---
 
-## 7. Agent 工具集
+## 7. 桌面端 daemon
+
+`labex-daemon` 是 LabexAgent 云本混合同步的桌面端常驻程序（替代浏览器单文件慢速写入，支持后台推送、WSS 分片与 HTTP `Range` 断点续传）。普通用户无需安装 Go 环境，直接下载对应平台的预编译可执行文件即可使用。
+
+> **不支持 macOS（需求 NG-08）**：桌面端 daemon 仅面向 Windows（x86_64）与 Linux（x86_64 / ARM64）发布与测试，不提供 macOS 构建产物与运行支持。macOS 用户可继续在「同步到本地」面板中使用浏览器同步。
+
+### 7.1 从 GitHub Release 下载与校验
+
+- 发布页：<https://github.com/yufeiyang111/LabexCodingAgent/releases>
+- 固定版本直链格式：`https://github.com/yufeiyang111/LabexCodingAgent/releases/download/<tag>/<文件名>`（获取最新正式版可将 `/download/<tag>/` 替换为 `/latest/download/`）
+
+| 平台 | 二进制产物文件名 | 校验文件 |
+|---|---|---|
+| Windows x64 | `labex-daemon-windows-amd64.exe` | `labex-daemon-windows-amd64.exe.sha256` |
+| Linux x86_64 | `labex-daemon-linux-amd64` | `labex-daemon-linux-amd64.sha256` |
+| Linux ARM64 | `labex-daemon-linux-arm64` | `labex-daemon-linux-arm64.sha256` |
+
+### 7.2 Windows 安装、加 PATH 与开机自启
+
+1. **存放目录与重命名**（建议放到当前用户可写且无需管理员权限的程序目录）：
+   `%LOCALAPPDATA%\Programs\LabexAgent\labex-daemon.exe`
+2. **校验哈希并加入用户 `PATH`**（PowerShell）：
+
+```powershell
+$installDir = "$env:LOCALAPPDATA\Programs\LabexAgent"
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+
+# 核对下载文件 SHA-256（与对应 .sha256 文件首列比对）
+(Get-FileHash .\labex-daemon-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()
+Get-Content .\labex-daemon-windows-amd64.exe.sha256
+
+Move-Item -Force .\labex-daemon-windows-amd64.exe "$installDir\labex-daemon.exe"
+
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (($userPath -split ';') -notcontains $installDir) {
+  $nextPath = if ([string]::IsNullOrWhiteSpace($userPath)) { $installDir } else { "$userPath;$installDir" }
+  [Environment]::SetEnvironmentVariable("Path", $nextPath, "User")
+}
+```
+
+新开一个 PowerShell 窗口执行 `labex-daemon --version`，能打印版本号即安装成功。
+
+3. **配置 Windows「任务计划程序」开机自启**（先完成下文的 `pair` 与网页「确认添加」）：
+
+```powershell
+# 登录后自动启动（替换为实际 projectId 与本地项目目录）
+schtasks /Create /TN "LabexAgentDaemon" `
+  /TR "\"$env:LOCALAPPDATA\Programs\LabexAgent\labex-daemon.exe\" run --bind 42=D:\work\my-project" `
+  /SC ONLOGON /RL LIMITED /F
+
+# 立即后台拉起测试
+schtasks /Run /TN "LabexAgentDaemon"
+```
+
+### 7.3 Linux 安装与 systemd 用户级开机自启
+
+1. **赋权并放入 `/usr/local/bin`**：
+
+```bash
+# x86_64 示例；ARM64 请替换为 labex-daemon-linux-arm64
+sha256sum -c labex-daemon-linux-amd64.sha256
+chmod +x labex-daemon-linux-amd64
+sudo install -m 0755 labex-daemon-linux-amd64 /usr/local/bin/labex-daemon
+labex-daemon --version
+```
+
+2. **创建 `systemd --user` 服务实现开机自启**（先完成 `pair` 与网页确认）：
+
+```ini
+# ~/.config/systemd/user/labex-daemon.service
+[Unit]
+Description=LabexAgent Desktop Sync Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/labex-daemon run --bind 42=/home/user/work/my-project
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+启用并查看状态：
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now labex-daemon
+systemctl --user status labex-daemon
+# 如需未登录图形/SSH 会话时也在开机后常驻：
+sudo loginctl enable-linger "$USER"
+```
+
+### 7.4 子命令说明与典型输出
+
+- **`--version`**：打印编译期注入的版本号，与配对/握手时上报云端 `daemon_version` 的值完全一致。
+
+```text
+$ labex-daemon --version
+labex-daemon v1.0.9
+```
+
+- **`pair`**：使用网页「设备管理」生成的一次性 8 位配对码注册本机并落盘设备凭据（随后需到网页点击「确认添加」）。
+
+```text
+$ labex-daemon pair --server https://labex.example.com --code ABCD-1234
+配对成功。
+  设备 ID：7b9c3b8e-4d1a-4c32-9a11-2a8e15c4f102
+  凭据：C:\Users\alice\AppData\Local\LabexAgent\device.json
+下一步：打开网页「设备管理」点击「确认添加」，然后运行 labex-daemon run
+```
+
+- **`run`**：建立到云端 `/api/ws/device` 的出站 WSS 长连接、按已绑定目录对账，并持续响应网页点同步或自动同步触发。前台运行时需保持终端窗口开着（`Ctrl+C` 退出），生产日常使用推荐按 7.2 / 7.3 节配置开机自启。
+
+```text
+$ labex-daemon run --bind 42=D:\work\my-project
+连接 https://labex.example.com（设备 7b9c3b8e-4d1a-4c32-9a11-2a8e15c4f102）…
+[21:15:02] connected 
+[21:15:18] SYNC_TIMINGS workspace=42 files=12 pulling_ms=18 verifying_ms=2 applying_ms=6 journal_ms=1 total_ms=27
+```
+
+- **`status`**：离线查看本机版本号、凭据与配置文件位置、配对状态和目录绑定列表（不需要联网）。
+
+```text
+$ labex-daemon status
+版本：v1.0.9
+凭据文件：C:\Users\alice\AppData\Local\LabexAgent\device.json
+状态：已配对
+  设备 ID：7b9c3b8e-4d1a-4c32-9a11-2a8e15c4f102
+  云端：https://labex.example.com
+  设备名：ALICE-PC
+配置文件：C:\Users\alice\AppData\Local\LabexAgent\config.json
+  自动同步：false
+  目录绑定：1 条
+    project 42 → D:\work\my-project
+```
+
+- **`unpair`**：仅删除本机凭据文件（`device.json`），不会调用服务端接口；如需彻底禁止该设备连接，请在网页「设备管理」中点击「吊销」。
+
+```text
+$ labex-daemon unpair
+本地凭据已删除。服务端仍保留该设备记录，如需禁止其接入请在网页吊销。
+```
+
+### 7.5 凭据与配置存储位置及卸载清理
+
+| 项目 | Windows | Linux |
+|---|---|---|
+| 设备凭据（`deviceId`、`refreshToken`、`serverUrl`） | `%LOCALAPPDATA%\LabexAgent\device.json` | `$XDG_CONFIG_HOME/labex-agent/device.json`（默认 `~/.config/labex-agent/device.json`） |
+| 目录绑定与配置 | `%LOCALAPPDATA%\LabexAgent\config.json` | `$XDG_CONFIG_HOME/labex-agent/config.json`（默认 `~/.config/labex-agent/config.json`） |
+| 同步日志与下载缓存根目录 | `%LOCALAPPDATA%\LabexAgent\`（含 `sync-journal-*` 等状态文件） | `$XDG_CONFIG_HOME/labex-agent/`（默认 `~/.config/labex-agent/`） |
+
+**完全卸载步骤**：
+1. 停止运行中的程序：Windows 删除计划任务 `schtasks /Delete /TN "LabexAgentDaemon" /F`（并结束前台窗口）；Linux 执行 `systemctl --user disable --now labex-daemon` 并删除 `~/.config/systemd/user/labex-daemon.service`。
+2. 清除身份：在网页「设备管理」吊销该设备（或本机运行 `labex-daemon unpair`）。
+3. 删除程序与数据目录：Windows 删除 `%LOCALAPPDATA%\Programs\LabexAgent` 与 `%LOCALAPPDATA%\LabexAgent`；Linux 删除 `/usr/local/bin/labex-daemon` 与 `~/.config/labex-agent`（或自定义 `$XDG_CONFIG_HOME/labex-agent`）。
+
+*(开发者自行本地交叉编译：`cd daemon && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>" ./cmd/labex-daemon`，只需编译 `./cmd/labex-daemon`，无需全仓 `go build ./...`)*
+
+---
+
+## 8. Agent 工具集
 
 `tool/impl/` 下有 34 个工具实现；其中 `invalid` 是内部占位（不注册给模型），`repo_clone`、`external_directory` 已禁用。实际注册给模型的工具 **31 个**，按 `ToolRegistry` 的模式白名单暴露（plan / explore 模式受限，build 模式默认全量）：
 
@@ -318,7 +483,7 @@ npm run dev
 
 ---
 
-## 8. 生产部署
+## 9. 生产部署
 
 Linux 生产部署配置在 [deploy/linux/](deploy/linux/)：`backend.Dockerfile`、`docker-compose.yml`、`Caddyfile`、初始化与迁移脚本、构建发布脚本、`smoke.sh` 冒烟检查，以及独立的 `deploy/linux/README.md`。生产只使用 Caddy 作为边缘网关；`nginx.conf` 不属于当前生产链路。
 
@@ -334,7 +499,7 @@ Windows 公网部署脚本在 [deploy/windows/](deploy/windows/)。
 
 ---
 
-## 9. 常见问题
+## 10. 常见问题
 
 **Q1: 后端报数据库连接失败？**
 确认 MySQL 在 `3306` 监听、库已创建、`.env` 中的连接串与账号密码正确。
