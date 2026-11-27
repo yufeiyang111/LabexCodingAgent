@@ -147,12 +147,12 @@ func singleFrameEnvelope(t *testing.T, payload []byte, hasMore bool) json.RawMes
 	return raw
 }
 
-// TestNotifySendsPullWithJournalCursor sync.notify 必须带本地游标发 sync.pull。
+// TestNotifySendsPullWithJournalCursor sync.notify 必须带本地游标发 sync.pull 并透传 trigger。
 func TestNotifySendsPullWithJournalCursor(t *testing.T) {
 	client, sender, _ := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
-	notify, _ := json.Marshal(map[string]any{"workspace_id": "42", "latest_cursor": 9})
+	notify, _ := json.Marshal(map[string]any{"workspace_id": "42", "latest_cursor": 9, "trigger": "auto"})
 	if err := client.HandleMessage(ctx, "sync.notify", notify); err != nil {
 		t.Fatalf("HandleMessage: %v", err)
 	}
@@ -162,6 +162,9 @@ func TestNotifySendsPullWithJournalCursor(t *testing.T) {
 	}
 	if pull["workspace_id"] != "42" {
 		t.Fatalf("workspace_id = %v", pull["workspace_id"])
+	}
+	if pull["trigger"] != "auto" {
+		t.Fatalf("trigger = %v，期望 auto", pull["trigger"])
 	}
 	// 全新目录的游标是 0：首次同步必须走全量（AC-F-01）。
 	if pull["from_cursor"] != float64(0) {

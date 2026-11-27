@@ -46,14 +46,17 @@ func (c *Channel) WithSyncRunner(runner SyncRunner) {
 	}
 	previousState := c.config.OnStateChange
 	c.config.OnStateChange = func(state, detail string) {
+		if state == StateConnected {
+			// 先 Attach 再触发连接回调，确保回调里启动的同步请求可见可用的 sender。
+			runner.Attach(c)
+			if previousState != nil {
+				previousState(state, detail)
+			}
+			return
+		}
 		if previousState != nil {
 			previousState(state, detail)
 		}
-		switch state {
-		case StateConnected:
-			runner.Attach(c)
-		default:
-			runner.Detach()
-		}
+		runner.Detach()
 	}
 }

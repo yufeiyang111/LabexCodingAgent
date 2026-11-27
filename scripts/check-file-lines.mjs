@@ -28,6 +28,8 @@ const DEFAULT_TARGETS = [
   // I7 桌面端同步：daemon 的同步模块同样受 ≤400 行约束。
   // 没有这一行，applier_batch.go 长到 600+ 行也不会被拦下（S2 期间真实发生过）。
   'daemon/internal/sync',
+  // I7 目录锁（FR-T-08）：路径规范化与跨进程 OS 排他锁同样受约束。
+  'daemon/internal/dirlock',
   // I7 设备通道（S4）：连接状态机与凭据存储同样受约束。
   'daemon/internal/device',
   // I7 桌面端 CLI 入口（D6）：版本注入与子命令入口同样受约束。

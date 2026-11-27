@@ -20,14 +20,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/dirlock"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
@@ -130,7 +129,8 @@ func runDaemon(args []string) error {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	server := flags.String("server", "", "覆盖配置里的云端地址")
 	verbose := flags.Bool("verbose", false, "打印每条收到的消息类型")
-	bind := flags.String("bind", "", "临时绑定 workspace 到本地目录，格式 42=D:\\work\\proj（可重复）")
+	var bindFlags stringSliceFlag
+	flags.Var(&bindFlags, "bind", "临时绑定 workspace 到本地目录，格式 42=D:\\work\\proj（可重复）")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -155,7 +155,7 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	bindings, err := resolveBindings(config, *bind)
+	bindings, err := resolveBindings(config, bindFlags)
 	if err != nil {
 		return err
 	}
@@ -163,6 +163,13 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
+	dirLocks, err := dirlock.AcquireAll(stateDir, credentials.DeviceID, toBindingRefs(bindings))
+	if err != nil {
+		return fmt.Errorf("目录加锁失败：%w", err)
+	}
+	defer func() {
+		_ = dirLocks.Unlock()
+	}()
 	syncClient := sync.NewClient(sync.NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits()),
 		stateDir, bindings)
 	syncClient.Downloader = &transport.Downloader{DeviceID: credentials.DeviceID}
@@ -172,18 +179,15 @@ func runDaemon(args []string) error {
 			sync.TimingsLine(workspaceID, files, timings, total))
 	}
 
-	channel, err := device.NewChannel(device.ChannelConfig{
+	var channel *device.Channel
+	channel, err = device.NewChannel(device.ChannelConfig{
 		ServerURL:   serverURL,
 		Credentials: credentials,
 		OnStateChange: func(state, detail string) {
 			fmt.Printf("[%s] %s %s\n", time.Now().Format("15:04:05"), state, detail)
-			if state == device.StateConnected && len(bindings) > 0 {
-				// 连上就主动对账一次：离线期间的 sync.notify 可能已经过期或被丢弃，
-				// 而按游标拉取不依赖任何通知（FR-T-05 的兜底路径）。
-				//
-				// 这里不并发发起多个 Pull：同一 workspace 同时只有一个同步在跑，
-				// 而连发会让云端把第一批判成「进行中」并丢弃后续请求。
-				go reconcile(syncClient, bindings)
+			if state == device.StateConnected && len(bindings) > 0 && channel != nil {
+				pendingCount, pendingWS := channel.PendingWorkspaces()
+				go reconcilePending(syncClient, bindings, pendingCount, pendingWS)
 			}
 		},
 		OnMessage: func(messageType string, payload json.RawMessage) {
@@ -196,7 +200,7 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	channel.WithSyncRunner(syncRunner{syncClient})
+	channel.WithSyncRunner(&syncRunner{client: syncClient})
 
 	ctx, cancel := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
@@ -270,97 +274,4 @@ func truncate(value string, max int) string {
 		return value
 	}
 	return strings.ToValidUTF8(value[:max], "") + "…"
-}
-
-// syncRunner 把 sync.Client 适配成 device.SyncRunner。
-//
-// 适配层存在的原因：sync.Client 的 HandleMessage 带 context，而通道回调没有；
-// 让 sync 包反向依赖 device 的接口会把两个包绑在一起，加一个 context 参数
-// 就足够解耦。
-type syncRunner struct {
-	client *sync.Client
-}
-
-func (s syncRunner) Attach(sender device.SyncSender) {
-	s.client.Attach(sender)
-}
-
-func (s syncRunner) Detach() {
-	s.client.Detach()
-}
-
-func (s syncRunner) Handle(messageType string, payload json.RawMessage) error {
-	ctx, cancel := context.WithTimeout(context.Background(), sync.Timeout)
-	defer cancel()
-	return s.client.HandleMessage(ctx, messageType, payload)
-}
-
-// resolveBindings 合并配置文件与命令行绑定。
-//
-// 命令行优先：它用于"这次临时指到另一个目录"（排障、演示），
-// 不该被写进配置，也不该在下次启动后还生效。
-func resolveBindings(config device.Config, cliValue string) ([]sync.Binding, error) {
-	byProject := make(map[int]sync.Binding, len(config.Bindings))
-	for _, binding := range config.Bindings {
-		byProject[binding.ProjectID] = sync.Binding{
-			ProjectID: binding.ProjectID,
-			LocalPath: binding.LocalPath,
-		}
-	}
-	if cliValue != "" {
-		projectID, localPath, err := parseBinding(cliValue)
-		if err != nil {
-			return nil, err
-		}
-		byProject[projectID] = sync.Binding{ProjectID: projectID, LocalPath: localPath}
-	}
-	bindings := make([]sync.Binding, 0, len(byProject))
-	for _, binding := range byProject {
-		bindings = append(bindings, binding)
-	}
-	return bindings, nil
-}
-
-// parseBinding 解析 "42=D:\work\proj"。
-//
-// 按第一个 '=' 切：Windows 路径里可能有 '='，而项目 id 一定在等号左边。
-func parseBinding(value string) (int, string, error) {
-	left, right, found := strings.Cut(value, "=")
-	if !found {
-		return 0, "", fmt.Errorf("绑定格式应为 <projectId>=<本地目录>，收到 %q", value)
-	}
-	projectID, err := strconv.Atoi(strings.TrimSpace(left))
-	if err != nil || projectID <= 0 {
-		return 0, "", fmt.Errorf("绑定里的 projectId 不合法：%q", left)
-	}
-	localPath := strings.TrimSpace(right)
-	if localPath == "" {
-		return 0, "", fmt.Errorf("绑定里缺少本地目录")
-	}
-	return projectID, localPath, nil
-}
-
-// reconcile 连上后按游标主动拉一次。
-//
-// 每个 workspace 串行，且相邻两次之间留间隔：云端对同一 workspace
-// 只接受一个进行中的同步，连发会让后面的被判成「进行中」而丢弃。
-func reconcile(client *sync.Client, bindings []sync.Binding) {
-	ctx := context.Background()
-	for index, binding := range bindings {
-		if index > 0 {
-			time.Sleep(500 * time.Millisecond)
-		}
-		if err := client.Pull(ctx, fmt.Sprint(binding.ProjectID)); err != nil {
-			fmt.Fprintf(os.Stderr, "[sync] workspace %d 拉取失败：%v\n", binding.ProjectID, err)
-		}
-	}
-}
-
-// daemonStateDir 是 journal 与下载缓存的根目录。
-func daemonStateDir() (string, error) {
-	base := filepath.Dir(device.DefaultCredentialPath())
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", fmt.Errorf("create state dir: %w", err)
-	}
-	return base, nil
 }

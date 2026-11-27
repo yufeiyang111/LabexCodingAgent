@@ -49,6 +49,8 @@ type Client struct {
 	pullSentAt map[string]time.Time
 	// active 记录正在同步的 workspace，防同一 workspace 并发写同一目录。
 	active map[string]struct{}
+	// activeDirs 记录正在写入的规范目录，防止不同 workspace 指向同一目录并发写盘（FR-T-08）。
+	activeDirs map[string]string
 }
 
 // wireBatch 是一次 sync.batch 信封携带的元信息（不含内容）。
@@ -82,6 +84,7 @@ func NewClient(engine *Engine, stateDir string, bindings []Binding) *Client {
 		channels:   map[string]*wireBatch{},
 		pullSentAt: map[string]time.Time{},
 		active:     map[string]struct{}{},
+		activeDirs: map[string]string{},
 	}
 }
 
@@ -123,11 +126,12 @@ func (c *Client) HandleMessage(ctx context.Context, messageType string, payload 
 	}
 }
 
-// handleNotify 处理触发通知：先按本地游标发 sync.pull。
+// handleNotify 处理触发通知：先按本地游标发 sync.pull，并透传云端的触发来源。
 func (c *Client) handleNotify(ctx context.Context, payload json.RawMessage) error {
 	var notify struct {
 		WorkspaceID  string `json:"workspace_id"`
 		LatestCursor int64  `json:"latest_cursor"`
+		Trigger      string `json:"trigger"`
 	}
 	if err := json.Unmarshal(payload, &notify); err != nil {
 		return fmt.Errorf("decode sync.notify: %w", err)
@@ -135,14 +139,18 @@ func (c *Client) handleNotify(ctx context.Context, payload json.RawMessage) erro
 	if notify.WorkspaceID == "" {
 		return fmt.Errorf("sync.notify without workspace_id")
 	}
-	return c.Pull(ctx, notify.WorkspaceID)
+	return c.pullWithTrigger(ctx, notify.WorkspaceID, notify.Trigger)
 }
 
 // Pull 按本地游标向云端要下一批。
 //
 // 游标来自 journal 而不是内存：进程重启后内存是空的，而 journal 记着
 // "上次写到哪"。用内存游标会让重启后的第一次同步重放全部历史。
-func (c *Client) Pull(_ context.Context, workspaceID string) error {
+func (c *Client) Pull(ctx context.Context, workspaceID string) error {
+	return c.pullWithTrigger(ctx, workspaceID, "")
+}
+
+func (c *Client) pullWithTrigger(_ context.Context, workspaceID, trigger string) error {
 	binding, ok := c.bindingOf(workspaceID)
 	if !ok {
 		return fmt.Errorf("workspace %s 未绑定本地目录，请在配置里添加绑定", workspaceID)
@@ -161,6 +169,9 @@ func (c *Client) Pull(_ context.Context, workspaceID string) error {
 		"workspace_id": workspaceID,
 		"from_cursor":  ws.Journal.Cursor,
 		"limit":        50,
+	}
+	if trigger != "" {
+		request["trigger"] = trigger
 	}
 	if ws.Journal.TailUpdateTime != "" {
 		request["tail_update_time"] = ws.Journal.TailUpdateTime

@@ -1,0 +1,177 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/dirlock"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
+)
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringSliceFlag) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+// syncRunner 把 sync.Client 适配成 device.SyncRunner。
+//
+// 适配层存在的原因：sync.Client 的 HandleMessage 带 context，而通道回调没有；
+// 让 sync 包反向依赖 device 的接口会把两个包绑在一起，加一个 context 参数
+// 就足够解耦。
+type syncRunner struct {
+	client *sync.Client
+	sender device.SyncSender
+}
+
+func (s *syncRunner) Attach(sender device.SyncSender) {
+	s.sender = sender
+	s.client.Attach(sender)
+}
+
+func (s *syncRunner) Detach() {
+	s.sender = nil
+	s.client.Detach()
+}
+
+func (s *syncRunner) Handle(messageType string, payload json.RawMessage) error {
+	ctx, cancel := context.WithTimeout(context.Background(), sync.Timeout)
+	defer cancel()
+	err := s.client.HandleMessage(ctx, messageType, payload)
+	if err != nil && !errors.Is(err, transport.ErrPackageHashMismatch) && s.sender != nil {
+		reportSyncFailure(s.sender, payload, err)
+	}
+	return err
+}
+
+func reportSyncFailure(sender device.SyncSender, payload json.RawMessage, err error) {
+	var envelope struct {
+		WorkspaceID string `json:"workspace_id"`
+		Trigger     string `json:"trigger"`
+	}
+	if json.Unmarshal(payload, &envelope) != nil || envelope.WorkspaceID == "" {
+		return
+	}
+	body := map[string]any{
+		"workspace_id": envelope.WorkspaceID,
+		"reason":       err.Error(),
+	}
+	if envelope.Trigger != "" {
+		body["trigger"] = envelope.Trigger
+	}
+	_ = sender.Send("sync.failed", body)
+}
+
+// resolveBindings 合并配置文件与命令行绑定，并在启动同步前拒绝指向同一目录的重复绑定（FR-T-08）。
+//
+// 命令行优先：它用于"这次临时指到另一个目录"（排障、演示），
+// 不该被写进配置，也不该在下次启动后还生效。
+func resolveBindings(config device.Config, cliValues []string) ([]sync.Binding, error) {
+	byProject := make(map[int]sync.Binding, len(config.Bindings))
+	for _, binding := range config.Bindings {
+		byProject[binding.ProjectID] = sync.Binding{
+			ProjectID: binding.ProjectID,
+			LocalPath: binding.LocalPath,
+		}
+	}
+	for _, cliValue := range cliValues {
+		if strings.TrimSpace(cliValue) == "" {
+			continue
+		}
+		projectID, localPath, err := parseBinding(cliValue)
+		if err != nil {
+			return nil, err
+		}
+		byProject[projectID] = sync.Binding{ProjectID: projectID, LocalPath: localPath}
+	}
+	bindings := make([]sync.Binding, 0, len(byProject))
+	for _, binding := range byProject {
+		bindings = append(bindings, binding)
+	}
+	if err := dirlock.DetectDuplicates(toBindingRefs(bindings)); err != nil {
+		return nil, err
+	}
+	return bindings, nil
+}
+
+func toBindingRefs(bindings []sync.Binding) []dirlock.BindingRef {
+	refs := make([]dirlock.BindingRef, 0, len(bindings))
+	for _, b := range bindings {
+		refs = append(refs, dirlock.BindingRef{ProjectID: b.ProjectID, LocalPath: b.LocalPath})
+	}
+	return refs
+}
+
+// parseBinding 解析 "42=D:\work\proj"。
+//
+// 按第一个 '=' 切：Windows 路径里可能有 '='，而项目 id 一定在等号左边。
+func parseBinding(value string) (int, string, error) {
+	left, right, found := strings.Cut(value, "=")
+	if !found {
+		return 0, "", fmt.Errorf("绑定格式应为 <projectId>=<本地目录>，收到 %q", value)
+	}
+	projectID, err := strconv.Atoi(strings.TrimSpace(left))
+	if err != nil || projectID <= 0 {
+		return 0, "", fmt.Errorf("绑定里的 projectId 不合法：%q", left)
+	}
+	localPath := strings.TrimSpace(right)
+	if localPath == "" {
+		return 0, "", fmt.Errorf("绑定里缺少本地目录")
+	}
+	return projectID, localPath, nil
+}
+
+// reconcilePending 仅针对服务端 hello_ack 声明的待办项目兜底对账。
+// 关闭 L2 且无手动排队时 pending_counts=0，不再无差别重拉已被取消的自动变更。
+func reconcilePending(client *sync.Client, bindings []sync.Binding, pendingCount int, pendingWorkspaceIDs []string) {
+	if pendingCount <= 0 && len(pendingWorkspaceIDs) == 0 {
+		return
+	}
+	// 让服务端 flush() 发来的带 trigger 通知优先抵达，避免主动兜底掩盖手动/自动标记。
+	time.Sleep(250 * time.Millisecond)
+
+	allowed := make(map[string]struct{}, len(pendingWorkspaceIDs))
+	for _, wsID := range pendingWorkspaceIDs {
+		allowed[wsID] = struct{}{}
+	}
+	ctx := context.Background()
+	step := 0
+	for _, binding := range bindings {
+		wsID := fmt.Sprint(binding.ProjectID)
+		if len(allowed) > 0 {
+			if _, ok := allowed[wsID]; !ok {
+				continue
+			}
+		}
+		if step > 0 {
+			time.Sleep(500 * time.Millisecond)
+		}
+		step++
+		if err := client.Pull(ctx, wsID); err != nil {
+			fmt.Fprintf(os.Stderr, "[sync] workspace %d 拉取失败：%v\n", binding.ProjectID, err)
+		}
+	}
+}
+
+// daemonStateDir 是 journal 与下载缓存的根目录。
+func daemonStateDir() (string, error) {
+	base := filepath.Dir(device.DefaultCredentialPath())
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", fmt.Errorf("create state dir: %w", err)
+	}
+	return base, nil
+}

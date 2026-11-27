@@ -52,7 +52,9 @@ type Channel struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	// sessionTicket 只在内存：断连即作废（协议 §1 原则 5）。
-	sessionTicket string
+	sessionTicket       string
+	pendingCounts       int
+	pendingWorkspaceIDs []string
 }
 
 // NewChannel 创建连接对象。不发起连接——连接由 Run 负责。
@@ -100,6 +102,14 @@ func (c *Channel) SessionTicket() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sessionTicket
+}
+
+// PendingWorkspaces 返回最近一次 hello_ack 携带的离线待办数与待办 workspace 列表。
+func (c *Channel) PendingWorkspaces() (int, []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ids := append([]string(nil), c.pendingWorkspaceIDs...)
+	return c.pendingCounts, ids
 }
 
 // Send 在当前连接上发一条业务消息（C→S）。
@@ -179,6 +189,8 @@ func (c *Channel) connectOnce(ctx context.Context) error {
 	c.mu.Lock()
 	c.conn = conn
 	c.sessionTicket = ""
+	c.pendingCounts = 0
+	c.pendingWorkspaceIDs = nil
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
@@ -262,9 +274,11 @@ func (c *Channel) handshake(conn *websocket.Conn) error {
 // applyHelloAck 记录 session ticket 并按需调整心跳间隔。
 func (c *Channel) applyHelloAck(payload json.RawMessage) error {
 	var ack struct {
-		SessionTicket string `json:"session_ticket"`
-		SessionTTLMS  int64  `json:"session_ttl_ms"`
-		HeartbeatMS   int64  `json:"heartbeat_interval_ms"`
+		SessionTicket       string   `json:"session_ticket"`
+		SessionTTLMS        int64    `json:"session_ttl_ms"`
+		HeartbeatMS         int64    `json:"heartbeat_interval_ms"`
+		PendingCounts       int      `json:"pending_counts"`
+		PendingWorkspaceIDs []string `json:"pending_workspace_ids"`
 	}
 	if err := json.Unmarshal(payload, &ack); err != nil {
 		return fmt.Errorf("decode hello_ack: %w", err)
@@ -274,6 +288,8 @@ func (c *Channel) applyHelloAck(payload json.RawMessage) error {
 	}
 	c.mu.Lock()
 	c.sessionTicket = ack.SessionTicket
+	c.pendingCounts = ack.PendingCounts
+	c.pendingWorkspaceIDs = append([]string(nil), ack.PendingWorkspaceIDs...)
 	c.mu.Unlock()
 
 	// 心跳间隔取"服务端要求"与"客户端请求"中较小的那个。

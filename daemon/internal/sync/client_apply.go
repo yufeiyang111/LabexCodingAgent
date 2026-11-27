@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/dirlock"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
@@ -63,13 +64,14 @@ func (c *Client) applyPayload(ctx context.Context, workspaceID string, cursor Wi
 	if !ok {
 		return fmt.Errorf("workspace %s 未绑定本地目录", workspaceID)
 	}
-	if !c.acquire(workspaceID) {
-		return fmt.Errorf("workspace %s 正在同步中", workspaceID)
+	dirKey, lockErr := c.acquireTarget(workspaceID, binding.LocalPath)
+	if lockErr != nil {
+		return lockErr
 	}
 	// 占用只覆盖"处理这一页"的过程。续拉请求发出后即释放：下一页的分片
 	// 会在读循环里回到同一个 workspace，而那时本函数早已返回——
 	// 若把占用拖到整条同步结束，第二页会被判成"正在同步中"并丢掉。
-	defer c.release(workspaceID)
+	defer c.releaseTarget(workspaceID, dirKey)
 
 	pageStart := time.Now()
 	pulling := c.takePullDuration(workspaceID)
@@ -198,4 +200,33 @@ func (c *Client) sendBatchComplete(workspaceID, batchID, packageHash string) err
 func payloadSHA256(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// acquireTarget 同时占用 workspace 单飞槽位与规范化目录槽位（FR-T-08）。
+func (c *Client) acquireTarget(workspaceID, localPath string) (string, error) {
+	dirKey, err := dirlock.Canonicalize(localPath)
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, busy := c.active[workspaceID]; busy {
+		return "", fmt.Errorf("workspace %s 正在同步中", workspaceID)
+	}
+	if holder, locked := c.activeDirs[dirKey]; locked {
+		return "", fmt.Errorf("目录锁忙：workspace %s 与 workspace %s 指向同一目录 %s",
+			workspaceID, holder, localPath)
+	}
+	c.active[workspaceID] = struct{}{}
+	c.activeDirs[dirKey] = workspaceID
+	return dirKey, nil
+}
+
+func (c *Client) releaseTarget(workspaceID, dirKey string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.active, workspaceID)
+	if dirKey != "" && c.activeDirs[dirKey] == workspaceID {
+		delete(c.activeDirs, dirKey)
+	}
 }
