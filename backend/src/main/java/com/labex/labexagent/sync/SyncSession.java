@@ -28,6 +28,7 @@ public final class SyncSession {
     private int skipped;
     private String error;
     private Instant updatedAt;
+    private volatile boolean autoTriggered;
     // 进度快照（FR-P-02）。只在内存：进度是瞬时展示信息，落库是 4 次/秒的写放大（D-06）。
     private int progressApplied;
     private int progressTotal;
@@ -97,6 +98,32 @@ public final class SyncSession {
 
     public synchronized String error() {
         return error;
+    }
+
+    public boolean isAutoTriggered() {
+        return autoTriggered;
+    }
+
+    synchronized void markAutoTriggered(boolean value) {
+        this.autoTriggered = value;
+    }
+
+    synchronized boolean isTerminalPhase() {
+        return isTerminal();
+    }
+
+    synchronized void clearAutoError() {
+        this.error = null;
+    }
+
+    synchronized void advanceLatestCursor(long cursor) {
+        if (cursor > this.latestCursor) {
+            this.latestCursor = cursor;
+        }
+    }
+
+    synchronized void overrideError(String message) {
+        this.error = message;
     }
 
     public synchronized Instant updatedAt() {
@@ -216,22 +243,22 @@ public final class SyncSession {
         markFailed(reason);
     }
 
-    synchronized void markFailed(String reason) {
+    synchronized boolean markFailed(String reason) {
         if (isTerminal()) {
-            return;
+            return false;
         }
         this.phase = SyncSessionRegistry.Phase.FAILED;
         this.error = reason;
         this.chunks = List.of();
         this.updatedAt = Instant.now();
+        return true;
     }
 
     synchronized boolean markFailedIfTimedOut(Instant cutoff, String reason) {
         if (isTerminal() || !this.updatedAt.isBefore(cutoff)) {
             return false;
         }
-        markFailed(reason);
-        return true;
+        return markFailed(reason);
     }
 
     private boolean isTerminal() {

@@ -5,6 +5,8 @@ import com.labex.entity.AgentDevice;
 import com.labex.labexagent.device.DeviceMessageListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -41,24 +43,37 @@ public class SyncDeviceMessageHandler implements DeviceMessageListener {
     private final SyncBatchSender batchSender;
     private final SyncSessionRegistry sessions;
     private final SyncTransportProperties transportProperties;
+    private final SyncAutoTriggerService autoTriggerService;
 
     public SyncDeviceMessageHandler(SyncWorkspaceService workspaceService,
                                     SyncDeliveryService deliveryService,
                                     SyncBatchSender batchSender,
                                     SyncSessionRegistry sessions,
                                     SyncTransportProperties transportProperties) {
+        this(workspaceService, deliveryService, batchSender, sessions, transportProperties, null);
+    }
+
+    @Autowired
+    public SyncDeviceMessageHandler(SyncWorkspaceService workspaceService,
+                                    SyncDeliveryService deliveryService,
+                                    SyncBatchSender batchSender,
+                                    SyncSessionRegistry sessions,
+                                    SyncTransportProperties transportProperties,
+                                    @Nullable SyncAutoTriggerService autoTriggerService) {
         this.workspaceService = workspaceService;
         this.deliveryService = deliveryService;
         this.batchSender = batchSender;
         this.sessions = sessions;
         this.transportProperties = transportProperties;
+        this.autoTriggerService = autoTriggerService;
     }
 
     @Override
     public boolean supports(String type) {
         return "sync.pull".equals(type) || "sync.applied".equals(type)
                 || "sync.batch.ack".equals(type) || "sync.batch.complete".equals(type)
-                || "sync.conflict".equals(type) || "sync.progress".equals(type);
+                || "sync.conflict".equals(type) || "sync.progress".equals(type)
+                || "sync.failed".equals(type);
     }
 
     @Override
@@ -70,6 +85,7 @@ public class SyncDeviceMessageHandler implements DeviceMessageListener {
             case "sync.batch.complete" -> handleBatchComplete(deviceId, payload);
             case "sync.conflict" -> handleConflict(deviceId, payload);
             case "sync.progress" -> handleProgress(deviceId, payload);
+            case "sync.failed" -> handleFailed(deviceId, payload);
             default -> throw new IllegalArgumentException("未处理的同步消息 " + type);
         }
     }
@@ -115,15 +131,34 @@ public class SyncDeviceMessageHandler implements DeviceMessageListener {
         // 首次同步时为空，此时不扫尾巴——游标为 0，没有"游标之内"的行。
         String tailUpdateTime = textOf(payload, "tail_update_time");
         String tailChangeId = textOf(payload, "tail_change_id");
+        String trigger = textOf(payload, "trigger");
         if (workspaceId == null) {
             throw new IllegalArgumentException("sync.pull 缺少 workspace_id");
         }
         AgentDevice device = requireDevice(deviceId);
         int projectId = workspaceService.requireOwnedProject(device.getUserId(), workspaceId);
 
+        if ("auto".equalsIgnoreCase(trigger)
+                && autoTriggerService != null
+                && !autoTriggerService.isAutoSyncEnabled(projectId)) {
+            log.info("SYNC_STALE_AUTO_NOTIFY_IGNORED deviceId={} projectId={} fromCursor={}",
+                    deviceId, projectId, fromCursor);
+            SyncDeliveryService.Delivery empty = deliveryService.emptyDelivery(
+                    projectId, workspaceId, fromCursor, tailUpdateTime, tailChangeId);
+            batchSender.deliver(deviceId, workspaceId, empty, "");
+            return;
+        }
+
         SyncSessionRegistry.BeginResult begun = sessions.begin(deviceId, projectId,
                 workspaceService.latestCursor(device.getUserId(), projectId));
         SyncSession session = begun.session();
+        if ("manual".equalsIgnoreCase(trigger)) {
+            session.markAutoTriggered(false);
+        } else if ("auto".equalsIgnoreCase(trigger)) {
+            session.markAutoTriggered(true);
+        } else if (begun.created() && autoTriggerService != null && autoTriggerService.isAutoSyncEnabled(projectId)) {
+            session.markAutoTriggered(true);
+        }
         session.markPulling(workspaceService.latestCursor(device.getUserId(), projectId));
         workspaceService.markPulled(deviceId, projectId);
 
@@ -134,7 +169,7 @@ public class SyncDeviceMessageHandler implements DeviceMessageListener {
 
         boolean sent = batchSender.deliver(deviceId, workspaceId, delivery, baseUrlFor(session));
         if (!sent) {
-            session.fail("下发失败：设备连接不可写");
+            sessions.failSession(session, "下发失败：设备连接不可写");
             throw new IllegalStateException("sync.batch 下发失败");
         }
         log.info("SYNC_PULL_SERVED deviceId={} projectId={} fromCursor={} channel={} bytes={} files={}",
@@ -178,8 +213,13 @@ public class SyncDeviceMessageHandler implements DeviceMessageListener {
         int projectId = workspaceService.requireOwnedProject(device.getUserId(), workspaceId);
         workspaceService.recordApplied(deviceId, projectId, appliedCursor, conflicts);
         SyncSession session = sessions.find(deviceId, projectId);
+        boolean wasAutoSession = session != null && session.isAutoTriggered();
         if (session != null) {
             session.markApplied(appliedCursor, conflicts, skipped);
+        }
+        if (autoTriggerService != null) {
+            long latestCursor = workspaceService.latestCursor(device.getUserId(), projectId);
+            autoTriggerService.onSyncApplied(device.getUserId(), projectId, appliedCursor, latestCursor, wasAutoSession);
         }
         log.info("SYNC_APPLIED deviceId={} projectId={} appliedCursor={} conflicts={}",
                 deviceId, projectId, appliedCursor, conflicts);
@@ -239,7 +279,7 @@ public class SyncDeviceMessageHandler implements DeviceMessageListener {
             String expectedHash = session.packageHash();
             if (expectedHash != null && !expectedHash.isBlank()
                     && !expectedHash.equalsIgnoreCase(packageHash)) {
-                session.markFailed("整包哈希校验不符");
+                sessions.failSession(session, "整包哈希校验不符");
                 throw new IllegalArgumentException("sync.batch.complete package_hash 不匹配");
             }
             session.markBatchComplete(batchId, packageHash);
@@ -269,6 +309,34 @@ public class SyncDeviceMessageHandler implements DeviceMessageListener {
             session.recordConflict();
         }
         log.info("SYNC_CONFLICT deviceId={} projectId={} path={} reason={}", deviceId, projectId, path, reason);
+    }
+
+    /** {@code sync.failed}：daemon 回报本次同步无法完成（如本地目录未绑定或写盘出错）。 */
+    private void handleFailed(String deviceId, JsonNode payload) {
+        String workspaceId = textOf(payload, "workspace_id");
+        String reason = textOf(payload, "reason");
+        String trigger = textOf(payload, "trigger");
+        if (workspaceId == null) {
+            throw new IllegalArgumentException("sync.failed 缺少 workspace_id");
+        }
+        AgentDevice device = requireDevice(deviceId);
+        int projectId = workspaceService.requireOwnedProject(device.getUserId(), workspaceId);
+        String cleanReason = reason == null ? "桌面端同步写盘失败" : reason;
+        SyncSession session = sessions.find(deviceId, projectId);
+        if (session == null || session.isTerminalPhase()) {
+            boolean autoTriggered = "auto".equalsIgnoreCase(trigger)
+                    || (trigger == null && autoTriggerService != null && autoTriggerService.isAutoSyncEnabled(projectId));
+            long latestCursor = workspaceService.latestCursor(device.getUserId(), projectId);
+            sessions.recordExplicitFailure(deviceId, projectId, latestCursor, autoTriggered, cleanReason);
+        } else {
+            if ("manual".equalsIgnoreCase(trigger)) {
+                session.markAutoTriggered(false);
+            } else if ("auto".equalsIgnoreCase(trigger)) {
+                session.markAutoTriggered(true);
+            }
+            sessions.failSession(session, cleanReason);
+        }
+        log.warn("SYNC_FAILED_REPORTED deviceId={} projectId={} reason={}", deviceId, projectId, cleanReason);
     }
 
     private SyncSession findSessionOfBatch(String deviceId, String batchId) {

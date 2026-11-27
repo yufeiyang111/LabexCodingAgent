@@ -200,6 +200,8 @@ labex-agent:
       session-retention: ${LABEX_AGENT_SYNC_TRIGGER_SESSION_RETENTION:30m}
       # 超时会话扫描间隔（毫秒）
       timeout-scan-interval-ms: ${LABEX_AGENT_SYNC_TRIGGER_TIMEOUT_SCAN_INTERVAL_MS:5000}
+      # L2 自动同步连续失败上限；达到后自动降级为 L1（FR-T-04）
+      auto-sync-max-consecutive-failures: ${LABEX_AGENT_SYNC_TRIGGER_AUTO_SYNC_MAX_CONSECUTIVE_FAILURES:3}
   # 云本混合 I7 设备通道（协议 §2、§4.1）
   device:
     # 配对码有效期。5 分钟：够用户从网页抄到 daemon，又不足以被慢慢猜

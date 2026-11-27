@@ -104,6 +104,7 @@ declare module 'vue' {
     SourceControlPanel: typeof import('./src/components/git/SourceControlPanel.vue')['default']
     SubagentSessionTab: typeof import('./src/components/cloud/chat/SubagentSessionTab.vue')['default']
     SummaryCard: typeof import('./src/components/cloud/SummaryCard.vue')['default']
+    SyncAutoTierToggle: typeof import('./src/components/sync/SyncAutoTierToggle.vue')['default']
     SyncConflictDialog: typeof import('./src/components/sync/SyncConflictDialog.vue')['default']
     SyncExecutorConfirmDialog: typeof import('./src/components/sync/SyncExecutorConfirmDialog.vue')['default']
     SyncPanel: typeof import('./src/components/sync/SyncPanel.vue')['default']

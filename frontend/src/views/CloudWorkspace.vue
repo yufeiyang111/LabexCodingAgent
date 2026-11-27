@@ -802,6 +802,12 @@
                 :can-switch-back="syncCanSwitchBack"
                 :pending-device-count="pendingDeviceCount"
                 :daemon-ready="syncRouter.daemonOnline.value || syncRouter.usingDaemon.value"
+                :sync-tier="autoSyncSetting.syncTier.value"
+                :auto-sync-loading="autoSyncSetting.loading.value"
+                :auto-sync-saving="autoSyncSetting.saving.value"
+                :auto-sync-downgraded="autoSyncSetting.downgraded.value"
+                :auto-sync-downgrade-reason="autoSyncSetting.lastAutoSyncError.value"
+                :auto-sync-error="autoSyncSetting.loadError.value"
                 @sync="handleSyncRequest"
                 @pick-directory="pickSyncDirectory"
                 @rollback="handleSyncRollback"
@@ -810,6 +816,7 @@
                 @switch-executor="handleSwitchSyncExecutor"
                 @open-devices="openDevicesPage"
                 @cancel="handleCancelSync"
+                @toggle-auto-sync="handleToggleAutoSync"
               />
             </div>
             <SyncConflictDialog
@@ -1187,11 +1194,17 @@ import { useFileUploads } from '@/composables/useFileUploads'
 import { useFilePreviewActions } from '@/composables/useFilePreviewActions'
 import { useProjectExport } from '@/composables/useProjectExport'
 import { useChangeSetSync } from '@/composables/sync/useChangeSetSync'
+import { useAutoSyncSetting } from '@/composables/sync/useAutoSyncSetting'
 import { useDaemonSync } from '@/composables/sync/useDaemonSync'
 import { useSyncExecutorRouter } from '@/composables/sync/useSyncExecutorRouter'
 import { SYNC_EXECUTORS } from '@/composables/sync/syncExecutor'
 import { createFsAccessDirectoryAdapter } from '@/composables/sync/fsAccessDirectoryAdapter'
-import { SYNC_DEFAULT_CONFLICT_POLICY, SYNC_DIRECTORY_PICKER_OPTIONS } from '@/constants/sync'
+import {
+  SYNC_AUTO_COPY,
+  SYNC_DEFAULT_CONFLICT_POLICY,
+  SYNC_DIRECTORY_PICKER_OPTIONS,
+  SYNC_TIERS
+} from '@/constants/sync'
 import { createWorkspaceMutationProjection } from '@/composables/workspaceMutationProjection'
 import { useChangeSetState } from '@/composables/useChangeSetState'
 import { reduceContextManagementEvent, reduceHistoryEvent } from '@/composables/agentHistoryReducer'
@@ -2396,7 +2409,8 @@ onMounted(async () => {
     () => loadAgentExtensions(),
     () => loadConversations(),
     () => loadCommandCatalog(),
-    () => refreshPendingDevices()
+    () => refreshPendingDevices(),
+    () => autoSyncSetting.load(projectId.value)
   ])
   await Promise.all([loadRoot(), projectDetail])
   // 活动栏角标要在进入工作区时正确，但不该和首屏抢：延后到页面稳定后再查，见 scheduleGitPendingCount
@@ -3193,6 +3207,8 @@ async function runBrowserSyncWithDirectory(runOptions = {}) {
 
 // daemon 模式（I7）：触发只投递通知，进度靠轮询 status。
 const daemonSync = useDaemonSync({ api: syncApi })
+const autoSyncSetting = useAutoSyncSetting({ api: syncApi })
+let lastNotifiedDowngradeError = ''
 // 执行主体路由：决定这次由谁写盘，并把 FR-D-03 的三态文案交给面板。
 const syncRouter = useSyncExecutorRouter({
   daemonSync,
@@ -3229,6 +3245,33 @@ const syncPanelError = computed(() => (
     ? (daemonSync.progressView.value?.error || '')
     : (syncSession.value.error || '')
 ))
+
+watch(
+  () => daemonSync.status.value,
+  status => {
+    autoSyncSetting.syncFromStatus(status)
+    if (status?.autoSyncDowngraded && status?.autoSyncError && status.autoSyncError !== lastNotifiedDowngradeError) {
+      lastNotifiedDowngradeError = status.autoSyncError
+      ElMessage.warning(status.autoSyncError)
+    }
+  }
+)
+
+async function handleToggleAutoSync(targetTier) {
+  try {
+    await autoSyncSetting.setTier(projectId.value, targetTier)
+    lastNotifiedDowngradeError = ''
+    await Promise.all([
+      autoSyncSetting.load(projectId.value),
+      daemonSync.refreshStatus(projectId.value)
+    ])
+    ElMessage.success(
+      targetTier === SYNC_TIERS.AUTO ? SYNC_AUTO_COPY.enabledNotice : SYNC_AUTO_COPY.disabledNotice
+    )
+  } catch (error) {
+    ElMessage.error(error?.message || SYNC_AUTO_COPY.toggleFailedFallback)
+  }
+}
 const pendingDeviceCount = ref(0)
 
 async function refreshPendingDevices() {
@@ -3329,12 +3372,20 @@ watch(projectId, () => {
   syncRouter.stop()
   cancelSyncConfirmDialog()
   resetSync()
+  lastNotifiedDowngradeError = ''
+  autoSyncSetting.reset()
+  if (projectId.value) {
+    void autoSyncSetting.load(projectId.value)
+  }
 })
 
-// 当代码变更生效时自动触发预览无缝热刷新
+// 当代码变更生效时自动触发预览无缝热刷新；若项目开启 L2 自动同步则主动拉取一次服务端同步状态。
 watch(
   () => effectiveChanges.value,
   (newChanges) => {
+    if (newChanges && newChanges.length > 0 && autoSyncSetting.enabled.value && projectId.value) {
+      void daemonSync.refreshStatus(projectId.value)
+    }
     if (webPreviewVisible.value && newChanges && newChanges.length > 0) {
       if (previewDebounceTimer) clearTimeout(previewDebounceTimer)
       previewDebounceTimer = setTimeout(() => {
@@ -3813,6 +3864,8 @@ async function selectAiTab(key) {
   if (key === 'review') {
     void refreshPendingDevices()
     void syncRouter.refreshDaemonAvailability()
+    void autoSyncSetting.load(projectId.value)
+    void daemonSync.refreshStatus(projectId.value)
   }
 }
 

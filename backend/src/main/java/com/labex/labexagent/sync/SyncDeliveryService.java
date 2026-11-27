@@ -99,6 +99,21 @@ public class SyncDeliveryService {
         };
     }
 
+    /** 构造不推进游标、零变更的空单帧载具（用于忽略已关闭 L2 的在途自动通知而不让对端挂死）。 */
+    public Delivery emptyDelivery(Integer projectId, String workspaceId, long currentCursor,
+                                  String tailUpdateTime, String tailChangeId) {
+        long safeCursor = Math.max(0L, currentCursor);
+        AgentSyncFeed emptyFeed = new AgentSyncFeed(
+                List.of(), List.of(),
+                new AgentSyncFeed.Cursor(safeCursor, tailUpdateTime, tailChangeId == null ? "" : tailChangeId),
+                false, false, false);
+        SyncBatchPackage payload = SyncBatchPackage.of(workspaceId, projectId, emptyFeed);
+        byte[] bytes = packageService.serialize(payload);
+        Cursor cursor = new Cursor(safeCursor, tailUpdateTime, tailChangeId == null ? "" : tailChangeId);
+        return new Delivery(SyncChannel.WSS_SINGLE_FRAME, bytes, List.of(), null,
+                bytes.length, safeCursor, 0, projectId, SyncPackageService.sha256(bytes), false, cursor);
+    }
+
     /**
      * 批次标识。
      *

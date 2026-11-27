@@ -10,6 +10,7 @@ import com.labex.labexagent.diff.PendingChange;
 import com.labex.labexagent.commandsecurity.AgentProjectMetadataRefreshScheduler;
 import com.labex.labexagent.service.AgentTaskService;
 import com.labex.labexagent.service.WorkspaceContextInvalidator;
+import com.labex.labexagent.sync.SyncAutoTriggerService;
 import com.labex.labexagent.workspace.SecureWorkspacePath;
 import com.labex.labexagent.workspace.WorkspaceLeaseService;
 import com.labex.labexagent.workspace.WorkspaceMutationEvidence;
@@ -63,6 +64,7 @@ public class DiffService {
     private final WorkspaceContextInvalidator contextInvalidator;
     private final ThreadLocal<ApplyTelemetry> lastApplyTelemetry = new ThreadLocal<>();
     private AgentProjectMetadataRefreshScheduler metadataRefreshScheduler;
+    private SyncAutoTriggerService syncAutoTriggerService;
 
     public DiffService(StudentProjectService studentProjectService, AgentTaskService taskService, AgentFileChangeMapper fileChangeMapper, GitSnapshotService snapshotService) {
         this(studentProjectService, taskService, fileChangeMapper, snapshotService, new WorkspaceLeaseService(),
@@ -100,6 +102,59 @@ public class DiffService {
     @Autowired(required = false)
     void setMetadataRefreshScheduler(AgentProjectMetadataRefreshScheduler metadataRefreshScheduler) {
         this.metadataRefreshScheduler = metadataRefreshScheduler;
+    }
+
+    @Autowired(required = false)
+    void setSyncAutoTriggerService(SyncAutoTriggerService syncAutoTriggerService) {
+        this.syncAutoTriggerService = syncAutoTriggerService;
+    }
+
+    private void notifyAutoSyncIfAvailable(Integer studentId, Integer projectId) {
+        if (this.syncAutoTriggerService == null || projectId == null) {
+            return;
+        }
+        try {
+            this.syncAutoTriggerService.onChangeSetCommitted(studentId, projectId);
+        } catch (Exception ex) {
+            log.warn("AUTO_SYNC_TRIGGER_SKIPPED projectId={} reason={}", projectId, ex.getMessage());
+        }
+    }
+
+    private void finalizeCommittedChangesAndNotify(Integer studentId, Integer projectId, List<PendingChange> changes) {
+        if (changes == null || changes.isEmpty()) {
+            return;
+        }
+        Set<Long> changeSetIds = new HashSet<>();
+        boolean hasEffectiveChange = false;
+        for (PendingChange change : changes) {
+            if (change == null) {
+                continue;
+            }
+            if (change.getChangeSetId() != null) {
+                changeSetIds.add(change.getChangeSetId());
+            }
+            if (hasEffectiveMutation(change)) {
+                hasEffectiveChange = true;
+            }
+        }
+        if (!hasEffectiveChange) {
+            return;
+        }
+        for (Long changeSetId : changeSetIds) {
+            this.taskService.markChangeSetApplied(changeSetId);
+        }
+        this.notifyAutoSyncIfAvailable(studentId, projectId);
+    }
+
+    private static boolean hasEffectiveMutation(PendingChange change) {
+        if (change == null) {
+            return false;
+        }
+        String type = change.getChangeType();
+        if ("create".equalsIgnoreCase(type) || "delete".equalsIgnoreCase(type) || "rename".equalsIgnoreCase(type)) {
+            return true;
+        }
+        return !Objects.equals(change.getBeforeContent(), change.getAfterContent());
     }
 
     public PendingChange stage(Integer studentId, StudentProject project, String relativePath, String beforeContent, String afterContent) {
@@ -246,6 +301,7 @@ public class DiffService {
                     log.info("DIFF_APPLY_DEFERRED taskId={} projectId={} changeCount={} beforeSnapshotMs={} writeMs={} deferredRecordMs={} metadataRefreshDispatchMs={} contextInvalidationMs={} totalMs={}",
                             taskId, project.getProjectId(), changes.size(), beforeSnapshotElapsedMs, writeElapsedMs,
                             deferredRecordElapsedMs, metadataRefreshElapsedMs, contextInvalidationElapsedMs, totalElapsedMs);
+                    this.finalizeCommittedChangesAndNotify(studentId, project.getProjectId(), changes);
                     return changes;
                 }
 
@@ -291,6 +347,7 @@ public class DiffService {
                         beforeSnapshotElapsedMs, writeElapsedMs, afterSnapshotElapsedMs, snapshotDiffElapsedMs,
                         completeElapsedMs, refreshElapsedMs);
                 // Applying a file batch is one step of an active Agent run, not completion of the run itself.
+                this.finalizeCommittedChangesAndNotify(studentId, project.getProjectId(), changes);
                 return changes;
             }
         } catch (Exception failure) {
@@ -690,6 +747,7 @@ public class DiffService {
         }
         this.fileChangeMapper.updateById(fileChange);
         this.taskService.updateTask(change.getTaskId(), "completed", "\u4fee\u6539\u5df2\u81ea\u52a8\u5e94\u7528", "Agent \u5df2\u81ea\u52a8\u5e94\u7528\u4fee\u6539\uff0c\u53ef\u5728 Changes \u64a4\u9500");
+        this.finalizeCommittedChangesAndNotify(studentId, change.getProjectId(), List.of(change));
         return change;
     }
 
@@ -808,6 +866,7 @@ public class DiffService {
                 this.taskService.updateTask(taskId, "running", "记录命令变更",
                         (source == null ? "tool" : source) + " modified " + recorded.size() + " file(s)");
             }
+            this.finalizeCommittedChangesAndNotify(studentId, project.getProjectId(), recorded);
         }
         return recorded;
     }

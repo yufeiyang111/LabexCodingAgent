@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -41,9 +42,15 @@ public class SyncSessionRegistry {
 
     private final SyncTriggerProperties properties;
     private final Map<String, SyncSession> sessions = new ConcurrentHashMap<>();
+    private volatile BiConsumer<SyncSession, String> failureListener;
 
     public SyncSessionRegistry(SyncTriggerProperties properties) {
         this.properties = properties;
+    }
+
+    /** 注册会话进入 FAILED 终态时的通知回调（如自动同步连续失败计数）。 */
+    public void registerFailureListener(BiConsumer<SyncSession, String> listener) {
+        this.failureListener = listener;
     }
 
     /**
@@ -61,17 +68,75 @@ public class SyncSessionRegistry {
      * <p>已有活动会话时直接返回它；已结束（APPLIED/FAILED）或超时的会话会被新会话替换。
      */
     public BeginResult begin(String deviceId, int projectId, long latestCursor) {
+        return begin(deviceId, projectId, latestCursor, false);
+    }
+
+    public BeginResult beginAuto(String deviceId, int projectId, long latestCursor) {
+        return begin(deviceId, projectId, latestCursor, true);
+    }
+
+    public BeginResult begin(String deviceId, int projectId, long latestCursor, boolean autoTriggered) {
         String key = keyOf(deviceId, projectId);
         boolean[] created = new boolean[1];
         SyncSession session = sessions.compute(key, (ignored, existing) -> {
             if (existing != null && isActive(existing)) {
                 existing.touch();
+                existing.advanceLatestCursor(latestCursor);
                 return existing;
             }
             created[0] = true;
-            return new SyncSession(deviceId, projectId, latestCursor);
+            SyncSession next = new SyncSession(deviceId, projectId, latestCursor);
+            next.markAutoTriggered(autoTriggered);
+            return next;
         });
         return new BeginResult(session, created[0]);
+    }
+
+    /** 将尚未发出通知、仅转入离线队列的自动会话摘除，避免误触发超时失败。 */
+    public void abandonUnstartedAutoSession(String deviceId, int projectId, SyncSession target) {
+        if (deviceId == null || target == null) {
+            return;
+        }
+        sessions.remove(keyOf(deviceId, projectId), target);
+    }
+
+    /** 当收到无活跃会话的显式失败回报时新建 FAILED 会话（避免被历史已终态会话吞掉）。 */
+    public SyncSession recordExplicitFailure(String deviceId, int projectId, long latestCursor,
+                                             boolean autoTriggered, String reason) {
+        String key = keyOf(deviceId, projectId);
+        SyncSession fresh = new SyncSession(deviceId, projectId, latestCursor);
+        fresh.markAutoTriggered(autoTriggered);
+        sessions.put(key, fresh);
+        failSession(fresh, reason);
+        return fresh;
+    }
+
+    /** 统一通过本入口把会话推进到 FAILED，并在首次进入终态时触发失败监听。 */
+    public boolean failSession(SyncSession session, String reason) {
+        if (session == null || !session.markFailed(reason)) {
+            return false;
+        }
+        notifyFailureListener(session, reason);
+        return true;
+    }
+
+    /** 用户显式切换档位后，清理内存里残留的过期自动降级失败状态。 */
+    public void clearAutoFailureStatus(int projectId) {
+        String suffix = "|" + projectId;
+        sessions.entrySet().removeIf(entry -> {
+            if (!entry.getKey().endsWith(suffix)) {
+                return false;
+            }
+            SyncSession session = entry.getValue();
+            return session != null && session.phase() == Phase.FAILED && session.isAutoTriggered();
+        });
+    }
+
+    private void notifyFailureListener(SyncSession session, String reason) {
+        BiConsumer<SyncSession, String> listener = this.failureListener;
+        if (listener != null) {
+            listener.accept(session, reason);
+        }
     }
 
     public SyncSession find(String deviceId, int projectId) {
@@ -126,6 +191,7 @@ public class SyncSessionRegistry {
                 failedCount++;
                 log.warn("SYNC_SESSION_TIMED_OUT deviceId={} projectId={} timeout={}",
                         session.deviceId(), session.projectId(), timeout);
+                notifyFailureListener(session, reason);
             }
         }
         if (failedCount > 0) {

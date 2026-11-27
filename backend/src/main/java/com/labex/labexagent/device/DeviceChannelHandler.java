@@ -267,8 +267,12 @@ public class DeviceChannelHandler extends TextWebSocketHandler {
         range.put("max", properties.getProtocolMax());
         body.put("heartbeat_interval_ms", properties.getHeartbeatInterval().toMillis());
         body.put("device_name", deviceService.findByDeviceId(deviceId).getDeviceName());
-        // FR-T-05：离线期间积压的待办数。daemon 用它决定"连上就立刻对账"还是"等通知"。
+        // FR-T-05：离线期间积压的待办数与有效项目列表。daemon 用它决定"连上就对哪些项目兜底对账"还是"静默等触发"。
         body.put("pending_counts", pendingNotifier.pendingCount(deviceId));
+        var workspaceIdsArray = body.putArray("pending_workspace_ids");
+        for (String wsId : pendingNotifier.pendingWorkspaceIds(deviceId)) {
+            workspaceIdsArray.add(wsId);
+        }
         // 自报字段与实测值的偏差进日志，用于排障"这台机器时钟明显错了"。
         logHandshakeSkew(payload, os, hostname);
         send(session, ack);

@@ -7,9 +7,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,13 +44,23 @@ public class SyncTriggerController {
     private final SyncWorkspaceService workspaceService;
     private final SyncNotifyService notifyService;
     private final SyncSessionRegistry sessions;
+    private final SyncAutoTriggerService autoTriggerService;
 
     public SyncTriggerController(SyncWorkspaceService workspaceService,
                                  SyncNotifyService notifyService,
                                  SyncSessionRegistry sessions) {
+        this(workspaceService, notifyService, sessions, null);
+    }
+
+    @Autowired
+    public SyncTriggerController(SyncWorkspaceService workspaceService,
+                                 SyncNotifyService notifyService,
+                                 SyncSessionRegistry sessions,
+                                 @Nullable SyncAutoTriggerService autoTriggerService) {
         this.workspaceService = workspaceService;
         this.notifyService = notifyService;
         this.sessions = sessions;
+        this.autoTriggerService = autoTriggerService;
     }
 
     /**
@@ -144,7 +158,51 @@ public class SyncTriggerController {
         body.put("online", workspaceService.isOnline(device.getDeviceId()));
         // complete 只看游标，不看会话：设备可能在没有会话时（daemon 自行对账）追平。
         body.put("complete", appliedCursor >= latestCursor);
+        appendAutoSyncFields(body, projectId, session);
         return Result.success(body);
+    }
+
+    /** 查询项目同步档位（L1/L2）与自动同步降级状态（FR-T-04）。 */
+    @GetMapping("/{workspaceId}/settings")
+    public Result<Map<String, Object>> settings(@PathVariable String workspaceId,
+                                                HttpServletRequest request) {
+        Integer userId = userIdOf(request);
+        if (userId == null) {
+            return Result.error(-1007, "未登录");
+        }
+        int projectId;
+        try {
+            projectId = workspaceService.requireOwnedProject(userId, workspaceId);
+        } catch (IllegalArgumentException e) {
+            return Result.error(-1105, e.getMessage());
+        }
+        if (autoTriggerService == null) {
+            return Result.error(-1105, "自动同步设置服务尚未启用");
+        }
+        return Result.success(toSettingMap(autoTriggerService.findSetting(projectId)));
+    }
+
+    /** 切换项目同步档位（L1/L2），关闭 L2 时即时清掉已排队自动通知。 */
+    @PutMapping("/{workspaceId}/settings")
+    public Result<Map<String, Object>> updateSettings(@PathVariable String workspaceId,
+                                                      @RequestBody(required = false) Map<String, Object> payload,
+                                                      HttpServletRequest request) {
+        Integer userId = userIdOf(request);
+        if (userId == null) {
+            return Result.error(-1007, "未登录");
+        }
+        if (autoTriggerService == null) {
+            return Result.error(-1105, "自动同步设置服务尚未启用");
+        }
+        String requestedTier = extractRequestedTier(payload);
+        try {
+            int projectId = workspaceService.requireOwnedProject(userId, workspaceId);
+            SyncAutoTriggerService.SettingSnapshot updated =
+                    autoTriggerService.updateSetting(userId, projectId, requestedTier);
+            return Result.success(toSettingMap(updated));
+        } catch (IllegalArgumentException e) {
+            return Result.error(-1105, e.getMessage());
+        }
     }
 
     /**
@@ -262,6 +320,52 @@ public class SyncTriggerController {
             host = request.getServerName() + ":" + request.getServerPort();
         }
         return scheme + "://" + host;
+    }
+
+    private void appendAutoSyncFields(Map<String, Object> body, int projectId, SyncSession session) {
+        if (autoTriggerService == null) {
+            return;
+        }
+        SyncAutoTriggerService.SettingSnapshot setting = autoTriggerService.findSetting(projectId);
+        body.put("syncTier", setting.syncTier());
+        body.put("autoSyncEnabled", setting.autoSyncEnabled());
+        body.put("autoSyncDowngraded", setting.downgraded());
+        body.put("consecutiveFailures", setting.consecutiveFailures());
+        body.put("autoSyncMaxFailures", setting.maxConsecutiveFailures());
+        body.put("autoSyncError", setting.lastAutoSyncError());
+        if (setting.downgraded() && setting.lastAutoSyncError() != null
+                && (session == null || session.phase() == SyncSessionRegistry.Phase.FAILED)) {
+            body.put("phase", "failed");
+            body.put("error", setting.lastAutoSyncError());
+        }
+    }
+
+    private static Map<String, Object> toSettingMap(SyncAutoTriggerService.SettingSnapshot s) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("projectId", s.projectId());
+        body.put("syncTier", s.syncTier());
+        body.put("autoSyncEnabled", s.autoSyncEnabled());
+        body.put("autoSyncDowngraded", s.downgraded());
+        body.put("consecutiveFailures", s.consecutiveFailures());
+        body.put("maxConsecutiveFailures", s.maxConsecutiveFailures());
+        body.put("lastAutoSyncError", s.lastAutoSyncError());
+        body.put("downgradedAt", s.downgradedAt() == null ? null : s.downgradedAt().toString());
+        return body;
+    }
+
+    private static String extractRequestedTier(Map<String, Object> payload) {
+        if (payload == null) {
+            return null;
+        }
+        Object syncTier = payload.get("syncTier");
+        if (syncTier != null) {
+            return String.valueOf(syncTier);
+        }
+        Object enabled = payload.get("autoSyncEnabled");
+        if (enabled instanceof Boolean flag) {
+            return flag ? SyncAutoTriggerService.TIER_L2 : SyncAutoTriggerService.TIER_L1;
+        }
+        return null;
     }
 
     private Integer userIdOf(HttpServletRequest request) {

@@ -621,9 +621,16 @@ public class AgentTaskService {
     }
 
     public AgentChangeSet getOrCreateOpenChangeSet(Integer studentId, Integer projectId, String conversationId, Long taskId) {
-        AgentChangeSet existing = this.changeSetMapper.selectOne(new LambdaQueryWrapper<AgentChangeSet>().eq(AgentChangeSet::getStudentId, studentId).eq(AgentChangeSet::getProjectId, projectId).eq(taskId != null, AgentChangeSet::getTaskId, taskId).eq(AgentChangeSet::getStatus, "pending").last("LIMIT 1"));
-        if (existing != null) {
-            return existing;
+        if (taskId != null) {
+            AgentChangeSet existing = this.changeSetMapper.selectOne(new LambdaQueryWrapper<AgentChangeSet>()
+                    .eq(AgentChangeSet::getStudentId, studentId)
+                    .eq(AgentChangeSet::getProjectId, projectId)
+                    .eq(AgentChangeSet::getTaskId, taskId)
+                    .eq(AgentChangeSet::getStatus, "pending")
+                    .last("LIMIT 1"));
+            if (existing != null) {
+                return existing;
+            }
         }
         AgentChangeSet changeSet = new AgentChangeSet();
         changeSet.setTaskId(taskId);
@@ -637,6 +644,18 @@ public class AgentTaskService {
         changeSet.setUpdateTime(LocalDateTime.now());
         this.changeSetMapper.insert(changeSet);
         return changeSet;
+    }
+
+    /** 封口已完成写入的原子 change-set，防止后续新工具变更继续追加进已被消费的旧游标集合。 */
+    public void markChangeSetApplied(Long changeSetId) {
+        if (changeSetId == null) {
+            return;
+        }
+        this.changeSetMapper.update(null, new LambdaUpdateWrapper<AgentChangeSet>()
+                .eq(AgentChangeSet::getChangeSetId, changeSetId)
+                .eq(AgentChangeSet::getStatus, "pending")
+                .set(AgentChangeSet::getStatus, "applied")
+                .set(AgentChangeSet::getUpdateTime, LocalDateTime.now()));
     }
 
     public void incrementChangeCount(Long changeSetId) {

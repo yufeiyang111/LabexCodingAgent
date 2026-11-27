@@ -677,6 +677,21 @@ export const syncApi = {
       '/sync/' + encodeURIComponent(workspaceId) + '/device-availability',
       { silent: true }
     )
+  },
+  /** 读取项目桌面端自动同步档位（L1/L2）与降级原因（FR-T-04）。 */
+  getSettings(workspaceId) {
+    return request.get(
+      '/sync/' + encodeURIComponent(workspaceId) + '/settings',
+      { silent: true }
+    )
+  },
+  /** 切换项目同步档位：L1 手动 / L2 自动。 */
+  updateSettings(workspaceId, payload) {
+    return request.put(
+      '/sync/' + encodeURIComponent(workspaceId) + '/settings',
+      payload,
+      { silent: true }
+    )
   }
 }
 

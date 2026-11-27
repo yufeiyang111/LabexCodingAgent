@@ -29,6 +29,17 @@
       />
     </header>
 
+    <SyncAutoTierToggle
+      :sync-tier="syncTier"
+      :loading="autoSyncLoading"
+      :saving="autoSyncSaving"
+      :downgraded="autoSyncDowngraded"
+      :downgrade-reason="autoSyncDowngradeReason"
+      :error="autoSyncError"
+      :disabled="busy"
+      @toggle="emit('toggle-auto-sync', $event)"
+    />
+
     <SyncProgressBar v-if="showProgress" :view="progressView" />
 
     <div class="sync-panel-status" :class="'is-' + tone">
@@ -98,6 +109,7 @@
 // 唯一职责：同步面板的容器/展示层——汇总状态、进度与入口按钮；所有动作上抛给父组件。
 import { computed } from 'vue'
 
+import SyncAutoTierToggle from './SyncAutoTierToggle.vue'
 import SyncProgressBar from './SyncProgressBar.vue'
 import SyncProgressList from './SyncProgressList.vue'
 import SyncToLocalButton from './SyncToLocalButton.vue'
@@ -128,12 +140,19 @@ const props = defineProps({
   /** 待确认（pending）桌面端设备数量，用于在入口处展示角标。 */
   pendingDeviceCount: { type: Number, default: 0 },
   /** 桌面端已在线或当前正在走桌面端通道。 */
-  daemonReady: { type: Boolean, default: false }
+  daemonReady: { type: Boolean, default: false },
+  /** FR-T-04 同步档位（L1/L2）、加载/保存状态、失败提示与降级信息。 */
+  syncTier: { type: String, default: 'L1' },
+  autoSyncLoading: { type: Boolean, default: false },
+  autoSyncSaving: { type: Boolean, default: false },
+  autoSyncDowngraded: { type: Boolean, default: false },
+  autoSyncDowngradeReason: { type: String, default: '' },
+  autoSyncError: { type: String, default: '' }
 })
 
 const emit = defineEmits([
   'sync', 'pick-directory', 'rollback', 'review-conflicts', 'reset-progress', 'cancel',
-  'switch-executor', 'open-devices'
+  'switch-executor', 'open-devices', 'toggle-auto-sync'
 ])
 
 const canReviewConflicts = computed(() => props.conflicts.length > 0)

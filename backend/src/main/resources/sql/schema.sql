@@ -1072,4 +1072,15 @@ CREATE TABLE IF NOT EXISTS t_agent_device_download_ticket (
     INDEX idx_ticket_device (device_id, project_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='同步下载票据（多实例部署时启用落库）';
 
+CREATE TABLE IF NOT EXISTS t_agent_project_sync_setting (
+    project_id INT NOT NULL PRIMARY KEY,
+    user_id INT NOT NULL,
+    sync_tier VARCHAR(8) NOT NULL DEFAULT 'L1' COMMENT '同步档位：L1 手动 / L2 自动',
+    consecutive_failures INT NOT NULL DEFAULT 0 COMMENT 'L2 自动同步连续失败次数',
+    last_auto_sync_error VARCHAR(500) DEFAULT NULL COMMENT '降级原因或最近一次自动同步失败原因',
+    downgraded_at DATETIME DEFAULT NULL COMMENT '自动降级回 L1 的时间',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_sync_setting_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='项目桌面端自动同步档位与降级状态';
+
 

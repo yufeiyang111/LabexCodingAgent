@@ -42,3 +42,25 @@ export function syncStateLabel(state) {
 
 /** 与 syncSessionState.SYNC_STATES 的取值逐一对齐；用于契约测试防止两处漂移。 */
 export const SYNC_STATE_VALUES = Object.freeze(Object.keys(SYNC_STATE_LABELS))
+
+/** 桌面端自动同步档位枚举（FR-T-04，由云端持久化）。 */
+export const SYNC_TIERS = Object.freeze({
+  MANUAL: 'L1',
+  AUTO: 'L2'
+})
+
+/** L1/L2 自动同步开关文案与提示（FR-T-04，禁止在组件模板内联）。 */
+export const SYNC_AUTO_COPY = Object.freeze({
+  title: '自动同步',
+  tierL1Label: 'L1 手动',
+  tierL2Label: 'L2 自动',
+  enabledHint: 'L2 · Agent 改动完成后自动同步到本地',
+  disabledHint: 'L1 · 仅在手动点击后同步',
+  enabledNotice: '已开启自动同步（L2），Agent 改动完成后将自动下发',
+  disabledNotice: '已关闭自动同步（L1），待发自动同步队列已取消',
+  downgradedBadge: '已自动降级为手动',
+  loadingLabel: '读取设置中…',
+  updatingLabel: '切换中…',
+  saveErrorPrefix: '设置保存失败：',
+  toggleFailedFallback: '切换自动同步失败'
+})

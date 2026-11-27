@@ -74,6 +74,28 @@ export function useDaemonSync(options = {}) {
     busy.value = false
   }
 
+  /** 单次探查状态：挂载、切项目或 Agent 完成后同步最新的 L2 自动同步进度与降级原因。 */
+  async function refreshStatus(projectId) {
+    if (!projectId || typeof api.status !== 'function' || busy.value) {
+      return null
+    }
+    try {
+      const body = await api.status(projectId)
+      const data = body?.data ?? body
+      failure.value = null
+      status.value = data
+      tick()
+      if (isDaemonActivePhase(data?.phase ?? 'idle')) {
+        busy.value = true
+        stopPolling()
+        pollTimer = setTimer(() => { pollTimer = null; void pollOnce(projectId) }, pollIntervalMs)
+      }
+      return data
+    } catch {
+      return null
+    }
+  }
+
   /**
    * 触发一次同步并开始轮询。
    *
@@ -117,6 +139,7 @@ export function useDaemonSync(options = {}) {
     busy,
     progressView,
     trigger,
+    refreshStatus,
     stop
   }
 }

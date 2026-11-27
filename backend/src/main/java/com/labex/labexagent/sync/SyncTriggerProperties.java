@@ -58,6 +58,13 @@ public class SyncTriggerProperties {
     /** 超时会话扫描调度间隔（毫秒）。 */
     private long timeoutScanIntervalMs = 5000L;
 
+    /**
+     * L2 自动同步连续失败达到该次数后自动降级为 L1 手动模式（FR-T-04）。
+     *
+     * <p>绝不静默无限重试：3 次既能容忍单次网络抖动后下次新变更再试，也能及时收敛问题。
+     */
+    private int autoSyncMaxConsecutiveFailures = 3;
+
     public Duration getPullTimeout() {
         return pullTimeout;
     }
@@ -104,6 +111,14 @@ public class SyncTriggerProperties {
 
     public void setTimeoutScanIntervalMs(long value) {
         this.timeoutScanIntervalMs = value <= 0 ? 5000L : value;
+    }
+
+    public int getAutoSyncMaxConsecutiveFailures() {
+        return autoSyncMaxConsecutiveFailures;
+    }
+
+    public void setAutoSyncMaxConsecutiveFailures(int value) {
+        this.autoSyncMaxConsecutiveFailures = Math.max(1, Math.min(20, value));
     }
 
     private static Duration positive(Duration value, Duration fallback) {
