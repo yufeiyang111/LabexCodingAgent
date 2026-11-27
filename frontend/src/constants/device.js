@@ -37,8 +37,34 @@ export const DEVICE_DEFAULT_REVOKE_REASON = '用户在设备管理页吊销'
 /** 同步因缺少已确认设备失败时的错误文本特征（后端 SyncWorkspaceService.resolveTargetDevice）。 */
 export const NO_CONFIRMED_DEVICE_ERROR_RE = /没有已确认的?设备/
 
-/** daemon 注册与运行两步命令模板。 */
+/** 桌面端 daemon GitHub Releases 下载页地址。 */
+export const DAEMON_RELEASE_URL = 'https://github.com/yufeiyang111/LabexCodingAgent/releases'
+
+/** daemon 注册与运行命令模板。 */
 export const DAEMON_RUN_COMMAND = 'labex-daemon run'
+
+/** 设备管理页空状态引导文案（集中在此管理，不在组件模板内联）。 */
+export const DAEMON_GUIDE_HEADER = Object.freeze({
+  title: '尚未配对任何桌面端设备',
+  subtitle: '按下面三步完成安装并启动 labex-daemon，即可将云端变更高速同步到本地目录：'
+})
+
+export const DAEMON_GUIDE_DOWNLOAD = Object.freeze({
+  title: '第一步：下载桌面端程序',
+  description: '前往 GitHub Releases 下载对应系统二进制（Windows 选 labex-daemon-windows-amd64.exe，Linux 选 linux-amd64 或 linux-arm64；暂不支持 macOS），放入可执行目录并加入 PATH：',
+  linkLabel: '前往 GitHub Releases 下载',
+  url: DAEMON_RELEASE_URL
+})
+
+export const DAEMON_GUIDE_PAIR = Object.freeze({
+  title: '第二步：生成配对码并注册本机',
+  description: '点击上方「添加设备」获取一次性配对码，并在本机终端运行：'
+})
+
+export const DAEMON_GUIDE_RUN = Object.freeze({
+  title: '第三步：在网页确认并启动常驻运行',
+  description: '注册后设备会以「待确认」出现在这里，点击「确认添加」，然后在本机运行下面命令（保持终端窗口开着，或按 README「桌面端 daemon」一节配置开机自启）：'
+})
 
 export function deviceStatusLabel(status) {
   return DEVICE_STATUS_LABELS[status] ?? status ?? '未知状态'

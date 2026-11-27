@@ -44,10 +44,11 @@ test('DevicePairCard disables copy when expired and delegates issue/copy actions
   assert.match(source, /emit\('copy'\)/)
 })
 
-test('DeviceListCard renders confirm button only for pending rows and shows 2-step daemon guide when empty', async () => {
-  const [listCard, guide] = await Promise.all([
+test('DeviceListCard renders confirm button only for pending rows and shows 3-step daemon guide when empty', async () => {
+  const [listCard, guide, constants] = await Promise.all([
     readComponent('DeviceListCard.vue'),
-    readComponent('DeviceSetupGuide.vue')
+    readComponent('DeviceSetupGuide.vue'),
+    readFile(new URL('../../constants/device.js', import.meta.url), 'utf8')
   ])
   assert.match(listCard, /v-if="canConfirmDevice\(device\)"/)
   assert.match(listCard, /确认添加/)
@@ -58,8 +59,13 @@ test('DeviceListCard renders confirm button only for pending rows and shows 2-st
   assert.match(listCard, /device\.daemonVersion/)
   assert.match(listCard, /formatDeviceTime\(device\.lastSeenAt\)/)
   assert.match(listCard, /<DeviceSetupGuide/)
-  assert.match(guide, /labex-daemon/)
+  assert.match(guide, /DAEMON_GUIDE_DOWNLOAD/)
+  assert.match(guide, /DAEMON_GUIDE_PAIR/)
+  assert.match(guide, /DAEMON_GUIDE_RUN/)
   assert.match(guide, /DAEMON_RUN_COMMAND/)
+  assert.doesNotMatch(guide, /github\.com|尚未配对|保持终端窗口开着/, 'DeviceSetupGuide must import copy and URL from constants/device.js')
+  assert.match(constants, /DAEMON_RELEASE_URL/)
+  assert.match(constants, /保持终端窗口开着/)
 })
 
 test('DeviceRevokeDialog warns about immediate kick and exposes cancel/confirm', async () => {

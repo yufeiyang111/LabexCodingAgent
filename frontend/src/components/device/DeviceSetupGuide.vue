@@ -1,16 +1,28 @@
 <template>
   <div class="device-empty-guide">
-    <h3>尚未配对任何桌面端设备</h3>
-    <p>安装 <code>labex-daemon</code> 后，只需两步即可把云端变更高速同步到本地目录：</p>
+    <h3>{{ DAEMON_GUIDE_HEADER.title }}</h3>
+    <p>{{ DAEMON_GUIDE_HEADER.subtitle }}</p>
     <ol class="device-setup-steps">
       <li>
-        <strong>第一步：生成配对码并注册本机</strong>
-        <p>点击上方「添加设备」获取一次性配对码，并在本机终端运行：</p>
+        <strong>{{ DAEMON_GUIDE_DOWNLOAD.title }}</strong>
+        <p>{{ DAEMON_GUIDE_DOWNLOAD.description }}</p>
+        <a
+          class="device-download-link"
+          :href="DAEMON_GUIDE_DOWNLOAD.url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {{ DAEMON_GUIDE_DOWNLOAD.linkLabel }}
+        </a>
+      </li>
+      <li>
+        <strong>{{ DAEMON_GUIDE_PAIR.title }}</strong>
+        <p>{{ DAEMON_GUIDE_PAIR.description }}</p>
         <pre class="device-setup-cmd">{{ pairGuideCommand }}</pre>
       </li>
       <li>
-        <strong>第二步：在网页确认并保持常驻在线</strong>
-        <p>注册后设备会以「待确认」出现在这里，点击「确认添加」，然后在本机运行：</p>
+        <strong>{{ DAEMON_GUIDE_RUN.title }}</strong>
+        <p>{{ DAEMON_GUIDE_RUN.description }}</p>
         <pre class="device-setup-cmd">{{ DAEMON_RUN_COMMAND }}</pre>
       </li>
     </ol>
@@ -18,9 +30,16 @@
 </template>
 
 <script setup>
-// 唯一职责：没有设备时展示桌面端 daemon 的安装与配对两步引导。
+// 唯一职责：没有设备时展示桌面端 daemon 下载、配对与运行的三步引导（文案统一来自 constants/device）。
 import { computed } from 'vue'
-import { DAEMON_RUN_COMMAND, buildDaemonPairCommand } from '@/constants/device'
+import {
+  DAEMON_GUIDE_DOWNLOAD,
+  DAEMON_GUIDE_HEADER,
+  DAEMON_GUIDE_PAIR,
+  DAEMON_GUIDE_RUN,
+  DAEMON_RUN_COMMAND,
+  buildDaemonPairCommand
+} from '@/constants/device'
 
 const props = defineProps({
   serverUrl: { type: String, default: '' }
@@ -59,6 +78,22 @@ const pairGuideCommand = computed(() => buildDaemonPairCommand(props.serverUrl, 
   margin: 4px 0 6px;
   font-size: 12.5px;
   color: var(--theme-text-secondary);
+}
+.device-download-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: calc(var(--theme-radius) - 5px);
+  border: 1px solid var(--theme-accent);
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.device-download-link:hover {
+  background: var(--theme-accent);
+  color: var(--theme-accent-contrast);
 }
 .device-setup-cmd {
   margin: 0;
