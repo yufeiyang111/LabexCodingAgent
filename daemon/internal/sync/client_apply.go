@@ -14,11 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // applyDownload 走 HTTP 通道取包。
 func (c *Client) applyDownload(ctx context.Context, workspaceID, batchID string,
-	cursor WireCursor, hasMore bool, ticket DownloadTicket, packageHash string) error {
+	cursor WireCursor, hasMore bool, ticket transport.DownloadTicket, packageHash string) error {
 	if c.Downloader == nil {
 		return fmt.Errorf("http-download 通道需要 Downloader，本机未配置")
 	}

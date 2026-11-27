@@ -29,6 +29,8 @@ import (
 
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // version 由构建命令通过 -ldflags "-X main.version=<tag>" 注入；
@@ -161,9 +163,9 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	syncClient := sync.NewClient(sync.NewEngine(sync.DefaultLimits(), sync.DefaultTransportLimits()),
+	syncClient := sync.NewClient(sync.NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits()),
 		stateDir, bindings)
-	syncClient.Downloader = &sync.Downloader{DeviceID: credentials.DeviceID}
+	syncClient.Downloader = &transport.Downloader{DeviceID: credentials.DeviceID}
 	// FR-P-01：每页应用完输出一行固定格式的分段耗时，便于脚本解析与复盘瓶颈。
 	syncClient.OnTimings = func(workspaceID string, timings sync.PhaseTimings, total time.Duration, files int) {
 		fmt.Printf("[%s] %s\n", time.Now().Format("15:04:05"),

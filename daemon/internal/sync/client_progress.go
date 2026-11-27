@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
 )
 
 // progressReporter 是一个 workspace 一次同步的进度发送器。
@@ -37,7 +39,7 @@ func TimingsLine(workspaceID string, files int, t PhaseTimings, total time.Durat
 
 func (c *Client) newProgressReporter(workspaceID string, minInterval time.Duration) *progressReporter {
 	if minInterval <= 0 {
-		minInterval = DefaultLimits().ProgressMinInterval
+		minInterval = applier.DefaultLimits().ProgressMinInterval
 	}
 	return &progressReporter{client: c, workspaceID: workspaceID, minInterval: minInterval}
 }
@@ -63,7 +65,7 @@ func (r *progressReporter) phase(name string, applied, total int, path string, c
 }
 
 // event 处理一条进度事件：距上一条不足 minInterval 就只记不发。
-func (r *progressReporter) event(ev ProgressEvent) {
+func (r *progressReporter) event(ev applier.ProgressEvent) {
 	r.mu.Lock()
 	r.lastApplied, r.total = ev.Applied, ev.Total
 	if ev.Path != "" {

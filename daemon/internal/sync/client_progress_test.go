@@ -9,6 +9,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/journal"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // TestProgressIsThrottledAndComplete 进度消息限流且终帧走到 total（FR-P-02、AC-P-02）。
@@ -16,12 +20,12 @@ import (
 // 300 个小文件在 250ms 内写完：逐文件上报会产生 300 条 sync.progress，
 // 限流后写盘阶段只应有寥寥几条，且最后一条 applied == total。
 func TestProgressIsThrottledAndComplete(t *testing.T) {
-	client, sender, _ := newTestClient(t, PolicyStrict)
+	client, sender, _ := newTestClient(t, applier.PolicyStrict)
 	files := make([]WireFileEntry, 0, 300)
 	for i := 0; i < 300; i++ {
 		files = append(files, WireFileEntry{
 			ChangeID: fmt.Sprintf("c%d", i), ChangeSetID: 1, RelativePath: fmt.Sprintf("f/%03d.txt", i),
-			ChangeType: "create", BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr("x"),
+			ChangeType: "create", BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr("x"),
 		})
 	}
 	batchStart := time.Now()
@@ -67,16 +71,16 @@ func TestProgressIsThrottledAndComplete(t *testing.T) {
 
 // TestProgressThrottleFloor 限流间隔是下限：间隔内只发第一条，过了间隔才发下一条。
 func TestProgressThrottleFloor(t *testing.T) {
-	client, sender, _ := newTestClient(t, PolicyStrict)
+	client, sender, _ := newTestClient(t, applier.PolicyStrict)
 	reporter := client.newProgressReporter("42", 150*time.Millisecond)
 	for i := 1; i <= 50; i++ {
-		reporter.event(ProgressEvent{Applied: i, Total: 50, Path: "a.txt"})
+		reporter.event(applier.ProgressEvent{Applied: i, Total: 50, Path: "a.txt"})
 	}
 	if got := reporter.sentCount(); got != 1 {
 		t.Fatalf("间隔内 50 次事件应只发 1 条，实际 %d", got)
 	}
 	time.Sleep(180 * time.Millisecond)
-	reporter.event(ProgressEvent{Applied: 51, Total: 50, Path: "a.txt"})
+	reporter.event(applier.ProgressEvent{Applied: 51, Total: 50, Path: "a.txt"})
 	if got := reporter.sentCount(); got != 2 {
 		t.Fatalf("过了间隔应再发 1 条，实际 %d", got)
 	}
@@ -87,7 +91,7 @@ func TestProgressThrottleFloor(t *testing.T) {
 
 // TestTimingsReportedPerPhase 四段耗时齐全（FR-P-01、AC-P-01）。
 func TestTimingsReportedPerPhase(t *testing.T) {
-	client, _, _ := newTestClient(t, PolicyStrict)
+	client, _, _ := newTestClient(t, applier.PolicyStrict)
 	var mu sync.Mutex
 	var lines []string
 	var seen []PhaseTimings
@@ -107,7 +111,7 @@ func TestTimingsReportedPerPhase(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	files := []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 1, RelativePath: "a.txt", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr("a\n"),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr("a\n"),
 	}}
 	if err := client.HandleMessage(context.Background(), "sync.batch",
 		singleFrameEnvelope(t, packageJSON(t, 1, files), false)); err != nil {
@@ -136,9 +140,9 @@ func TestTimingsReportedPerPhase(t *testing.T) {
 	}
 }
 
-func splitForTest(t *testing.T, workspaceID, batchID string, payload []byte) []ChunkFrame {
+func splitForTest(t *testing.T, workspaceID, batchID string, payload []byte) []transport.ChunkFrame {
 	t.Helper()
-	frames, err := SplitChunks(workspaceID, batchID, payload, DefaultTransportLimits())
+	frames, err := transport.SplitChunks(workspaceID, batchID, payload, transport.DefaultTransportLimits())
 	if err != nil {
 		t.Fatalf("SplitChunks: %v", err)
 	}

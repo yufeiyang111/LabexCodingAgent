@@ -27,10 +27,11 @@ jobs:
           go-version-file: daemon/go.mod
           cache-dependency-path: daemon/go.sum
 
-      - name: Run Daemon Unit Tests
+      - name: Run Daemon Vet & Tests
         run: |
           cd daemon
-          go test ./internal/... ./cmd/labex-daemon/... -count=1
+          go vet ./...
+          go test ./... -count=1
 
       - name: Resolve Release Tag
         id: meta
@@ -46,7 +47,7 @@ jobs:
           fi
           printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
 
-      # 只编译 cmd/labex-daemon：仓库内还存在 bench-* 与 live-* 辅助命令，禁止 go build ./... 全仓编译。
+      # 只构建产品入口 cmd/labex-daemon；压测与联调辅助命令位于 tools/。
       - name: Cross-Compile labex-daemon Binaries
         env:
           CGO_ENABLED: "0"

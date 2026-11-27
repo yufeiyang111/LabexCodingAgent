@@ -6,6 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/journal"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // TestParsePackageMapsWireFields 固定线格式到应用层的映射。
@@ -100,8 +104,8 @@ func TestParsePackageAcceptsEmptyBatch(t *testing.T) {
 // TestApplyPackageWritesAndAdvancesCursor 端到端：包 → 磁盘 → 游标。
 func TestApplyPackageWritesAndAdvancesCursor(t *testing.T) {
 	root, stateDir := newWorkspaceFixture(t)
-	engine := NewEngine(DefaultLimits(), DefaultTransportLimits())
-	ws, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	engine := NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits())
+	ws, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("OpenWorkspace: %v", err)
 	}
@@ -115,9 +119,9 @@ func TestApplyPackageWritesAndAdvancesCursor(t *testing.T) {
 			Status:      "applied",
 			Files: []WireFileEntry{
 				{ChangeID: "c1", ChangeSetID: 3, RelativePath: "src/app.js", ChangeType: "create",
-					BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr("console.log(1)\n")},
+					BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr("console.log(1)\n")},
 				{ChangeID: "c2", ChangeSetID: 3, RelativePath: "src/util/date.js", ChangeType: "create",
-					BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr("export const x = 1\n")},
+					BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr("export const x = 1\n")},
 			},
 		}},
 	}
@@ -136,7 +140,7 @@ func TestApplyPackageWritesAndAdvancesCursor(t *testing.T) {
 	assertFile(t, filepath.Join(root, "src", "util", "date.js"), "export const x = 1\n")
 
 	// 游标必须落盘：重启后不能重放整批历史。
-	reopened, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	reopened, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("重新打开: %v", err)
 	}
@@ -148,8 +152,8 @@ func TestApplyPackageWritesAndAdvancesCursor(t *testing.T) {
 // TestApplyPackageAppliesTailWithoutAdvancingCursor 尾巴行必须写盘但不推进游标。
 func TestApplyPackageAppliesTailWithoutAdvancingCursor(t *testing.T) {
 	root, stateDir := newWorkspaceFixture(t)
-	engine := NewEngine(DefaultLimits(), DefaultTransportLimits())
-	ws, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	engine := NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits())
+	ws, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("OpenWorkspace: %v", err)
 	}
@@ -162,7 +166,7 @@ func TestApplyPackageAppliesTailWithoutAdvancingCursor(t *testing.T) {
 		RawChangedFile: []WireFileEntry{{
 			ChangeID: "c9", ChangeSetID: 4, RelativePath: "README.md", ChangeType: "modify",
 			BeforeExisted: true, AfterExisted: true,
-			BeforeContent: StringPtr("v1\n"), AfterContent: StringPtr("v2\n"),
+			BeforeContent: journal.StringPtr("v1\n"), AfterContent: journal.StringPtr("v2\n"),
 		}},
 	}
 
@@ -179,7 +183,7 @@ func TestApplyPackageAppliesTailWithoutAdvancingCursor(t *testing.T) {
 	assertFile(t, filepath.Join(root, "README.md"), "v2\n")
 
 	// 尾巴续拉点与条目在同一次落盘里提交，重启后必须还在。
-	reopened, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	reopened, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("重新打开: %v", err)
 	}
@@ -194,8 +198,8 @@ func TestApplyPackageAppliesTailWithoutAdvancingCursor(t *testing.T) {
 // 它们下次不会再被服务端返回。这是比"重复交付"严重得多的方向。
 func TestApplyPackageKeepsTailCursorOnFailure(t *testing.T) {
 	root, stateDir := newWorkspaceFixture(t)
-	engine := NewEngine(DefaultLimits(), DefaultTransportLimits())
-	ws, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	engine := NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits())
+	ws, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("OpenWorkspace: %v", err)
 	}
@@ -206,14 +210,14 @@ func TestApplyPackageKeepsTailCursorOnFailure(t *testing.T) {
 		ChangeSetID: 1,
 		Files: []WireFileEntry{{
 			ChangeID: "c1", ChangeSetID: 1, RelativePath: "a.txt", ChangeType: "modify",
-			BeforeExisted: true, BeforeContent: StringPtr("BASE\n"), AfterContent: StringPtr("NEW\n"),
+			BeforeExisted: true, BeforeContent: journal.StringPtr("BASE\n"), AfterContent: journal.StringPtr("NEW\n"),
 		}},
 	}}}
 
 	if _, err := engine.ApplyPackage(ws, pkg, TailCursor{UpdateTime: "2026-11-24T10:00:00"}, nil); err != nil {
 		t.Fatalf("ApplyPackage: %v", err)
 	}
-	reopened, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	reopened, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("重新打开: %v", err)
 	}
@@ -231,8 +235,8 @@ func TestApplyPackageKeepsTailCursorOnFailure(t *testing.T) {
 // 而越界路径正属于这一类。
 func TestApplyPackageRejectsUnsafePath(t *testing.T) {
 	root, stateDir := newWorkspaceFixture(t)
-	engine := NewEngine(DefaultLimits(), DefaultTransportLimits())
-	ws, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	engine := NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits())
+	ws, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("OpenWorkspace: %v", err)
 	}
@@ -242,7 +246,7 @@ func TestApplyPackageRejectsUnsafePath(t *testing.T) {
 			ChangeSetID: 1,
 			Files: []WireFileEntry{{
 				ChangeID: "bad", ChangeSetID: 1, RelativePath: "../../etc/passwd",
-				ChangeType: "create", AfterContent: StringPtr("pwn\n"),
+				ChangeType: "create", AfterContent: journal.StringPtr("pwn\n"),
 			}},
 		}},
 	}
@@ -256,7 +260,7 @@ func TestApplyPackageRejectsUnsafePath(t *testing.T) {
 	if len(outcome.Conflicts) != 1 {
 		t.Fatalf("应有 1 个冲突，实际 %d", len(outcome.Conflicts))
 	}
-	if outcome.Conflicts[0].Reason != ReasonProbeUnknown {
+	if outcome.Conflicts[0].Reason != applier.ReasonProbeUnknown {
 		t.Fatalf("原因应为 probe-unknown，实际 %s", outcome.Conflicts[0].Reason)
 	}
 	if outcome.Cursor != 0 {
@@ -275,7 +279,7 @@ func TestApplyPackageRejectsUnsafePath(t *testing.T) {
 func TestParseChunkFrameUsesSnakeCase(t *testing.T) {
 	payload := `{"workspace_id":"42","batch_id":"cs3-100","seq":1,"total":2,
 		"data":"aGVsbG8=","checksum":"3610a686"}`
-	var frame ChunkFrame
+	var frame transport.ChunkFrame
 	if err := json.Unmarshal([]byte(payload), &frame); err != nil {
 		t.Fatalf("decode: %v", err)
 	}

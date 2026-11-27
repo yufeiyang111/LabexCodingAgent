@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // Sender 是一条能把消息发给云端的连接。
@@ -36,7 +38,7 @@ type Client struct {
 	// 而不是悄悄挑一个目录写进去。
 	Bindings []Binding
 	// Downloader 用于 HTTP 通道；DeviceID 必须由调用方填好。
-	Downloader *Downloader
+	Downloader *transport.Downloader
 	// OnTimings 每页应用完成后调用（FR-P-01），可为 nil。
 	OnTimings func(workspaceID string, timings PhaseTimings, total time.Duration, files int)
 
@@ -61,7 +63,7 @@ type wireBatch struct {
 	nextCursor   WireCursor
 	// reassembler 在收到第一片时才创建：新建一个重组器会分配槽位 map，
 	// 而绝大多数批次根本走不到分片通道。
-	reassembler *Reassembler
+	reassembler *transport.Reassembler
 }
 
 // WireCursor 是服务端信封里的续拉游标（snake_case，见 SyncBatchSender）。
@@ -194,16 +196,16 @@ func (c *Client) takePullDuration(workspaceID string) time.Duration {
 // handleBatch 处理 sync.batch 信封：单帧直接应用，分片等收齐，HTTP 走下载。
 func (c *Client) handleBatch(ctx context.Context, payload json.RawMessage) error {
 	var envelope struct {
-		WorkspaceID  string          `json:"workspace_id"`
-		BatchID      string          `json:"batch_id"`
-		Channel      string          `json:"channel"`
-		PayloadBytes int64           `json:"payload_bytes"`
-		PackageHash  string          `json:"package_hash"`
-		TotalChunks  int             `json:"total_chunks"`
-		HasMore      bool            `json:"has_more"`
-		NextCursor   WireCursor      `json:"next_cursor"`
-		Payload      string          `json:"payload"`
-		Ticket       *DownloadTicket `json:"ticket"`
+		WorkspaceID  string                    `json:"workspace_id"`
+		BatchID      string                    `json:"batch_id"`
+		Channel      string                    `json:"channel"`
+		PayloadBytes int64                     `json:"payload_bytes"`
+		PackageHash  string                    `json:"package_hash"`
+		TotalChunks  int                       `json:"total_chunks"`
+		HasMore      bool                      `json:"has_more"`
+		NextCursor   WireCursor                `json:"next_cursor"`
+		Payload      string                    `json:"payload"`
+		Ticket       *transport.DownloadTicket `json:"ticket"`
 	}
 	if err := json.Unmarshal(payload, &envelope); err != nil {
 		return fmt.Errorf("decode sync.batch: %w", err)
@@ -220,7 +222,7 @@ func (c *Client) handleBatch(ctx context.Context, payload json.RawMessage) error
 		actualHash := payloadSHA256(raw)
 		if envelope.PackageHash != "" && !strings.EqualFold(actualHash, envelope.PackageHash) {
 			return fmt.Errorf("%w: batch %s (expected %s, got %s)",
-				ErrPackageHashMismatch, envelope.BatchID, envelope.PackageHash, actualHash)
+				transport.ErrPackageHashMismatch, envelope.BatchID, envelope.PackageHash, actualHash)
 		}
 		reportHash := envelope.PackageHash
 		if reportHash == "" {
@@ -257,7 +259,7 @@ func (c *Client) handleBatch(ctx context.Context, payload json.RawMessage) error
 
 // handleChunk 收一片。收齐后整包校验 → 应用 → 回报。
 func (c *Client) handleChunk(ctx context.Context, payload json.RawMessage) error {
-	var frame ChunkFrame
+	var frame transport.ChunkFrame
 	if err := json.Unmarshal(payload, &frame); err != nil {
 		return fmt.Errorf("decode sync.batch.chunk: %w", err)
 	}
@@ -270,7 +272,7 @@ func (c *Client) handleChunk(ctx context.Context, payload json.RawMessage) error
 		return c.ackMissing(frame.WorkspaceID, frame.BatchID, allSeqs(frame.Total))
 	}
 	if batch.reassembler == nil {
-		batch.reassembler = NewReassembler(c.Engine.Transport, c.Engine.Limits.MaxBatchBytes)
+		batch.reassembler = transport.NewReassembler(c.Engine.Transport, c.Engine.Limits.MaxBatchBytes)
 	}
 	// Accept 在锁内调用：Reassembler 的槽位 map 不是并发安全的，
 	// 而未来若把消息处理移出读循环（并行处理多条），没有这把锁就会出现
@@ -292,10 +294,10 @@ func (c *Client) handleChunk(ctx context.Context, payload json.RawMessage) error
 			c.mu.Unlock()
 			if ackErr := c.ackMissing(workspaceID, frame.BatchID, allSeqs(totalChunks)); ackErr != nil {
 				return fmt.Errorf("%w: batch %s (expected %s, got %s); ack: %v",
-					ErrPackageHashMismatch, frame.BatchID, packageHash, actualHash, ackErr)
+					transport.ErrPackageHashMismatch, frame.BatchID, packageHash, actualHash, ackErr)
 			}
 			return fmt.Errorf("%w: batch %s (expected %s, got %s)",
-				ErrPackageHashMismatch, frame.BatchID, packageHash, actualHash)
+				transport.ErrPackageHashMismatch, frame.BatchID, packageHash, actualHash)
 		}
 		delete(c.channels, frame.BatchID)
 		c.mu.Unlock()

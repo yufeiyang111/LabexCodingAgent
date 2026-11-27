@@ -10,17 +10,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/journal"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // TestChunkedBatchSendsCompleteBeforeApplied 分片收齐且整包哈希一致时，
 // 必须先发 sync.batch.complete（含 workspace_id/batch_id/package_hash），再写盘与发 sync.applied。
 func TestChunkedBatchSendsCompleteBeforeApplied(t *testing.T) {
-	client, sender, root := newTestClient(t, PolicyStrict)
+	client, sender, root := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
 	payload := packageJSON(t, 2, []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 2, RelativePath: "big.txt", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr(strings.Repeat("x", 500000)),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr(strings.Repeat("x", 500000)),
 	}})
 	expectedHash := payloadSHA256(payload)
 	frames := splitForTest(t, "42", "cs2-5000", payload)
@@ -74,18 +78,18 @@ func TestChunkedBatchSendsCompleteBeforeApplied(t *testing.T) {
 }
 
 // TestChunkedBatchHashMismatchDoesNotSendCompleteAndRequestsAck 整包哈希不符时
-// 必须不发 sync.batch.complete、不写盘、不发 sync.applied，而是回 ack 请求整批重传，并返回 ErrPackageHashMismatch。
+// 必须不发 sync.batch.complete、不写盘、不发 sync.applied，而是回 ack 请求整批重传，并返回 transport.ErrPackageHashMismatch。
 func TestChunkedBatchHashMismatchDoesNotSendCompleteAndRequestsAck(t *testing.T) {
-	client, sender, root := newTestClient(t, PolicyStrict)
+	client, sender, root := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
 	authentic := packageJSON(t, 2, []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 2, RelativePath: "big.txt", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr(strings.Repeat("x", 500000)),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr(strings.Repeat("x", 500000)),
 	}})
 	tampered := packageJSON(t, 2, []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 2, RelativePath: "big.txt", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr(strings.Repeat("y", 500000)),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr(strings.Repeat("y", 500000)),
 	}})
 	expectedHash := payloadSHA256(authentic)
 	tamperedFrames := splitForTest(t, "42", "cs2-5000", tampered)
@@ -109,8 +113,8 @@ func TestChunkedBatchHashMismatchDoesNotSendCompleteAndRequestsAck(t *testing.T)
 		raw, _ := json.Marshal(frame)
 		lastErr = client.HandleMessage(ctx, "sync.batch.chunk", raw)
 	}
-	if !errors.Is(lastErr, ErrPackageHashMismatch) {
-		t.Fatalf("整包哈希不符应返回 ErrPackageHashMismatch，实际 %v", lastErr)
+	if !errors.Is(lastErr, transport.ErrPackageHashMismatch) {
+		t.Fatalf("整包哈希不符应返回 transport.ErrPackageHashMismatch，实际 %v", lastErr)
 	}
 	if count := sender.countOf("sync.batch.complete"); count != 0 {
 		t.Fatalf("哈希不符绝不能发 sync.batch.complete，实际发出 %d 次", count)
@@ -150,12 +154,12 @@ func TestChunkedBatchHashMismatchDoesNotSendCompleteAndRequestsAck(t *testing.T)
 
 // TestSingleFrameBatchCompleteAndHashMismatch 单帧通道同样校验整包哈希且 complete 在 applied 之前。
 func TestSingleFrameBatchCompleteAndHashMismatch(t *testing.T) {
-	client, sender, root := newTestClient(t, PolicyStrict)
+	client, sender, root := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
 	payload := packageJSON(t, 1, []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 1, RelativePath: "a.txt", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr("hello\n"),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr("hello\n"),
 	}})
 	badEnv, _ := json.Marshal(map[string]any{
 		"workspace_id": "42", "batch_id": "cs1-bad", "channel": "wss-single-frame",
@@ -163,8 +167,8 @@ func TestSingleFrameBatchCompleteAndHashMismatch(t *testing.T) {
 		"has_more": false, "next_cursor": map[string]any{"after_change_set_id": 1},
 		"payload": base64.StdEncoding.EncodeToString(payload),
 	})
-	if err := client.HandleMessage(ctx, "sync.batch", badEnv); !errors.Is(err, ErrPackageHashMismatch) {
-		t.Fatalf("单帧哈希不符应返回 ErrPackageHashMismatch，实际 %v", err)
+	if err := client.HandleMessage(ctx, "sync.batch", badEnv); !errors.Is(err, transport.ErrPackageHashMismatch) {
+		t.Fatalf("单帧哈希不符应返回 transport.ErrPackageHashMismatch，实际 %v", err)
 	}
 	if sender.countOf("sync.batch.complete") != 0 || sender.countOf("sync.applied") != 0 {
 		t.Fatalf("哈希不符不应发 complete/applied：%v", sender.types())

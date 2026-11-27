@@ -108,7 +108,7 @@ LabexAgent/
 │       └── styles/                   # 全局主题样式
 ├── deploy/linux/                     # 生产部署（Dockerfile、docker-compose、Caddy）
 ├── deploy/windows/                   # Windows 公网部署脚本
-├── daemon/                           # 桌面端同步常驻程序（Go 1.24，cmd/labex-daemon）
+├── daemon/                           # 桌面端同步常驻程序（Go 1.24：cmd/labex-daemon、internal/{device,sync}、tools/）
 └── scripts/                          # 验收脚本等
 ```
 
@@ -458,7 +458,7 @@ $ labex-daemon unpair
 2. 清除身份：在网页「设备管理」吊销该设备（或本机运行 `labex-daemon unpair`）。
 3. 删除程序与数据目录：Windows 删除 `%LOCALAPPDATA%\Programs\LabexAgent` 与 `%LOCALAPPDATA%\LabexAgent`；Linux 删除 `/usr/local/bin/labex-daemon` 与 `~/.config/labex-agent`（或自定义 `$XDG_CONFIG_HOME/labex-agent`）。
 
-*(开发者自行本地交叉编译：`cd daemon && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>" ./cmd/labex-daemon`，只需编译 `./cmd/labex-daemon`，无需全仓 `go build ./...`)*
+*(开发者自行本地交叉编译：`cd daemon && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>" ./cmd/labex-daemon`；`cmd/` 只包含正式产物入口，内部压测与联调辅助工具位于 `daemon/tools/`)*
 
 ---
 

@@ -10,6 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/journal"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // Workspace 是一个已绑定到本机目录的同步目标。
@@ -20,8 +24,8 @@ import (
 type Workspace struct {
 	ProjectID int
 	Root      string
-	Journal   *Journal
-	Store     *JournalStore
+	Journal   *journal.Journal
+	Store     *journal.JournalStore
 	// Policy 是冲突策略：strict | skip | overwrite（FR-C-02）。
 	Policy string
 }
@@ -58,11 +62,11 @@ type ApplyOutcome struct {
 	// Applied 实际写盘的文件数（合并后）。
 	Applied int
 	// Conflicts 冲突列表。
-	Conflicts []Conflict
+	Conflicts []applier.Conflict
 	// Skipped 跳过列表。
-	Skipped []Skip
+	Skipped []applier.Skip
 	// Failures 写盘失败。
-	Failures []ApplyFailure
+	Failures []applier.ApplyFailure
 	// Cursor 应用后应上报的游标。
 	Cursor int64
 	// ChangeSets 本次应用的 change-set 数量。
@@ -77,16 +81,16 @@ type ApplyOutcome struct {
 
 // Engine 把包应用到 workspace，并负责 journal 持久化。
 type Engine struct {
-	Limits    Limits
-	Transport TransportLimits
+	Limits    applier.Limits
+	Transport transport.TransportLimits
 }
 
 // NewEngine 创建引擎，参数为空时用生产默认值。
-func NewEngine(limits Limits, transport TransportLimits) *Engine {
-	if transport.WSSSingleFrameMaxBytes <= 0 {
-		transport = DefaultTransportLimits()
+func NewEngine(limits applier.Limits, tr transport.TransportLimits) *Engine {
+	if tr.WSSSingleFrameMaxBytes <= 0 {
+		tr = transport.DefaultTransportLimits()
 	}
-	return &Engine{Limits: limits, Transport: transport}
+	return &Engine{Limits: limits, Transport: tr}
 }
 
 // OpenWorkspace 载入（或初始化）一个 workspace 的 journal。
@@ -104,17 +108,17 @@ func (e *Engine) OpenWorkspace(projectID int, root, stateDir, policy string) (*W
 		return nil, fmt.Errorf("workspace root %s is not a directory", absolute)
 	}
 	if policy == "" {
-		policy = PolicyStrict
+		policy = applier.PolicyStrict
 	}
-	store := NewJournalStore(filepath.Join(stateDir, "journal", fmt.Sprintf("%d.jsonl", projectID)))
-	journal, err := store.Load()
+	store := journal.NewJournalStore(filepath.Join(stateDir, "journal", fmt.Sprintf("%d.jsonl", projectID)))
+	loaded, err := store.Load()
 	if err != nil {
 		return nil, err
 	}
 	return &Workspace{
 		ProjectID: projectID,
 		Root:      absolute,
-		Journal:   journal,
+		Journal:   loaded,
 		Store:     store,
 		Policy:    policy,
 	}, nil
@@ -132,15 +136,15 @@ func (e *Engine) OpenWorkspace(projectID int, root, stateDir, policy string) (*W
 // 任一步失败都不推进游标：游标只表示"到这里为止全部完整"。
 // progress 可为 nil；非 nil 时会在处理过程中收到进度事件（可能并发调用）。
 func (e *Engine) ApplyPackage(ws *Workspace, pkg WirePackage, tail TailCursor,
-	progress func(ProgressEvent)) (ApplyOutcome, error) {
+	progress func(applier.ProgressEvent)) (ApplyOutcome, error) {
 	outcome := ApplyOutcome{
 		Cursor:     ws.Journal.Cursor,
 		ChangeSets: len(pkg.RawChangeSets),
 		TailFiles:  len(pkg.RawChangedFile),
 		FileCount:  pkg.FileCount(),
 	}
-	applier := &BatchApplier{
-		Applier:    &Applier{Root: ws.Root, MaxFileBytes: e.Limits.MaxFileBytes},
+	batchApplier := &applier.BatchApplier{
+		Applier:    &applier.Applier{Root: ws.Root, MaxFileBytes: e.Limits.MaxFileBytes},
 		Journal:    ws.Journal,
 		Limits:     e.Limits,
 		Policy:     ws.Policy,
@@ -149,7 +153,7 @@ func (e *Engine) ApplyPackage(ws *Workspace, pkg WirePackage, tail TailCursor,
 
 	sets := pkg.ChangeSets()
 	if len(sets) > 0 {
-		result := applier.Apply(sets)
+		result := batchApplier.Apply(sets)
 		outcome.Applied += result.Applied
 		outcome.Conflicts = append(outcome.Conflicts, result.Conflicts...)
 		outcome.Skipped = append(outcome.Skipped, result.Skipped...)
@@ -162,7 +166,7 @@ func (e *Engine) ApplyPackage(ws *Workspace, pkg WirePackage, tail TailCursor,
 	// change-set 阶段有失败时不再处理尾巴：此时本地状态是"部分应用"，
 	// 尾巴行基于的基态并不成立，继续写只会扩大不一致。
 	if len(outcome.Failures) == 0 && len(pkg.RawChangedFile) > 0 {
-		result := applier.ApplyTail(pkg.TailFiles())
+		result := batchApplier.ApplyTail(pkg.TailFiles())
 		outcome.Applied += result.Applied
 		outcome.Conflicts = append(outcome.Conflicts, result.Conflicts...)
 		outcome.Skipped = append(outcome.Skipped, result.Skipped...)
@@ -193,7 +197,7 @@ func (e *Engine) ApplyPackage(ws *Workspace, pkg WirePackage, tail TailCursor,
 // 先裁剪再落盘：超过上限时丢弃最旧条目只影响最旧的回退能力，
 // 而不裁剪会让 journal 无限增长直到磁盘满——后者会让**下一次**同步也失败。
 func (e *Engine) commit(ws *Workspace) error {
-	limits := e.Limits.normalize()
+	limits := e.Limits.Normalize()
 	ws.Journal.Trim(limits.MaxJournalEntries, limits.MaxJournalBytes)
 	if err := ws.Store.Save(ws.Journal); err != nil {
 		// journal 保存失败必须显式失败（NFR-REL-02）：文件已经写盘，

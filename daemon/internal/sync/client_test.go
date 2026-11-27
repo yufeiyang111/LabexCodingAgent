@@ -11,6 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/journal"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // fakeSender 记录 daemon 发出的消息，并按需注入错误。
@@ -89,7 +93,7 @@ func (f *fakeSender) countOf(messageType string) int {
 func newTestClient(t *testing.T, policy string) (*Client, *fakeSender, string) {
 	t.Helper()
 	root, stateDir := newWorkspaceFixture(t)
-	engine := NewEngine(DefaultLimits(), DefaultTransportLimits())
+	engine := NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits())
 	client := NewClient(engine, stateDir, []Binding{{ProjectID: 42, LocalPath: root, Policy: policy}})
 	sender := &fakeSender{}
 	client.Attach(sender)
@@ -145,7 +149,7 @@ func singleFrameEnvelope(t *testing.T, payload []byte, hasMore bool) json.RawMes
 
 // TestNotifySendsPullWithJournalCursor sync.notify 必须带本地游标发 sync.pull。
 func TestNotifySendsPullWithJournalCursor(t *testing.T) {
-	client, sender, _ := newTestClient(t, PolicyStrict)
+	client, sender, _ := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
 	notify, _ := json.Marshal(map[string]any{"workspace_id": "42", "latest_cursor": 9})
@@ -167,12 +171,12 @@ func TestNotifySendsPullWithJournalCursor(t *testing.T) {
 
 // TestSingleFrameBatchAppliesAndReports 单帧包：写盘 + 回报 applied_cursor。
 func TestSingleFrameBatchAppliesAndReports(t *testing.T) {
-	client, sender, root := newTestClient(t, PolicyStrict)
+	client, sender, root := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
 	files := []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 1, RelativePath: "src/app.js", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr("console.log(1)\n"),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr("console.log(1)\n"),
 	}}
 	if err := client.HandleMessage(ctx, "sync.batch",
 		singleFrameEnvelope(t, packageJSON(t, 1, files), false)); err != nil {
@@ -195,12 +199,12 @@ func TestSingleFrameBatchAppliesAndReports(t *testing.T) {
 // 而云端不会因为"还有没下发的"再发一次通知——大项目的本地目录会永远
 // 停在 50 个 change-set 之前，而网页显示"已同步"。
 func TestHasMoreTriggersFollowUpPull(t *testing.T) {
-	client, sender, _ := newTestClient(t, PolicyStrict)
+	client, sender, _ := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
 	files := []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 1, RelativePath: "a.txt", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr("a\n"),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr("a\n"),
 	}}
 	if err := client.HandleMessage(ctx, "sync.batch",
 		singleFrameEnvelope(t, packageJSON(t, 1, files), true)); err != nil {
@@ -225,12 +229,12 @@ func TestHasMoreTriggersFollowUpPull(t *testing.T) {
 
 // TestChunkedBatchAppliesAfterAllChunks 分片通道：收齐后应用。
 func TestChunkedBatchAppliesAfterAllChunks(t *testing.T) {
-	client, sender, root := newTestClient(t, PolicyStrict)
+	client, sender, root := newTestClient(t, applier.PolicyStrict)
 	ctx := context.Background()
 
 	payload := packageJSON(t, 2, []WireFileEntry{{
 		ChangeID: "c1", ChangeSetID: 2, RelativePath: "big.txt", ChangeType: "create",
-		BeforeExisted: false, AfterExisted: true, AfterContent: StringPtr(strings.Repeat("x", 500000)),
+		BeforeExisted: false, AfterExisted: true, AfterContent: journal.StringPtr(strings.Repeat("x", 500000)),
 	}})
 	frames := splitForTest(t, "42", "cs2-5000", payload)
 
@@ -268,8 +272,8 @@ func TestChunkedBatchAppliesAfterAllChunks(t *testing.T) {
 
 // TestChunkWithoutEnvelopeRequestsResend 提前到达的分片要 ack 缺片，而不是静默丢弃。
 func TestChunkWithoutEnvelopeRequestsResend(t *testing.T) {
-	client, sender, _ := newTestClient(t, PolicyStrict)
-	frame := ChunkFrame{WorkspaceID: "42", BatchID: "unknown", Seq: 0, Total: 3,
+	client, sender, _ := newTestClient(t, applier.PolicyStrict)
+	frame := transport.ChunkFrame{WorkspaceID: "42", BatchID: "unknown", Seq: 0, Total: 3,
 		Data: base64.StdEncoding.EncodeToString([]byte("x")), Checksum: "00000000"}
 	raw, _ := json.Marshal(frame)
 
@@ -292,7 +296,7 @@ func TestChunkWithoutEnvelopeRequestsResend(t *testing.T) {
 // total 相同、内容来自两轮，最后整包哈希失败——错误指向"内容被改过"，
 // 而真正的原因是上一次连接残留的缓冲。
 func TestDetachDropsInFlightBatches(t *testing.T) {
-	client, _, _ := newTestClient(t, PolicyStrict)
+	client, _, _ := newTestClient(t, applier.PolicyStrict)
 	head, _ := json.Marshal(map[string]any{
 		"workspace_id": "42", "batch_id": "cs9-1", "channel": "wss-chunked",
 		"payload_bytes": 10, "total_chunks": 2,
@@ -317,7 +321,7 @@ func TestDetachDropsInFlightBatches(t *testing.T) {
 
 // TestUnboundWorkspaceIsRejected 未绑定的 workspace 必须显式失败。
 func TestUnboundWorkspaceIsRejected(t *testing.T) {
-	client, _, _ := newTestClient(t, PolicyStrict)
+	client, _, _ := newTestClient(t, applier.PolicyStrict)
 	notify, _ := json.Marshal(map[string]any{"workspace_id": "777"})
 	err := client.HandleMessage(context.Background(), "sync.notify", notify)
 	if err == nil {
@@ -330,7 +334,7 @@ func TestUnboundWorkspaceIsRejected(t *testing.T) {
 
 // TestSendFailureIsReported 连接不可用时回报必须失败，而不是静默丢弃。
 func TestSendFailureIsReported(t *testing.T) {
-	client, sender, _ := newTestClient(t, PolicyStrict)
+	client, sender, _ := newTestClient(t, applier.PolicyStrict)
 	sender.err = errors.New("connection reset")
 	notify, _ := json.Marshal(map[string]any{"workspace_id": "42"})
 	if err := client.HandleMessage(context.Background(), "sync.notify", notify); err == nil {

@@ -9,6 +9,8 @@ package sync
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
 )
 
 // WirePackage 是一次 sync.batch 的完整内容。
@@ -64,14 +66,14 @@ func ParsePackage(payload []byte) (WirePackage, error) {
 }
 
 // ChangeSets 把线格式转成应用层的 change-set 列表。
-func (p WirePackage) ChangeSets() []ChangeSet {
-	sets := make([]ChangeSet, 0, len(p.RawChangeSets))
+func (p WirePackage) ChangeSets() []applier.ChangeSet {
+	sets := make([]applier.ChangeSet, 0, len(p.RawChangeSets))
 	for _, wire := range p.RawChangeSets {
-		files := make([]ChangeFile, 0, len(wire.Files))
+		files := make([]applier.ChangeFile, 0, len(wire.Files))
 		for _, entry := range wire.Files {
 			files = append(files, entry.toChangeFile())
 		}
-		sets = append(sets, ChangeSet{ChangeSetID: wire.ChangeSetID, Files: files})
+		sets = append(sets, applier.ChangeSet{ChangeSetID: wire.ChangeSetID, Files: files})
 	}
 	return sets
 }
@@ -81,16 +83,16 @@ func (p WirePackage) ChangeSets() []ChangeSet {
 // 它们不是新的 change-set：对应的集合早已应用，游标不动。
 // 但内容与状态可能要更新（文件被追加、被 undo/apply/reject 改了状态），
 // 所以必须单独走一次应用（见 ApplyTail）。
-func (p WirePackage) TailFiles() []ChangeFile {
-	files := make([]ChangeFile, 0, len(p.RawChangedFile))
+func (p WirePackage) TailFiles() []applier.ChangeFile {
+	files := make([]applier.ChangeFile, 0, len(p.RawChangedFile))
 	for _, entry := range p.RawChangedFile {
 		files = append(files, entry.toChangeFile())
 	}
 	return files
 }
 
-func (e WireFileEntry) toChangeFile() ChangeFile {
-	return ChangeFile{
+func (e WireFileEntry) toChangeFile() applier.ChangeFile {
+	return applier.ChangeFile{
 		ChangeID:        e.ChangeID,
 		ChangeSetID:     e.ChangeSetID,
 		Path:            e.RelativePath,

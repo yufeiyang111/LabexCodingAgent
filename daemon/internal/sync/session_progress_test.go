@@ -6,6 +6,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/journal"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // TestApplyPackageProgressReachesTotal 进度必须能走到 total。
@@ -14,8 +18,8 @@ import (
 // 落在空目录的批次会永远停在 13%，而实际上它早就做完了。
 func TestApplyPackageProgressReachesTotal(t *testing.T) {
 	root, stateDir := newWorkspaceFixture(t)
-	engine := NewEngine(DefaultLimits(), DefaultTransportLimits())
-	ws, err := engine.OpenWorkspace(42, root, stateDir, PolicyStrict)
+	engine := NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits())
+	ws, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
 	if err != nil {
 		t.Fatalf("OpenWorkspace: %v", err)
 	}
@@ -25,22 +29,22 @@ func TestApplyPackageProgressReachesTotal(t *testing.T) {
 	ws.Journal.Cursor = 1
 	pkg := WirePackage{WorkspaceID: "42", RawChangeSets: []WireChangeSet{
 		{ChangeSetID: 1, Files: []WireFileEntry{{
-			ChangeID: "c0", ChangeSetID: 1, RelativePath: "old.txt", ChangeType: "create", AfterContent: StringPtr("x"),
+			ChangeID: "c0", ChangeSetID: 1, RelativePath: "old.txt", ChangeType: "create", AfterContent: journal.StringPtr("x"),
 		}}},
 		{ChangeSetID: 2, Files: []WireFileEntry{
-			{ChangeID: "c1", ChangeSetID: 2, RelativePath: "a.txt", ChangeType: "create", AfterContent: StringPtr("a\n")},
+			{ChangeID: "c1", ChangeSetID: 2, RelativePath: "a.txt", ChangeType: "create", AfterContent: journal.StringPtr("a\n")},
 			{ChangeID: "c2", ChangeSetID: 2, RelativePath: "gone.txt", ChangeType: "delete"},
 			{ChangeID: "c3", ChangeSetID: 2, RelativePath: "same.txt", ChangeType: "modify",
-				BeforeExisted: true, AfterContent: StringPtr("SAME\n")},
-			{ChangeID: "c4", ChangeSetID: 2, RelativePath: "b.txt", ChangeType: "create", AfterContent: StringPtr("v1\n")},
+				BeforeExisted: true, AfterContent: journal.StringPtr("SAME\n")},
+			{ChangeID: "c4", ChangeSetID: 2, RelativePath: "b.txt", ChangeType: "create", AfterContent: journal.StringPtr("v1\n")},
 			{ChangeID: "c5", ChangeSetID: 2, RelativePath: "b.txt", ChangeType: "modify",
-				BeforeExisted: true, AfterContent: StringPtr("v2\n")},
+				BeforeExisted: true, AfterContent: journal.StringPtr("v2\n")},
 		}},
 	}}
 
 	var mu sync.Mutex
-	var events []ProgressEvent
-	outcome, err := engine.ApplyPackage(ws, pkg, TailCursor{}, func(ev ProgressEvent) {
+	var events []applier.ProgressEvent
+	outcome, err := engine.ApplyPackage(ws, pkg, TailCursor{}, func(ev applier.ProgressEvent) {
 		mu.Lock()
 		events = append(events, ev)
 		mu.Unlock()
