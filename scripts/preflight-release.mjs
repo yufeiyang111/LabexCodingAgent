@@ -15,6 +15,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
+import { checkMigrationsDirectory } from './migration-naming.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -98,14 +99,7 @@ const gates = [
   {
     id: 'migrations',
     name: '迁移脚本命名合规（upgrade-YYYYMMDD.sql）',
-    custom: () => {
-      const dir = resolve(root, 'deploy/linux/migrations')
-      if (!existsSync(dir)) return { ok: false, detail: '未找到 deploy/linux/migrations' }
-      const files = readdirSync(dir).filter(f => f.endsWith('.sql'))
-      const bad = files.filter(f => !/^upgrade-\d{8}\.sql$/.test(f))
-      if (bad.length) return { ok: false, detail: `命名不合规（应为 upgrade-YYYYMMDD.sql）: ${bad.join(', ')}` }
-      return { ok: true, detail: `${files.length} 个迁移脚本: ${files.join(', ') || '(空)'}` }
-    }
+    custom: () => checkMigrationsDirectory(resolve(root, 'deploy/linux/migrations'))
   },
   {
     id: 'frontend-undef',

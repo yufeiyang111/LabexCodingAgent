@@ -90,7 +90,7 @@ node scripts/verify-seed-version.mjs   # 教程种子：正文标记版本 ≡ �
 * **通过标准**：标记版本与全部版本守卫一致，守卫行数等于 upsert 块数 × 5。
 * **为什么需要**：守卫写成旧版本时，库中该版本的行会被判定为「保留」而永远不升级，
   新内容静默不生效 —— 部署一切正常、页面上却还是旧文案（历史上真实发生过）。
-* **迁移脚本命名**：必须为 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，流水线自动收集全部此类文件。
+* **迁移脚本命名**：所有新迁移必须严格为 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，流水线自动收集全部此类文件（仅既有 `upgrade-20261201-desktop-sync.sql` 为 `preflight-release.mjs` 放行的唯一历史兼容例外，保留文件名以维持台账标识；未来新迁移不得带后缀）。
 
 ---
 
@@ -99,7 +99,7 @@ node scripts/verify-seed-version.mjs   # 教程种子：正文标记版本 ≡ �
 **核心铁律**：生产环境严禁直接全量导入/覆盖 `schema.sql`，必须保持**“完全幂等（Idempotent）”**——即便脚本在生产数据库重复执行 10 次，也绝不会报错、绝不中断流水线、绝不破坏已有数据。
 
 ### 1. 增量脚本存放与命名
-* 路径：`deploy/linux/migrations/upgrade-YYYYMMDD.sql`（如 `deploy/linux/migrations/upgrade-20260908.sql`）。
+* 路径：`deploy/linux/migrations/upgrade-YYYYMMDD.sql`（如 `deploy/linux/migrations/upgrade-20260908.sql`）。`preflight-release.mjs` 仅对既有 `upgrade-20261201-desktop-sync.sql` 保留唯一历史兼容例外以维持 `t_schema_migration` 台账标识，所有新增迁移仍须严格匹配 `^upgrade-\d{8}\.sql$`。
 * **自动收集**：流水线打包整个 `migrations/` 目录随发布上传，服务器端 `apply-migrations.sh`
   按文件名（含日期）升序执行 —— **新增迁移只需放文件，无需改流水线**。
   历史缺陷：流水线曾写死复制单个 `upgrade-20260908.sql`，之后新增的迁移根本不会被部署。

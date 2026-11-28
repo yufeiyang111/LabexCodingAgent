@@ -232,7 +232,7 @@ CREATE DATABASE labex_agent CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 本地开发默认 `spring.sql.init.mode: always`，启动时自动执行 `schema.sql` / `data.sql`（表名沿用历史 `t_` 前缀，约 40 张表）。
 
-生产 profile 明确设置 `spring.sql.init.mode: never`，启动期加性迁移器也不会加载；生产结构变更只能新增 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，由发布流水线的 `apply-migrations.sh` 按台账执行。
+生产 profile 明确设置 `spring.sql.init.mode: never`，启动期加性迁移器也不会加载；生产结构变更只能新增严格匹配 `deploy/linux/migrations/upgrade-YYYYMMDD.sql` 的脚本（既有 `upgrade-20261201-desktop-sync.sql` 为 `preflight-release.mjs` 放行的唯一历史兼容例外，不得再新增带后缀迁移），由发布流水线的 `apply-migrations.sh` 按台账执行。
 
 > 注意：生产新库必须先显式初始化基线，再启动应用；不要依赖应用启动自动建表。
 
