@@ -70,6 +70,80 @@ jobs:
           sha256sum -c *.sha256
           ls -lh
 
+      # 在上传 Release 资产前对 Linux ARM64 产物做执行级 smoke：
+      # 1. 注册仅面向 arm64 平台的 QEMU user-mode binfmt_misc 仿真；
+      # 2. 复核要执行的二进制就是本 job 产出的 daemon/dist/labex-daemon-linux-arm64
+      #    （ELF64 AArch64 头 + 与 .sha256 一致的哈希），不重新编译；
+      # 3. 在隔离的 arm64 Alpine 用户态容器中通过临时 HOME/XDG 目录运行 --version，
+      #    覆盖无网络、无凭据库（Secret Service / keyring）依赖的最小启动路径。
+      #
+      # 边界说明：QEMU user-mode smoke 仅证明编译产物可在 AArch64 指令集与 Linux 用户态正常拉起
+      # 并打印注入版本号，不能替代原生 ARM64 主机验证、真实文件系统锁、systemd 服务或完整同步 E2E。
+      # 若后续集成 Linux keyring（NFR-SEC-04），`status` 在无 Secret Service 的极简容器里按设计应失败，
+      # 因此本 smoke 仅走无 keyring 依赖的 `--version` 路径，也不为测试引入 keyring 降级逻辑。
+      - name: Set up QEMU for Linux ARM64
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Smoke Test Linux ARM64 Artifact
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$RELEASE_VERSION" ]; then
+            echo "::error::RELEASE_VERSION 为空，无法校验 ARM64 产物注入版本号。"
+            exit 1
+          fi
+
+          ARM64_BIN="${GITHUB_WORKSPACE}/daemon/dist/labex-daemon-linux-arm64"
+          ARM64_SHA="${GITHUB_WORKSPACE}/daemon/dist/labex-daemon-linux-arm64.sha256"
+          test -x "$ARM64_BIN"
+          test -f "$ARM64_SHA"
+
+          # 宿主机先确认产物架构为 ELF64 AArch64，并复核将要上传的 artifact SHA-256。
+          file "$ARM64_BIN"
+          elf_header="$(LC_ALL=C readelf -h "$ARM64_BIN")"
+          printf '%s\n' "$elf_header"
+          printf '%s\n' "$elf_header" | grep -Eq '^[[:space:]]*Class:[[:space:]]*ELF64$'
+          printf '%s\n' "$elf_header" | grep -Eq '^[[:space:]]*Machine:[[:space:]]*AArch64$'
+          (cd "${GITHUB_WORKSPACE}/daemon/dist" && sha256sum -c labex-daemon-linux-arm64.sha256)
+
+          # 只读挂载同一产物目录到 arm64 Linux 容器，并使用容器内临时 HOME/XDG 目录，
+          # 确保既不重新编译也不读取 runner 上任何用户凭据或配置。
+          docker run --rm -i --network none --platform linux/arm64 \
+            -e RELEASE_VERSION \
+            -v "${GITHUB_WORKSPACE}/daemon/dist:/dist:ro" \
+            alpine:3.24 sh -eu -s <<'EOF'
+          arch="$(uname -m)"
+          if [ "$arch" != "aarch64" ]; then
+            echo "::error::容器用户态架构不是 aarch64，实际为: $arch" >&2
+            exit 1
+          fi
+
+          cd /dist
+          sha256sum -c labex-daemon-linux-arm64.sha256
+
+          SMOKE_HOME="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_HOME"' EXIT
+          export HOME="$SMOKE_HOME"
+          export XDG_CONFIG_HOME="$SMOKE_HOME/xdg-config"
+          export XDG_DATA_HOME="$SMOKE_HOME/xdg-data"
+          export XDG_STATE_HOME="$SMOKE_HOME/xdg-state"
+          export XDG_CACHE_HOME="$SMOKE_HOME/xdg-cache"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
+
+          # cmd/labex-daemon --version 固定输出 "labex-daemon <RELEASE_VERSION>"。
+          expected="labex-daemon ${RELEASE_VERSION}"
+          actual="$(/dist/labex-daemon-linux-arm64 --version)"
+          printf '%s\n' "$actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::ARM64 --version 输出不匹配: got [$actual], want [$expected]" >&2
+            exit 1
+          fi
+          EOF
+
       - name: Publish GitHub Release Assets
         uses: softprops/action-gh-release@v2
         with:
