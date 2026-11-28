@@ -54,6 +54,7 @@ func TestVersionInjectionConsistentAcrossCLIAndCloudHandshake(t *testing.T) {
 	tempCfg := t.TempDir()
 	t.Setenv("LOCALAPPDATA", tempCfg)
 	t.Setenv("XDG_CONFIG_HOME", tempCfg)
+	store, _ := useTestKeyringStore(t)
 
 	out, err := captureStdout(t, func() error { return runStatus(nil) })
 	if err != nil {
@@ -112,7 +113,6 @@ func TestVersionInjectionConsistentAcrossCLIAndCloudHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pair: %v", err)
 	}
-	store := &device.CredentialStore{}
 	if err := store.Save(creds); err != nil {
 		t.Fatalf("save credentials: %v", err)
 	}
@@ -120,8 +120,14 @@ func TestVersionInjectionConsistentAcrossCLIAndCloudHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runStatus paired: %v", err)
 	}
-	if !strings.Contains(pairedOut, "版本：v1.2.3-test") || !strings.Contains(pairedOut, filepath.Join(tempCfg, "LabexAgent", "device.json")) && !strings.Contains(pairedOut, "device.json") {
+	if !strings.Contains(pairedOut, "版本：v1.2.3-test") || !strings.Contains(pairedOut, "状态：已配对") || !strings.Contains(pairedOut, "凭据存储：") {
 		t.Fatalf("paired status output unexpected:\n%s", pairedOut)
+	}
+	if strings.Contains(pairedOut, "tok-1") || strings.Contains(pairedOut, "device.json") {
+		t.Fatalf("paired status leaked token or legacy file path:\n%s", pairedOut)
+	}
+	if _, statErr := os.Stat(filepath.Join(tempCfg, "LabexAgent", "device.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("device.json must not be created: %v", statErr)
 	}
 
 	ch, err := device.NewChannel(device.ChannelConfig{

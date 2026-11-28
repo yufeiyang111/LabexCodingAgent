@@ -96,7 +96,12 @@ func usage() {
 `)
 }
 
-// runPair 用配对码注册本机并落盘凭据。
+// openCredentialStore 是本机凭据存储的唯一入口；测试可替换为注入替身后端的 Store。
+var openCredentialStore = func() *device.CredentialStore {
+	return &device.CredentialStore{}
+}
+
+// runPair 用配对码注册本机并将凭据写入操作系统凭据库。
 func runPair(args []string) error {
 	flags := flag.NewFlagSet("pair", flag.ContinueOnError)
 	server := flags.String("server", "", "云端根地址，例如 https://labex.example.com")
@@ -108,19 +113,16 @@ func runPair(args []string) error {
 		return errors.New("--server 与 --code 都是必需的")
 	}
 
+	store := openCredentialStore()
 	client := &device.PairingClient{BaseURL: *server}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	credentials, err := client.Pair(ctx, *code)
+	credentials, err := client.PairAndStore(ctx, *code, store)
 	if err != nil {
 		return err
 	}
-	store := &device.CredentialStore{Path: device.DefaultCredentialPath()}
-	if err := store.Save(credentials); err != nil {
-		return err
-	}
-	fmt.Printf("配对成功。\n  设备 ID：%s\n  凭据：%s\n", credentials.DeviceID, store.Path)
+	fmt.Printf("配对成功。\n  设备 ID：%s\n  凭据存储：%s\n", credentials.DeviceID, store.Location())
 	fmt.Println("下一步：打开网页「设备管理」点击「确认添加」，然后运行 labex-daemon run")
 	return nil
 }
@@ -140,7 +142,7 @@ func runDaemonWithContext(parentCtx context.Context, args []string) error {
 		return err
 	}
 
-	store := &device.CredentialStore{}
+	store := openCredentialStore()
 	credentials, err := store.Load()
 	if err != nil {
 		if errors.Is(err, device.ErrNoCredentials) {
@@ -231,7 +233,7 @@ func runDaemonWithContext(parentCtx context.Context, args []string) error {
 	// 吊销与协议不兼容是"需要用户动作"的终态，不能静默退出。
 	if errors.Is(runErr, device.ErrDeviceRevoked) {
 		if err := store.Clear(); err != nil {
-			fmt.Fprintln(os.Stderr, "清除本地凭据失败："+err.Error())
+			return fmt.Errorf("设备已被吊销，但清除本地凭据失败：%w。请检查系统凭据库，并在凭据管理器中手动删除该设备条目", err)
 		}
 		return errors.New("设备已被吊销，本地凭据已清除。请重新配对")
 	}
@@ -244,8 +246,8 @@ func runDaemonWithContext(parentCtx context.Context, args []string) error {
 // runStatus 显示版本与本机状态，不需要网络。
 func runStatus(args []string) error {
 	fmt.Printf("版本：%s\n", device.EffectiveDaemonVersion())
-	store := &device.CredentialStore{Path: device.DefaultCredentialPath()}
-	fmt.Printf("凭据文件：%s\n", store.Path)
+	store := openCredentialStore()
+	fmt.Printf("凭据存储：%s\n", store.Location())
 	credentials, err := store.Load()
 	if err != nil {
 		if errors.Is(err, device.ErrNoCredentials) {
@@ -277,11 +279,11 @@ func runStatus(args []string) error {
 // 不调用服务端：吊销是"这台设备不能再连"，而解绑本机只是"我不再连了"。
 // 混在一起会让"临时换机"也必须去网页吊销一次。
 func runUnpair(args []string) error {
-	store := &device.CredentialStore{}
+	store := openCredentialStore()
 	if err := store.Clear(); err != nil {
 		return err
 	}
-	fmt.Println("本地凭据已删除。服务端仍保留该设备记录，如需禁止其接入请在网页吊销。")
+	fmt.Printf("本地凭据已从 %s 删除。服务端仍保留该设备记录，如需禁止其接入请在网页吊销。\n", store.Location())
 	return nil
 }
 

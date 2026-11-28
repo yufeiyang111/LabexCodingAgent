@@ -28,9 +28,9 @@ type Binding struct {
 	DeviceName string `json:"deviceName,omitempty"`
 }
 
-// DefaultConfigPath 返回配置文件的默认位置（与凭据同目录）。
+// DefaultConfigPath 返回配置文件的默认位置（与旧版状态文件同目录）。
 func DefaultConfigPath() string {
-	return filepath.Join(filepath.Dir(DefaultCredentialPath()), "config.json")
+	return filepath.Join(DefaultStateDir(), "config.json")
 }
 
 // LoadConfig 读取配置；文件不存在时返回带默认值的空配置。

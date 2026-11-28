@@ -403,13 +403,13 @@ $ labex-daemon --version
 labex-daemon v1.0.9
 ```
 
-- **`pair`**：使用网页「设备管理」生成的一次性 8 位配对码注册本机并落盘设备凭据（随后需到网页点击「确认添加」）。
+- **`pair`**：使用网页「设备管理」生成的一次性 8 位配对码注册本机并写入系统凭据库（注册前会先校验系统凭据库可用性；Linux 需运行 D-Bus 与已解锁的 Secret Service，随后需到网页点击「确认添加」）。
 
 ```text
 $ labex-daemon pair --server https://labex.example.com --code ABCD-1234
 配对成功。
   设备 ID：7b9c3b8e-4d1a-4c32-9a11-2a8e15c4f102
-  凭据：C:\Users\alice\AppData\Local\LabexAgent\device.json
+  凭据存储：Windows 凭据管理器 (LabexAgent:device-credentials)
 下一步：打开网页「设备管理」点击「确认添加」，然后运行 labex-daemon run
 ```
 
@@ -422,12 +422,12 @@ $ labex-daemon run --bind 42=D:\work\my-project
 [21:15:18] SYNC_TIMINGS workspace=42 files=12 pulling_ms=18 verifying_ms=2 applying_ms=6 journal_ms=1 total_ms=27
 ```
 
-- **`status`**：离线查看本机版本号、凭据与配置文件位置、配对状态和目录绑定列表（不需要联网）。
+- **`status`**：离线查看本机版本号、凭据存储位置与配置文件路径、配对状态和目录绑定列表（不需要联网；系统凭据库不可用时将明确报错而非显示未配对）。
 
 ```text
 $ labex-daemon status
 版本：v1.0.9
-凭据文件：C:\Users\alice\AppData\Local\LabexAgent\device.json
+凭据存储：Windows 凭据管理器 (LabexAgent:device-credentials)
 状态：已配对
   设备 ID：7b9c3b8e-4d1a-4c32-9a11-2a8e15c4f102
   云端：https://labex.example.com
@@ -438,24 +438,28 @@ $ labex-daemon status
     project 42 → D:\work\my-project
 ```
 
-- **`unpair`**：仅删除本机凭据文件（`device.json`），不会调用服务端接口；如需彻底禁止该设备连接，请在网页「设备管理」中点击「吊销」。
+- **`unpair`**：删除系统凭据库中的本机凭据条目（若磁盘存在旧版遗留 `device.json` 也会一并删除），不会调用服务端接口；如需彻底禁止该设备连接，请在网页「设备管理」中点击「吊销」。
 
 ```text
 $ labex-daemon unpair
-本地凭据已删除。服务端仍保留该设备记录，如需禁止其接入请在网页吊销。
+本地凭据已从 Windows 凭据管理器 (LabexAgent:device-credentials) 删除。服务端仍保留该设备记录，如需禁止其接入请在网页吊销。
 ```
 
 ### 7.5 凭据与配置存储位置及卸载清理
 
 | 项目 | Windows | Linux |
 |---|---|---|
-| 设备凭据（`deviceId`、`refreshToken`、`serverUrl`） | `%LOCALAPPDATA%\LabexAgent\device.json` | `$XDG_CONFIG_HOME/labex-agent/device.json`（默认 `~/.config/labex-agent/device.json`） |
+| 设备凭据（`deviceId`、`refreshToken`、`serverUrl`） | **Windows 凭据管理器**（通用凭据 `LabexAgent:device-credentials`） | **Linux Secret Service**（`org.freedesktop.secrets`，默认/login 集合，`service=LabexAgent`、`username=device-credentials`） |
 | 目录绑定与配置 | `%LOCALAPPDATA%\LabexAgent\config.json` | `$XDG_CONFIG_HOME/labex-agent/config.json`（默认 `~/.config/labex-agent/config.json`） |
 | 同步日志与下载缓存根目录 | `%LOCALAPPDATA%\LabexAgent\`（含 `sync-journal-*` 等状态文件） | `$XDG_CONFIG_HOME/labex-agent/`（默认 `~/.config/labex-agent/`） |
 
+> **Linux Secret Service 强制要求与旧版 `device.json` 迁移**：
+> - `session_ticket` 仅存内存；设备长期凭据仅存系统凭据库。Linux 无头或 `systemd --user` 会话必须具备可用的 D-Bus 会话总线与已解锁的 Secret Service（如 `gnome-keyring` + `dbus-user-session`）；不可用时 daemon 会**失败关闭**并提示安装/启动密钥环，绝不回退或新建明文文件。
+> - 从旧版升级且磁盘仍存在旧 `device.json` 时：系统凭据库可用时会自动将其写入系统凭据库并回读验证后删除旧文件；若系统凭据库不可用，daemon 会拒绝使用旧文件联网并保留旧文件等待密钥环恢复后重试迁移。
+
 **完全卸载步骤**：
 1. 停止运行中的程序：Windows 删除计划任务 `schtasks /Delete /TN "LabexAgentDaemon" /F`（并结束前台窗口）；Linux 执行 `systemctl --user disable --now labex-daemon` 并删除 `~/.config/systemd/user/labex-daemon.service`。
-2. 清除身份：在网页「设备管理」吊销该设备（或本机运行 `labex-daemon unpair`）。
+2. 清除身份：在网页「设备管理」吊销该设备，并在本机运行 `labex-daemon unpair` 从系统凭据库移除条目（如需手工确认：Windows 可在「控制面板 → 凭据管理器」删除 `LabexAgent:device-credentials`，Linux 可用密钥环工具或 `secret-tool clear service LabexAgent username device-credentials`）。
 3. 删除程序与数据目录：Windows 删除 `%LOCALAPPDATA%\Programs\LabexAgent` 与 `%LOCALAPPDATA%\LabexAgent`；Linux 删除 `/usr/local/bin/labex-daemon` 与 `~/.config/labex-agent`（或自定义 `$XDG_CONFIG_HOME/labex-agent`）。
 
 *(开发者自行本地交叉编译：`cd daemon && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>" ./cmd/labex-daemon`；`cmd/` 只包含正式产物入口，内部压测与联调辅助工具位于 `daemon/tools/`)*

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -184,7 +183,7 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 
 // daemonStateDir 是 journal 与下载缓存的根目录。
 func daemonStateDir() (string, error) {
-	base := filepath.Dir(device.DefaultCredentialPath())
+	base := device.DefaultStateDir()
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return "", fmt.Errorf("create state dir: %w", err)
 	}

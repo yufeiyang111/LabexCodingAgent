@@ -64,10 +64,8 @@ func (c *PairingClient) client() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
-// Pair 用配对码注册本机，返回可直接落盘的凭据。
-//
-// 配对码里的连字符与空格会被去掉：用户抄码时常带上它们在界面上看到的
-// "ABCD-1234" 分隔符，不接受它只会让用户反复输错。
+// Pair 用配对码注册本机，返回凭据；调用方负责安全持久化。
+// 配对码里的连字符与空格会被去掉，以兼容网页显示格式 ABCD-1234。
 func (c *PairingClient) Pair(ctx context.Context, pairCode string) (Credentials, error) {
 	normalized := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(pairCode))
 	if len(normalized) != 8 {
@@ -135,6 +133,32 @@ func (c *PairingClient) Pair(ctx context.Context, pairCode string) (Credentials,
 		ServerURL:    c.BaseURL,
 		DeviceName:   hostname,
 	}, nil
+}
+
+// PairAndStore serializes local pairing with credential migration, verifies the
+// keyring before registration, then persists and verifies the returned secret.
+func (c *PairingClient) PairAndStore(ctx context.Context, pairCode string, store *CredentialStore) (Credentials, error) {
+	credentialStoreMu.Lock()
+	defer credentialStoreMu.Unlock()
+	lock, err := store.acquireLock()
+	if err != nil {
+		return Credentials{}, err
+	}
+	defer lock.Unlock()
+	if err := store.preflightLocked(); err != nil {
+		return Credentials{}, store.unavailableWithLegacy(err)
+	}
+	credentials, err := c.Pair(ctx, pairCode)
+	if err != nil {
+		return Credentials{}, err
+	}
+	if err := store.saveVerifiedLocked(credentials); err != nil {
+		return Credentials{}, err
+	}
+	if err := store.removeLegacyLocked(); err != nil {
+		return Credentials{}, err
+	}
+	return credentials, nil
 }
 
 func hostnameOrEmpty() (string, error) {

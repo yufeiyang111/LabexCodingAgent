@@ -89,7 +89,7 @@ func TestRunDaemonRefusesSecondProcessOnSameDirectoryWithExplicitError(t *testin
 		t.Fatal(err)
 	}
 
-	store := &device.CredentialStore{Path: device.DefaultCredentialPath()}
+	store, _ := useTestKeyringStore(t)
 	if err := store.Save(device.Credentials{
 		DeviceID:     "dev-cli-lock-1",
 		RefreshToken: "tok-1",
@@ -98,7 +98,10 @@ func TestRunDaemonRefusesSecondProcessOnSameDirectoryWithExplicitError(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stateDir := filepath.Dir(store.Path)
+	stateDir := device.DefaultStateDir()
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestHelperHoldCliLock")
 	cmd.Env = append(os.Environ(),

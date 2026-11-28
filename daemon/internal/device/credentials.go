@@ -1,8 +1,7 @@
 // Package device 管理 daemon 与云端之间的设备身份与长连接。
 //
 // 与 internal/sync 的分工：sync 决定"拿到变更后怎么落盘"，device 决定
-// "怎么证明自己是谁、怎么保持在线、怎么被通知"。两者不互相引用——
-// 连接层不解析业务消息，同步层不知道连接长什么样。
+// "怎么证明自己是谁、怎么保持在线、怎么被通知"。两者不互相引用。
 package device
 
 import (
@@ -15,118 +14,324 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/dirlock"
 )
 
 // Credentials 是配对成功后持久化的设备身份。
-//
-// RefreshToken 是**唯一能用它换 session ticket 的东西**，只存在本机。
-// 按需求 NFR-SEC-04 它应当存进系统凭据库（Windows Credential Manager /
-// libsecret）；当前实现存文件 + 0700 权限，理由是：先让链路跑通，
-// 而凭据库访问需要平台特定代码（syscall + 各平台 API），属于可独立替换的
-// 一层。这个取舍写在 S4 报告的局限里，不隐藏。
+// RefreshToken 是唯一能换取 session ticket 的凭据，只保存在系统凭据库。
 type Credentials struct {
 	DeviceID     string `json:"deviceId"`
 	RefreshToken string `json:"refreshToken"`
 	ServerURL    string `json:"serverUrl"`
-	// DeviceName 是本机自报的名字，用于设备列表中区分多台机器。
-	DeviceName string `json:"deviceName"`
+	DeviceName   string `json:"deviceName"`
 }
 
-// ErrNoCredentials 表示本机还没有配对过。
-var ErrNoCredentials = errors.New("device not paired: no credentials on disk")
+// String 与 GoString 避免格式化 credentials 时暴露 refresh token。
+func (c Credentials) String() string {
+	return fmt.Sprintf("Credentials{DeviceID:%q, RefreshToken:[REDACTED], ServerURL:%q, DeviceName:%q}", c.DeviceID, c.ServerURL, c.DeviceName)
+}
 
-// CredentialStore 读写本机设备凭据。
+func (c Credentials) GoString() string { return c.String() }
+
+var (
+	ErrNoCredentials              = errors.New("device not paired: no credentials in system credential store")
+	ErrCredentialStoreUnavailable = errors.New("system credential store unavailable")
+	ErrSecretNotFound             = errors.New("credential not found in OS keyring")
+	errCredentialTooBig           = errors.New("credentials exceed OS keyring size limit (2560 bytes)")
+)
+
+const (
+	// DefaultCredentialService 是系统凭据库中的服务名。
+	DefaultCredentialService = "LabexAgent"
+	// DefaultCredentialAccount 是设备凭据条目的账户名。
+	DefaultCredentialAccount = "device-credentials"
+	credentialProbeAccount   = "device-store-probe-v1"
+	maxCredentialBlobBytes   = 2560
+)
+
+// SecretBackend 读写 Windows Credential Manager 或 Linux Secret Service。
+// Get 和 Delete 在条目不存在时返回 ErrSecretNotFound；不支持文件回退。
+type SecretBackend interface {
+	Get(service, account string) (string, error)
+	Set(service, account, secret string) error
+	Delete(service, account string) error
+	Probe(service, account string) error
+	Location(service, account string) string
+}
+
+// CredentialStore 是设备凭据的唯一持久化所有者。
+// LegacyPath 只用于一次性迁移/清理旧 device.json；新凭据永不写文件。
 type CredentialStore struct {
-	// Path 是凭据文件路径；为空时用 DefaultCredentialPath()。
-	Path string
+	Backend    SecretBackend
+	Service    string
+	Account    string
+	LegacyPath string
+	removeFile func(string) error
 }
 
-// DefaultCredentialPath 返回平台默认位置。
-//
-// Windows 用 %LOCALAPPDATA%，其它平台用 $XDG_CONFIG_HOME 或 ~/.config。
-// 放 LOCALAPPDATA 而不是随程序目录走：程序可能装在 Program Files（只读），
-// 而凭据必须可写。
-func DefaultCredentialPath() string {
+var credentialStoreMu sync.Mutex
+
+// DefaultStateDir 返回 config、journal 与历史 device.json 的状态目录。
+func DefaultStateDir() string {
 	if local := os.Getenv("LOCALAPPDATA"); local != "" {
-		return filepath.Join(local, "LabexAgent", "device.json")
+		return filepath.Join(local, "LabexAgent")
 	}
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "labex-agent", "device.json")
+		return filepath.Join(xdg, "labex-agent")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join(".", ".labex-agent-device.json")
+		return filepath.Join(".", ".labex-agent")
 	}
-	return filepath.Join(home, ".config", "labex-agent", "device.json")
+	return filepath.Join(home, ".config", "labex-agent")
 }
 
-// Load 读取凭据。文件不存在返回 ErrNoCredentials。
+// DefaultCredentialPath 返回仅供迁移的历史明文 device.json 路径。
+func DefaultCredentialPath() string { return filepath.Join(DefaultStateDir(), "device.json") }
+
+// Load 从系统凭据库读取凭据；不存在时安全迁移历史明文文件。
 func (s *CredentialStore) Load() (Credentials, error) {
-	path := s.path()
-	content, err := os.ReadFile(path)
+	credentialStoreMu.Lock()
+	defer credentialStoreMu.Unlock()
+	lock, err := s.acquireLock()
+	if err != nil {
+		return Credentials{}, err
+	}
+	defer lock.Unlock()
+	return s.loadLocked()
+}
+
+func (s *CredentialStore) loadLocked() (Credentials, error) {
+	if err := s.preflightLocked(); err != nil {
+		return Credentials{}, s.unavailableWithLegacy(err)
+	}
+	value, err := s.backend().Get(s.service(), s.account())
+	if err == nil {
+		credentials, err := parseCredentials([]byte(value), "system credential store")
+		if err != nil {
+			return Credentials{}, err
+		}
+		if _, err := os.Stat(s.legacyPath()); err == nil {
+			// Re-write and verify before removing a legacy plaintext file,
+			// including cleanup retries after an earlier deletion failure.
+			if err := s.saveVerifiedLocked(credentials); err != nil {
+				return Credentials{}, err
+			}
+			if err := s.removeLegacyLocked(); err != nil {
+				return Credentials{}, err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Credentials{}, fmt.Errorf("inspect legacy credentials %s: %w", s.legacyPath(), err)
+		}
+		return credentials, nil
+	}
+	if !errors.Is(err, ErrSecretNotFound) {
+		return Credentials{}, s.unavailableWithLegacy(err)
+	}
+
+	// A keyring miss is the only condition that permits reading the legacy file.
+	content, err := os.ReadFile(s.legacyPath())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Credentials{}, ErrNoCredentials
 		}
-		return Credentials{}, fmt.Errorf("read credentials %s: %w", path, err)
+		return Credentials{}, fmt.Errorf("read legacy plaintext credentials %s: %w", s.legacyPath(), err)
 	}
-	var credentials Credentials
-	if err := json.Unmarshal(stripBOM(content), &credentials); err != nil {
-		return Credentials{}, fmt.Errorf("parse credentials %s: %w", path, err)
+	credentials, err := parseCredentials(stripBOM(content), s.legacyPath())
+	if err != nil {
+		return Credentials{}, err
 	}
-	if credentials.DeviceID == "" || credentials.RefreshToken == "" {
-		return Credentials{}, fmt.Errorf("credentials %s is incomplete", path)
+	if err := s.saveVerifiedLocked(credentials); err != nil {
+		return Credentials{}, fmt.Errorf("migrate legacy plaintext credentials; file retained at %s: %w", s.legacyPath(), err)
+	}
+	if err := s.removeLegacyLocked(); err != nil {
+		return Credentials{}, err
 	}
 	return credentials, nil
 }
 
-// Save 原子写入凭据。
-//
-// 先写同目录临时文件再 rename：写到一半断电会留下半个 JSON，
-// 而下次启动读到半个 JSON 的后果是"设备需要重新配对"——用户会以为绑定丢了。
+// Save 将凭据写入系统凭据库、回读验证后清除历史明文文件。
 func (s *CredentialStore) Save(credentials Credentials) error {
-	path := s.path()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create credential dir: %w", err)
+	credentialStoreMu.Lock()
+	defer credentialStoreMu.Unlock()
+	lock, err := s.acquireLock()
+	if err != nil {
+		return err
 	}
-	content, err := json.MarshalIndent(credentials, "", "  ")
+	defer lock.Unlock()
+	if err := s.preflightLocked(); err != nil {
+		return s.unavailableWithLegacy(err)
+	}
+	if err := s.saveVerifiedLocked(credentials); err != nil {
+		return err
+	}
+	return s.removeLegacyLocked()
+}
+
+func (s *CredentialStore) saveVerifiedLocked(credentials Credentials) error {
+	if credentials.DeviceID == "" || credentials.RefreshToken == "" {
+		return errors.New("credentials are incomplete")
+	}
+	encoded, err := json.Marshal(credentials)
 	if err != nil {
 		return fmt.Errorf("encode credentials: %w", err)
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".device-*.tmp")
+	if err := s.backend().Set(s.service(), s.account(), string(encoded)); err != nil {
+		return s.unavailableWithLegacy(err)
+	}
+	readback, err := s.backend().Get(s.service(), s.account())
 	if err != nil {
-		return fmt.Errorf("create temp credentials: %w", err)
+		return fmt.Errorf("verify system credential store write: %w", s.unavailableWithLegacy(err))
 	}
-	tempName := temp.Name()
-	cleanup := func() {
-		temp.Close()
-		os.Remove(tempName)
-	}
-	if _, err := temp.Write(content); err != nil {
-		cleanup()
-		return fmt.Errorf("write temp credentials: %w", err)
-	}
-	if err := temp.Chmod(0o600); err != nil {
-		cleanup()
-		return fmt.Errorf("chmod temp credentials: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		os.Remove(tempName)
-		return fmt.Errorf("close temp credentials: %w", err)
-	}
-	if err := os.Rename(tempName, path); err != nil {
-		os.Remove(tempName)
-		return fmt.Errorf("rename credentials: %w", err)
+	if readback != string(encoded) {
+		_ = s.backend().Delete(s.service(), s.account())
+		return errors.New("verify system credential store write: read-back mismatch")
 	}
 	return nil
 }
 
-// stripBOM 去掉 UTF-8 BOM。
-//
-// 这不是"防御性编程"：配置文件有两个来源——daemon 自己写（无 BOM），
-// 以及用户/SRE 用编辑器或 PowerShell 手工改（Windows 上常见带 BOM）。
-// encoding/json 遇到 BOM 会报 "invalid character 'ï' looking for beginning of value"，
-// 而用户看到的是"凭据文件损坏"——一个纯格式问题被报成数据丢失。
+// Preflight 检查 keyring 可用性，不创建任何 keyring 条目。
+func (s *CredentialStore) Preflight() error {
+	credentialStoreMu.Lock()
+	defer credentialStoreMu.Unlock()
+	lock, err := s.acquireLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if err := s.preflightLocked(); err != nil {
+		return s.unavailableWithLegacy(err)
+	}
+	return nil
+}
+
+func (s *CredentialStore) preflightLocked() error {
+	return s.backend().Probe(s.service(), credentialProbeAccount)
+}
+
+func credentialProbeResult(err error) error {
+	if err == nil || errors.Is(err, ErrSecretNotFound) {
+		return nil
+	}
+	return err
+}
+
+// Exists 报告是否已配对；keyring 不可用时返回错误，不会假报未配对。
+func (s *CredentialStore) Exists() (bool, error) {
+	_, err := s.Load()
+	if errors.Is(err, ErrNoCredentials) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Clear 删除系统凭据与任何残留的旧明文文件。
+func (s *CredentialStore) Clear() error {
+	credentialStoreMu.Lock()
+	defer credentialStoreMu.Unlock()
+	lock, err := s.acquireLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if err := s.preflightLocked(); err != nil {
+		return s.unavailableWithLegacy(err)
+	}
+	if err := s.backend().Delete(s.service(), s.account()); err != nil && !errors.Is(err, ErrSecretNotFound) {
+		return s.unavailableWithLegacy(err)
+	}
+	return s.removeLegacyLocked()
+}
+
+// Location 描述系统凭据库位置，不包含秘密值。
+func (s *CredentialStore) Location() string {
+	return s.backend().Location(s.service(), s.account())
+}
+
+// String and GoString report the store location without formatting backend fields.
+func (s *CredentialStore) String() string {
+	return fmt.Sprintf("CredentialStore{Location:%q, LegacyPath:%q}", s.Location(), s.legacyPath())
+}
+
+func (s *CredentialStore) GoString() string { return s.String() }
+
+// LegacyFilePath 返回仅用于迁移的旧凭据文件路径。
+func (s *CredentialStore) LegacyFilePath() string { return s.legacyPath() }
+
+func (s *CredentialStore) service() string {
+	if s.Service != "" {
+		return s.Service
+	}
+	return DefaultCredentialService
+}
+
+func (s *CredentialStore) account() string {
+	if s.Account != "" {
+		return s.Account
+	}
+	return DefaultCredentialAccount
+}
+
+func (s *CredentialStore) backend() SecretBackend {
+	if s.Backend != nil {
+		return s.Backend
+	}
+	return osSecretBackend{}
+}
+
+func (s *CredentialStore) legacyPath() string {
+	if s.LegacyPath != "" {
+		return s.LegacyPath
+	}
+	return DefaultCredentialPath()
+}
+
+func (s *CredentialStore) removeLegacyLocked() error {
+	remove := s.removeFile
+	if remove == nil {
+		remove = os.Remove
+	}
+	if err := remove(s.legacyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("system credential is stored, but legacy plaintext file remains at %s; remove it: %w", s.legacyPath(), err)
+	}
+	return nil
+}
+
+func (s *CredentialStore) acquireLock() (*dirlock.Lock, error) {
+	stateDir, err := filepath.Abs(filepath.Dir(s.legacyPath()))
+	if err != nil {
+		return nil, fmt.Errorf("resolve credential state directory: %w", err)
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create credential state directory: %w", err)
+	}
+	lockTarget := filepath.Join(stateDir, ".credential-store-lock-target")
+	lockID := s.service() + "\x00" + s.account()
+	return dirlock.Acquire(stateDir, lockID, lockTarget)
+}
+
+func (s *CredentialStore) unavailableWithLegacy(cause error) error {
+	_, statErr := os.Stat(s.legacyPath())
+	return wrapUnavailableError(s.legacyPath(), statErr == nil, cause)
+}
+
+func parseCredentials(content []byte, source string) (Credentials, error) {
+	var credentials Credentials
+	if err := json.Unmarshal(content, &credentials); err != nil {
+		return Credentials{}, fmt.Errorf("parse credentials from %s: %w", source, err)
+	}
+	if credentials.DeviceID == "" || credentials.RefreshToken == "" {
+		return Credentials{}, fmt.Errorf("credentials from %s are incomplete", source)
+	}
+	return credentials, nil
+}
+
+// stripBOM 兼容 Windows 编辑器写入历史 device.json 时添加的 UTF-8 BOM。
 func stripBOM(content []byte) []byte {
 	if len(content) >= 3 && content[0] == 0xEF && content[1] == 0xBB && content[2] == 0xBF {
 		return content[3:]
@@ -134,34 +339,7 @@ func stripBOM(content []byte) []byte {
 	return content
 }
 
-// Clear 删除本机凭据。设备被吊销或用户主动解绑时调用。
-func (s *CredentialStore) Clear() error {
-	err := os.Remove(s.path())
-	if err == nil || errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return fmt.Errorf("clear credentials: %w", err)
-}
-
-// Exists 判断本机是否已配对。
-func (s *CredentialStore) Exists() bool {
-	_, err := os.Stat(s.path())
-	return err == nil
-}
-
-func (s *CredentialStore) path() string {
-	if s.Path != "" {
-		return s.Path
-	}
-	return DefaultCredentialPath()
-}
-
-// machineFingerprint 生成本机公钥指纹。
-//
-// 这里不是真的公钥：v1 不上传设备公钥，也没有对每条消息签名（见设计局限）。
-// 该字段目前的实际作用是"同一台机器重复配对时，服务端能看出是同一台"。
-// 取值是主机名 + 平台 + 一个随机后缀的组合摘要——**故意不用硬件序列号**：
-// 那类标识跨重装稳定，等于一个不可撤销的设备追踪符。
+// machineFingerprint 生成带随机后缀的设备指纹，不使用稳定硬件序列号。
 func machineFingerprint(hostname, goos, goarch string) (string, error) {
 	suffix := make([]byte, 8)
 	if _, err := rand.Read(suffix); err != nil {
@@ -172,17 +350,14 @@ func machineFingerprint(hostname, goos, goarch string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// protocolVersion 是本 daemon 实现的协议版本，必须与云端 protocol-min/max 相交。
 const protocolVersion = 1
 
-// DaemonVersion 由入口 main 根据 -ldflags "-X main.version=..." 写入，
-// 用于注册与 WSS auth.hello 自报；未注入时通过 EffectiveDaemonVersion() 返回 "dev"。
+// DaemonVersion 由入口 main 根据 ldflags 写入。
 var DaemonVersion string
 
-// EffectiveDaemonVersion 返回用于 CLI 输出与云端上报的版本号。
 func EffectiveDaemonVersion() string {
-	if v := strings.TrimSpace(DaemonVersion); v != "" {
-		return v
+	if version := strings.TrimSpace(DaemonVersion); version != "" {
+		return version
 	}
 	return "dev"
 }
