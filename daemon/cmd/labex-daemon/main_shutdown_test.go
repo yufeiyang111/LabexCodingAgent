@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -77,7 +77,7 @@ func TestRunDaemonGracefulShutdownReleasesDirectoryLock(t *testing.T) {
 	srv, pingSeen, wsClosed := newCliShutdownTestServer(t)
 
 	deviceID := "dev-cli-shutdown-1"
-	store := &device.CredentialStore{Path: device.DefaultCredentialPath()}
+	store, _ := useTestKeyringStore(t)
 	if err := store.Save(device.Credentials{
 		DeviceID:     deviceID,
 		RefreshToken: "tok-shutdown",
@@ -86,7 +86,15 @@ func TestRunDaemonGracefulShutdownReleasesDirectoryLock(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stateDir := filepath.Dir(store.Path)
+	t.Cleanup(func() {
+		if err := store.Clear(); err != nil {
+			t.Errorf("clear temporary test keyring entry: %v", err)
+		}
+	})
+	stateDir := device.DefaultStateDir()
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

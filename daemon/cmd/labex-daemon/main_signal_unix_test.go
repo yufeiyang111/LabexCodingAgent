@@ -30,6 +30,9 @@ func TestHelperRunDaemonForSignal(t *testing.T) {
 }
 
 func TestRunDaemonUnixSignalsGracefulShutdownReleasesLock(t *testing.T) {
+	if os.Getenv("LABEX_AGENT_TEST_SYSTEM_CREDENTIAL_STORE") != "1" {
+		t.Skip("set LABEX_AGENT_TEST_SYSTEM_CREDENTIAL_STORE=1 inside an isolated unlocked Secret Service session")
+	}
 	signals := []syscall.Signal{syscall.SIGTERM, syscall.SIGINT}
 	for _, sig := range signals {
 		t.Run(sig.String(), func(t *testing.T) {
@@ -42,7 +45,7 @@ func TestRunDaemonUnixSignalsGracefulShutdownReleasesLock(t *testing.T) {
 
 			srv, pingSeen, wsClosed := newCliShutdownTestServer(t)
 			deviceID := "dev-sig-" + strings.ToLower(sig.String())
-			store := &device.CredentialStore{Path: device.DefaultCredentialPath()}
+			store := &device.CredentialStore{}
 			if err := store.Save(device.Credentials{
 				DeviceID:     deviceID,
 				RefreshToken: "tok-sig",
@@ -51,7 +54,15 @@ func TestRunDaemonUnixSignalsGracefulShutdownReleasesLock(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			stateDir := filepath.Dir(store.Path)
+			t.Cleanup(func() {
+				if err := store.Clear(); err != nil {
+					t.Errorf("clear temporary OS keyring entry: %v", err)
+				}
+			})
+			stateDir := device.DefaultStateDir()
+			if err := os.MkdirAll(stateDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 
 			cmd := exec.Command(os.Args[0], "-test.run=TestHelperRunDaemonForSignal")
 			cmd.Env = append(os.Environ(),
