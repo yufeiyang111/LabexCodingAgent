@@ -48,14 +48,19 @@ func TestProgressIsThrottledAndComplete(t *testing.T) {
 			applying++
 		}
 	}
-	// 限流的判据是速率，不是绝对条数：300 个文件在快盘上不到 250ms 写完，
-	// 在开了实时防护的机器上要 2–3 秒。两种情况下都不得超过 4 条/秒。
+	// 扣除终帧（设计上不受限流，必发 1 条）后核算写盘期节流速率：
+	// 在 Linux/快盘上 300 个小文件可在 <250ms 内写完，此时只发出 1 条终帧；
+	// 无论盘速快慢，扣除唯一终帧后的节流发送速率都不得超过 FR-P-02 的 4 条/秒。
 	if applying == 0 {
 		t.Fatalf("写盘阶段应有进度消息，实际 %v", phases)
 	}
-	rate := float64(applying) / batchElapsed.Seconds()
-	if rate > 4.5 {
-		t.Fatalf("写盘阶段 %d 条 / %.2fs = %.1f 条/秒，超过 FR-P-02 的 4 条/秒", applying, batchElapsed.Seconds(), rate)
+	elapsedSec := batchElapsed.Seconds()
+	if elapsedSec <= 0 {
+		elapsedSec = 1e-6
+	}
+	throttledRate := float64(applying-1) / elapsedSec
+	if applying > 1 && throttledRate > 4.2 {
+		t.Fatalf("写盘阶段节流消息 (%d-1) 条 / %.3fs = %.1f 条/秒，超过 FR-P-02 的 4 条/秒", applying, elapsedSec, throttledRate)
 	}
 	if applying >= 300 {
 		t.Fatalf("300 文件产生了 %d 条进度，限流没有生效", applying)
