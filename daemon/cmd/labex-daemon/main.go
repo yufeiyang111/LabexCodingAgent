@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	stdsync "sync"
 	"syscall"
 	"time"
 
@@ -126,6 +127,10 @@ func runPair(args []string) error {
 
 // runDaemon 建立连接并保持，直到收到中断信号或被吊销。
 func runDaemon(args []string) error {
+	return runDaemonWithContext(context.Background(), args)
+}
+
+func runDaemonWithContext(parentCtx context.Context, args []string) error {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	server := flags.String("server", "", "覆盖配置里的云端地址")
 	verbose := flags.Bool("verbose", false, "打印每条收到的消息类型")
@@ -179,6 +184,14 @@ func runDaemon(args []string) error {
 			sync.TimingsLine(workspaceID, files, timings, total))
 	}
 
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := signal.NotifyContext(parentCtx,
+		os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	var reconcileWg stdsync.WaitGroup
 	var channel *device.Channel
 	channel, err = device.NewChannel(device.ChannelConfig{
 		ServerURL:   serverURL,
@@ -187,7 +200,11 @@ func runDaemon(args []string) error {
 			fmt.Printf("[%s] %s %s\n", time.Now().Format("15:04:05"), state, detail)
 			if state == device.StateConnected && len(bindings) > 0 && channel != nil {
 				pendingCount, pendingWS := channel.PendingWorkspaces()
-				go reconcilePending(syncClient, bindings, pendingCount, pendingWS)
+				reconcileWg.Add(1)
+				go func() {
+					defer reconcileWg.Done()
+					reconcilePending(ctx, syncClient, bindings, pendingCount, pendingWS)
+				}()
 			}
 		},
 		OnMessage: func(messageType string, payload json.RawMessage) {
@@ -202,15 +219,14 @@ func runDaemon(args []string) error {
 	}
 	channel.WithSyncRunner(&syncRunner{client: syncClient})
 
-	ctx, cancel := signal.NotifyContext(context.Background(),
-		os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-
 	fmt.Printf("连接 %s（设备 %s）…\n", serverURL, credentials.DeviceID)
 	if len(bindings) == 0 {
 		fmt.Println("提示：尚未绑定本地目录，收到同步通知时会被拒绝。用 --bind 42=D:\\work\\proj 绑定。")
 	}
 	runErr := channel.Run(ctx)
+	// 先中止并等待兜底对账协程收尾，再执行 defer dirLocks.Unlock()，避免锁释放后仍在写盘。
+	cancel()
+	reconcileWg.Wait()
 
 	// 吊销与协议不兼容是"需要用户动作"的终态，不能静默退出。
 	if errors.Is(runErr, device.ErrDeviceRevoked) {

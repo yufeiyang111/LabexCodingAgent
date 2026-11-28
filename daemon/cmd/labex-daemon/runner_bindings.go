@@ -137,33 +137,48 @@ func parseBinding(value string) (int, string, error) {
 
 // reconcilePending 仅针对服务端 hello_ack 声明的待办项目兜底对账。
 // 关闭 L2 且无手动排队时 pending_counts=0，不再无差别重拉已被取消的自动变更。
-func reconcilePending(client *sync.Client, bindings []sync.Binding, pendingCount int, pendingWorkspaceIDs []string) {
+func reconcilePending(ctx context.Context, client *sync.Client, bindings []sync.Binding, pendingCount int, pendingWorkspaceIDs []string) {
 	if pendingCount <= 0 && len(pendingWorkspaceIDs) == 0 {
 		return
 	}
 	// 让服务端 flush() 发来的带 trigger 通知优先抵达，避免主动兜底掩盖手动/自动标记。
-	time.Sleep(250 * time.Millisecond)
+	if !sleepWithContext(ctx, 250*time.Millisecond) {
+		return
+	}
 
 	allowed := make(map[string]struct{}, len(pendingWorkspaceIDs))
 	for _, wsID := range pendingWorkspaceIDs {
 		allowed[wsID] = struct{}{}
 	}
-	ctx := context.Background()
 	step := 0
 	for _, binding := range bindings {
+		if ctx.Err() != nil {
+			return
+		}
 		wsID := fmt.Sprint(binding.ProjectID)
 		if len(allowed) > 0 {
 			if _, ok := allowed[wsID]; !ok {
 				continue
 			}
 		}
-		if step > 0 {
-			time.Sleep(500 * time.Millisecond)
+		if step > 0 && !sleepWithContext(ctx, 500*time.Millisecond) {
+			return
 		}
 		step++
-		if err := client.Pull(ctx, wsID); err != nil {
+		if err := client.Pull(ctx, wsID); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "[sync] workspace %d 拉取失败：%v\n", binding.ProjectID, err)
 		}
+	}
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

@@ -10,8 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +53,8 @@ type Channel struct {
 	sessionTicket       string
 	pendingCounts       int
 	pendingWorkspaceIDs []string
+	// beforeInstallConn 仅供包内确定性并发测试在 Dial 成功到安装 c.conn 之间注入同步点。
+	beforeInstallConn func()
 }
 
 // NewChannel 创建连接对象。不发起连接——连接由 Run 负责。
@@ -86,14 +86,11 @@ func (c *Channel) Stop() {
 		c.mu.Lock()
 		c.stopped = true
 		conn := c.conn
+		c.conn = nil
+		c.sessionTicket = ""
 		c.mu.Unlock()
 		close(c.stopCh)
-		if conn != nil {
-			_ = conn.WriteControl(websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseNormalClosure, "client stopping"),
-				time.Now().Add(time.Second))
-			_ = conn.Close()
-		}
+		closeWebSocketConn(conn)
 	})
 }
 
@@ -139,9 +136,18 @@ func (c *Channel) Send(messageType string, payload any) error {
 //   - ErrDeviceRevoked / ErrProtocolOutOfRange：**不应重连**，需要用户动作；
 //   - 其它：Run 内部已经做了退避重连，只有"需要用户干预"的情况才会返回。
 func (c *Channel) Run(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c.isStopped() || ctx.Err() != nil {
+		return nil
+	}
+	stopWatch := c.watchContext(ctx)
+	defer stopWatch()
+
 	backoff := c.config.ReconnectMin
 	for {
-		if c.isStopped() {
+		if c.isStopped() || ctx.Err() != nil {
 			return nil
 		}
 		err := c.connectOnce(ctx)
@@ -171,31 +177,25 @@ func (c *Channel) Run(ctx context.Context) error {
 
 // connectOnce 完成一次"连接 + 握手 + 心跳 + 读循环"，直到断开。
 func (c *Channel) connectOnce(ctx context.Context) error {
-	url := websocketURL(c.config.ServerURL)
-	dialer := websocket.Dialer{
-		HandshakeTimeout: c.config.HandshakeTimeout,
-		// 不做 Origin 校验：daemon 不是浏览器，服务端也不校验它
-		// （凭据在 auth.hello 里交换）。
-	}
-	conn, response, err := dialer.DialContext(ctx, url, http.Header{})
+	conn, err := c.dialConn(ctx, websocketURL(c.config.ServerURL))
 	if err != nil {
-		if response != nil {
-			return fmt.Errorf("ws dial %s: http %d", url, response.StatusCode)
-		}
-		return fmt.Errorf("ws dial %s: %w", url, err)
+		return err
 	}
 	defer conn.Close()
 
-	c.mu.Lock()
-	c.conn = conn
-	c.sessionTicket = ""
-	c.pendingCounts = 0
-	c.pendingWorkspaceIDs = nil
-	c.mu.Unlock()
+	if c.beforeInstallConn != nil {
+		c.beforeInstallConn()
+	}
+
+	if err := c.installConn(ctx, conn); err != nil {
+		return err
+	}
 	defer func() {
 		c.mu.Lock()
-		c.conn = nil
-		c.sessionTicket = ""
+		if c.conn == conn {
+			c.conn = nil
+			c.sessionTicket = ""
+		}
 		c.mu.Unlock()
 	}()
 
@@ -209,102 +209,16 @@ func (c *Channel) connectOnce(ctx context.Context) error {
 
 	// 心跳与读循环并发：读循环阻塞在 ReadMessage 上，心跳必须自己发。
 	heartbeatDone := make(chan struct{})
-	go c.heartbeatLoop(conn, heartbeatDone)
+	heartbeatExited := make(chan struct{})
+	go func() {
+		defer close(heartbeatExited)
+		c.heartbeatLoop(conn, heartbeatDone)
+	}()
 
 	readErr := c.readLoop(conn)
 	close(heartbeatDone)
+	<-heartbeatExited
 	return readErr
-}
-
-// handshake 发 auth.hello 并等 hello_ack。
-func (c *Channel) handshake(conn *websocket.Conn) error {
-	hello := map[string]any{
-		"id":   newMessageID(),
-		"type": "auth.hello",
-		"ts":   time.Now().UnixMilli(),
-		"payload": map[string]any{
-			"device_id":        c.config.Credentials.DeviceID,
-			"refresh_token":    c.config.Credentials.RefreshToken,
-			"protocol_version": protocolVersion,
-			"os":               runtimeGOOS(),
-			"hostname":         c.config.Credentials.DeviceName,
-			"daemon_version":   EffectiveDaemonVersion(),
-			"capabilities":     []string{"sync"},
-			"client_time":      time.Now().UnixMilli(),
-		},
-	}
-	if err := c.writeJSON(conn, hello); err != nil {
-		return fmt.Errorf("send auth.hello: %w", err)
-	}
-
-	deadline := time.Now().Add(c.config.HandshakeTimeout)
-	_ = conn.SetReadDeadline(deadline)
-	defer conn.SetReadDeadline(time.Time{})
-
-	for {
-		_, raw, err := conn.ReadMessage()
-		if err != nil {
-			// 握手期内服务端可能先发 auth.error 再关闭；关闭码能告诉我们原因。
-			return classifyClose(err)
-		}
-		var envelope struct {
-			Type    string          `json:"type"`
-			Payload json.RawMessage `json:"payload"`
-		}
-		if err := json.Unmarshal(raw, &envelope); err != nil {
-			continue
-		}
-		switch envelope.Type {
-		case "auth.hello_ack":
-			return c.applyHelloAck(envelope.Payload)
-		case "auth.error":
-			var authErr struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			}
-			_ = json.Unmarshal(envelope.Payload, &authErr)
-			return errorForAuthCode(authErr.Code, authErr.Message)
-		default:
-			// 握手期间收到其它类型：忽略，继续等 ack。
-			continue
-		}
-	}
-}
-
-// applyHelloAck 记录 session ticket 并按需调整心跳间隔。
-func (c *Channel) applyHelloAck(payload json.RawMessage) error {
-	var ack struct {
-		SessionTicket       string   `json:"session_ticket"`
-		SessionTTLMS        int64    `json:"session_ttl_ms"`
-		HeartbeatMS         int64    `json:"heartbeat_interval_ms"`
-		PendingCounts       int      `json:"pending_counts"`
-		PendingWorkspaceIDs []string `json:"pending_workspace_ids"`
-	}
-	if err := json.Unmarshal(payload, &ack); err != nil {
-		return fmt.Errorf("decode hello_ack: %w", err)
-	}
-	if ack.SessionTicket == "" {
-		return errors.New("hello_ack without session_ticket")
-	}
-	c.mu.Lock()
-	c.sessionTicket = ack.SessionTicket
-	c.pendingCounts = ack.PendingCounts
-	c.pendingWorkspaceIDs = append([]string(nil), ack.PendingWorkspaceIDs...)
-	c.mu.Unlock()
-
-	// 心跳间隔取"服务端要求"与"客户端请求"中较小的那个。
-	//
-	// 服务端下发的是"你至少要这么久发一次，否则我判你离线"；
-	// 但客户端可能想发得更勤（穿 NAT 保活、弱网探测）。更勤地发
-	// 永远不会违反服务端的要求，只会多几个字节；而直接采用服务端的值
-	// 会让"我想 500ms 一次"这类请求完全失效。
-	if ack.HeartbeatMS > 0 {
-		serverInterval := time.Duration(ack.HeartbeatMS) * time.Millisecond
-		if serverInterval < c.config.HeartbeatInterval {
-			c.config.HeartbeatInterval = serverInterval
-		}
-	}
-	return nil
 }
 
 // readLoop 读到断开为止，把业务消息交给回调。
@@ -349,8 +263,10 @@ func (c *Channel) heartbeatLoop(conn *websocket.Conn, done <-chan struct{}) {
 			}
 			if err := c.writeJSON(conn, ping); err != nil {
 				// 写失败说明连接已坏。关闭它让 readLoop 立刻返回，
-				// 而不是等下一次读超时。
-				_ = conn.Close()
+				// 而不是等下一次读超时；若已主动停止则不打断 Stop 发送关闭帧。
+				if !c.isStopped() {
+					_ = conn.Close()
+				}
 				return
 			}
 		}
@@ -361,7 +277,7 @@ func (c *Channel) writeJSON(conn *websocket.Conn, value any) error {
 	// gorilla/websocket 的写操作不是并发安全的；心跳与业务消息可能同时写。
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conn == nil {
+	if c.stopped || c.conn == nil || c.conn != conn {
 		return errors.New("connection closed")
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
