@@ -20,13 +20,28 @@ export function classifyMigrationFilename(filename) {
   if (typeof filename !== 'string') {
     return { valid: false, kind: 'invalid' }
   }
-  if (STANDARD_MIGRATION_PATTERN.test(filename)) {
+  if (STANDARD_MIGRATION_PATTERN.test(filename) && hasValidCalendarDate(filename)) {
     return { valid: true, kind: 'standard' }
   }
   if (LEGACY_MIGRATION_EXCEPTION_SET.has(filename)) {
     return { valid: true, kind: 'legacy-exception' }
   }
   return { valid: false, kind: 'invalid' }
+}
+
+function hasValidCalendarDate(filename) {
+  const match = /^upgrade-(\d{4})(\d{2})(\d{2})\.sql$/.exec(filename)
+  if (!match) return false
+
+  const [, yearText, monthText, dayText] = match
+  const year = Number(yearText)
+  const month = Number(monthText)
+  const day = Number(dayText)
+  if (year === 0 || month < 1 || month > 12) return false
+
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return day >= 1 && day <= daysInMonth[month - 1]
 }
 
 export function validateMigrationFilenames(filenames) {

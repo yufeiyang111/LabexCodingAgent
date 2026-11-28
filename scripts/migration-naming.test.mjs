@@ -30,7 +30,9 @@ test('标准迁移命名 upgrade-YYYYMMDD.sql 通过', () => {
   for (const name of [
     'upgrade-20260908.sql',
     'upgrade-20261029.sql',
-    'upgrade-20261128.sql'
+    'upgrade-20261128.sql',
+    'upgrade-20240229.sql',
+    'upgrade-20000229.sql'
   ]) {
     assert.deepEqual(classifyMigrationFilename(name), {
       valid: true,
@@ -71,6 +73,9 @@ test('精确历史兼容例外 upgrade-20261201-desktop-sync.sql 通过并显式
 test('其他带后缀迁移名与错误日期格式一律失败', () => {
   const invalidNames = [
     'upgrade-20261128-sync-auto-tier.sql',
+    'upgrade-20261301.sql',
+    'upgrade-20261131.sql',
+    'upgrade-20230229.sql',
     'upgrade-20261201-desktop-sync-v2.sql',
     'upgrade-20261202-desktop-sync.sql',
     'upgrade-20261201-extra.sql',
