@@ -172,6 +172,27 @@ func TestMigrateLegacyDeleteFailureExposesErrorAndCompletesOnRetry(t *testing.T)
 	}
 }
 
+func TestClearPreservesKeyringEntryWhenLegacyPlaintextRemovalFails(t *testing.T) {
+	backend := newFakeSecretBackend()
+	store, legacyPath := newTestStore(t, backend)
+	credentials := Credentials{DeviceID: "dev-clear-order", RefreshToken: "tok-clear-order"}
+	if err := store.Save(credentials); err != nil {
+		t.Fatal(err)
+	}
+	seedLegacyFile(t, legacyPath, []byte(`{"deviceId":"legacy","refreshToken":"legacy-token"}`))
+	store.removeFile = func(string) error { return os.ErrPermission }
+
+	if err := store.Clear(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Clear must report legacy plaintext removal failure, got %v", err)
+	}
+	if _, err := backend.Get(DefaultCredentialService, DefaultCredentialAccount); err != nil {
+		t.Fatalf("keyring entry must remain so legacy plaintext cannot be re-imported: %v", err)
+	}
+	if _, err := os.Stat(legacyPath); err != nil {
+		t.Fatalf("legacy file should remain after denied removal: %v", err)
+	}
+}
+
 func TestCredentialStoreSaveCleansLegacyFileAndRejectsIncompleteLegacy(t *testing.T) {
 	backend := newFakeSecretBackend()
 	store, legacyPath := newTestStore(t, backend)

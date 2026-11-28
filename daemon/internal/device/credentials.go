@@ -242,10 +242,16 @@ func (s *CredentialStore) Clear() error {
 	if err := s.preflightLocked(); err != nil {
 		return s.unavailableWithLegacy(err)
 	}
+	// Remove the legacy file before deleting the keyring entry. If deletion of
+	// the plaintext file fails, keep the secure entry so a later Load cannot
+	// mistake the leftover file for an unmigrated credential and resurrect it.
+	if err := s.removeLegacyLocked(); err != nil {
+		return err
+	}
 	if err := s.backend().Delete(s.service(), s.account()); err != nil && !errors.Is(err, ErrSecretNotFound) {
 		return s.unavailableWithLegacy(err)
 	}
-	return s.removeLegacyLocked()
+	return nil
 }
 
 // Location 描述系统凭据库位置，不包含秘密值。
