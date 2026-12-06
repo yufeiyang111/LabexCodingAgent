@@ -36,6 +36,16 @@ jobs:
       - name: Gate - Verify Tutorial Seed Version
         run: node scripts/verify-seed-version.mjs
 
+      # 门禁 0.2：迁移脚本命名合规（upgrade-YYYYMMDD.sql）。
+      # 该判据此前只存在于本地 preflight，CI 完全不查命名：违规迁移会被原样打进
+      # migrations.tar.gz 上传，而服务器端 apply-migrations.sh 只按 `upgrade-*.sql` 收集，
+      # 于是发布“成功”但数据库变更静默丢失。这里前置拦截，并同时跑回归测试，
+      # 保证大写 .SQL 之类的变体不会被目录扫描静默跳过。
+      - name: Gate - Migration Naming
+        run: |
+          node --test scripts/migration-naming.test.mjs
+          node scripts/preflight-release.mjs --only=migrations
+
       # 门禁 0.5：前端未定义引用（等价 ESLint no-undef）。
       # 这类错误只在运行时抛 ReferenceError，而报错行之前的代码已经改完了状态，
       # 界面看起来正常、只有控制台在刷错误 —— 构建与单测都发现不了（历史真实故障：

@@ -90,7 +90,8 @@ node scripts/verify-seed-version.mjs   # 教程种子：正文标记版本 ≡ �
 * **通过标准**：标记版本与全部版本守卫一致，守卫行数等于 upsert 块数 × 5。
 * **为什么需要**：守卫写成旧版本时，库中该版本的行会被判定为「保留」而永远不升级，
   新内容静默不生效 —— 部署一切正常、页面上却还是旧文案（历史上真实发生过）。
-* **迁移脚本命名**：所有新迁移必须严格为 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，流水线自动收集全部此类文件（仅既有 `upgrade-20261201-desktop-sync.sql` 为 `preflight-release.mjs` 放行的唯一历史兼容例外，保留文件名以维持台账标识；未来新迁移不得带后缀）。
+* **迁移脚本命名**：所有新迁移必须严格为 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，流水线自动收集全部此类文件（仅既有 `upgrade-20261201-desktop-sync.sql` 为唯一历史兼容例外，保留文件名以维持台账标识；未来新迁移不得带后缀）。
+  * **CI 同样强制执行**：`deploy.yml` 的 `Gate - Migration Naming` 会在构建前跑 `scripts/migration-naming.test.mjs` 与 `node scripts/preflight-release.mjs --only=migrations`，判据与本地完全一致。扩展名按大小写不敏感收集后再交由严格分类器判定，因此 `upgrade-20261202.SQL` 这类变体会被拒绝，而不是被扫描静默跳过。
 
 ---
 

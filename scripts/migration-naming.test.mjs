@@ -146,6 +146,38 @@ test('目录测试夹具：合法目录通过，混入非法迁移名时阻断',
   assert.match(missing.detail, /未找到/)
 })
 
+test('目录测试夹具：大写 .SQL 扩展名不得被静默跳过，必须交由命名规则拒绝', () => {
+  const uppercase = withTempMigrationDir(
+    ['upgrade-20260908.sql', 'upgrade-20261202.SQL'],
+    dir => checkMigrationsDirectory(dir)
+  )
+  assert.equal(uppercase.ok, false)
+  assert.deepEqual(uppercase.invalid, ['upgrade-20261202.SQL'])
+  assert.match(uppercase.detail, /upgrade-20261202\.SQL/)
+  assert.match(uppercase.detail, /upgrade-YYYYMMDD\.sql/)
+
+  // 历史例外只认精确小写文件名，大写变体不属于例外范围
+  const uppercaseException = withTempMigrationDir(
+    ['upgrade-20260908.sql', 'upgrade-20261201-desktop-sync.SQL'],
+    dir => checkMigrationsDirectory(dir)
+  )
+  assert.equal(uppercaseException.ok, false)
+  assert.deepEqual(uppercaseException.invalid, ['upgrade-20261201-desktop-sync.SQL'])
+  assert.deepEqual(uppercaseException.legacyExceptions, [])
+
+  // 合法小写 .sql 与既有历史例外组合仍须通过
+  const stillPassing = withTempMigrationDir(
+    ['upgrade-20260908.sql', 'upgrade-20261201-desktop-sync.sql'],
+    dir => checkMigrationsDirectory(dir)
+  )
+  assert.equal(stillPassing.ok, true)
+  assert.deepEqual(stillPassing.files, [
+    'upgrade-20260908.sql',
+    'upgrade-20261201-desktop-sync.sql'
+  ])
+  assert.deepEqual(stillPassing.legacyExceptions, ['upgrade-20261201-desktop-sync.sql'])
+})
+
 test('preflight-release.mjs --only=migrations 在真实仓库通过并输出检测到的迁移与唯一例外说明', () => {
   const res = spawnSync(
     process.execPath,

@@ -32,6 +32,10 @@ const DEFAULT_TARGETS = [
   'daemon/internal/dirlock',
   // I7 设备通道（S4）：连接状态机与凭据存储同样受约束。
   'daemon/internal/device',
+  // I5 执行层（D3）：进程启动、Job Object、输出采集与分片同样受约束。
+  'daemon/internal/exec',
+  // I5/I7 托盘与本地 UI（D5）：菜单、状态投影与平台托盘宿主同样受约束。
+  'daemon/internal/tray',
   // I7 桌面端 CLI 入口（D6）：版本注入与子命令入口同样受约束。
   'daemon/cmd/labex-daemon'
 ]

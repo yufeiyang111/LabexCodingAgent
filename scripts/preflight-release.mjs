@@ -164,6 +164,7 @@ const gates = [
       if (!existsSync(p)) return { ok: false, detail: '缺少 .github/workflows/deploy.yml' }
       const src = readFileSync(p, 'utf8')
       const checks = [
+        ['迁移命名门禁', 'node --test scripts/migration-naming.test.mjs'],
         ['迁移自动收集', 'tar -czf migrations.tar.gz -C deploy/linux migrations'],
         ['迁移执行器', './apply-migrations.sh migrations docker-compose.yml'],
         ['迁移包缺失阻断', '缺少 migrations.tar.gz，停止发布'],

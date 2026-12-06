@@ -101,6 +101,9 @@ export function checkMigrationsDirectory(dir) {
       detail: '未找到 deploy/linux/migrations'
     }
   }
-  const files = readdirSync(dir).filter(f => f.endsWith('.sql'))
+  // 扩展名筛选必须大小写不敏感：`upgrade-20261202.SQL` 之类的大小写变体若在这里被过滤掉，
+  // 就永远不会进入下面的严格分类器，目录检查会静默通过。筛选只负责收窄候选集，
+  // 是否合规一律由 classifyMigrationFilename 判定（它按精确小写 .sql 匹配）。
+  const files = readdirSync(dir).filter(f => f.toLowerCase().endsWith('.sql'))
   return validateMigrationFilenames(files)
 }
