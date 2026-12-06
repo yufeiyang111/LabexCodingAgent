@@ -1,0 +1,282 @@
+/* 与 frontend/src/styles/theme.scss 保持同名设计变量映射 */
+:root {
+  --theme-bg: #f7f8fb;
+  --theme-surface: #ffffff;
+  --theme-surface-muted: #f7f8fb;
+  --theme-border: #e4e7ec;
+  --theme-text: #172033;
+  --theme-text-secondary: #596579;
+  --theme-text-muted: #8c96a8;
+  --theme-accent: #4f46e5;
+  --theme-accent-strong: #4338ca;
+  --theme-accent-soft: #eef2ff;
+  --theme-accent-contrast: #ffffff;
+  --theme-success: #10b981;
+  --theme-warning: #d97706;
+  --theme-danger: #dc3f4d;
+  --theme-shadow: 0 14px 36px rgba(24, 33, 51, 0.12);
+  --theme-radius: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme='light']) {
+    --theme-bg: #11131a;
+    --theme-surface: #181b24;
+    --theme-surface-muted: #202430;
+    --theme-border: #303747;
+    --theme-text: #edf1fb;
+    --theme-text-secondary: #b5bfd1;
+    --theme-text-muted: #778195;
+    --theme-success: #34d399;
+    --theme-warning: #fbbf24;
+    --theme-accent-soft: color-mix(in srgb, var(--theme-accent) 20%, #181b24);
+    --theme-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+  }
+}
+
+html[data-theme='dark'] {
+  --theme-bg: #11131a;
+  --theme-surface: #181b24;
+  --theme-surface-muted: #202430;
+  --theme-border: #303747;
+  --theme-text: #edf1fb;
+  --theme-text-secondary: #b5bfd1;
+  --theme-text-muted: #778195;
+  --theme-success: #34d399;
+  --theme-warning: #fbbf24;
+  --theme-accent-soft: color-mix(in srgb, var(--theme-accent) 20%, #181b24);
+  --theme-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--theme-bg);
+  color: var(--theme-text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  background: var(--theme-surface);
+  border-bottom: 1px solid var(--theme-border);
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.status-pill,
+.tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+  color: var(--theme-text-secondary);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--theme-text-muted);
+}
+
+.status-pill.is-connected {
+  border-color: var(--theme-success);
+  color: var(--theme-success);
+}
+
+.status-pill.is-connected .status-dot {
+  background: var(--theme-success);
+}
+
+.status-pill.is-pending,
+.status-pill.is-retry {
+  border-color: var(--theme-warning);
+  color: var(--theme-warning);
+}
+
+.status-pill.is-pending .status-dot,
+.status-pill.is-retry .status-dot {
+  background: var(--theme-warning);
+}
+
+.status-pill.is-revoked,
+.status-pill.is-protocol,
+.status-pill.is-error {
+  border-color: var(--theme-danger);
+  color: var(--theme-danger);
+}
+
+.status-pill.is-revoked .status-dot,
+.status-pill.is-protocol .status-dot,
+.status-pill.is-error .status-dot {
+  background: var(--theme-danger);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: calc(var(--theme-radius) - 4px);
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+  color: var(--theme-text-secondary);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn:hover {
+  border-color: var(--theme-accent);
+  color: var(--theme-accent);
+}
+
+.btn.is-primary {
+  border-color: var(--theme-accent);
+  background: var(--theme-accent-soft);
+  color: var(--theme-accent);
+  font-weight: 600;
+}
+
+.container {
+  width: min(920px, calc(100vw - 32px));
+  margin: 22px auto 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card {
+  background: var(--theme-surface);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--theme-radius);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px 16px;
+}
+
+.meta-item {
+  padding: 10px 12px;
+  border-radius: calc(var(--theme-radius) - 4px);
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+  min-width: 0;
+}
+
+.meta-label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--theme-text-muted);
+  margin-bottom: 2px;
+}
+
+.meta-value {
+  display: block;
+  font-size: 13px;
+  color: var(--theme-text);
+  word-break: break-all;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.alert {
+  padding: 10px 12px;
+  border-radius: calc(var(--theme-radius) - 4px);
+  border: 1px solid var(--theme-warning);
+  background: var(--theme-surface-muted);
+  color: var(--theme-warning);
+  font-size: 12.5px;
+}
+
+.alert.is-danger {
+  border-color: var(--theme-danger);
+  color: var(--theme-danger);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: calc(var(--theme-radius) - 4px);
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface-muted);
+}
+
+.empty-note {
+  color: var(--theme-text-muted);
+  font-size: 13px;
+}
+
+.footer-note {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+  text-align: center;
+}

@@ -327,3 +327,49 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatalf("写入 %s: %v", path, err)
 	}
 }
+
+func TestReadWorkspaceCursorReflectsPersistedJournalAndEmptyDefault(t *testing.T) {
+	root, stateDir := newWorkspaceFixture(t)
+	cursor, err := ReadWorkspaceCursor(stateDir, 42)
+	if err != nil {
+		t.Fatalf("ReadWorkspaceCursor empty: %v", err)
+	}
+	if cursor != 0 {
+		t.Fatalf("empty workspace cursor = %d, want 0", cursor)
+	}
+
+	engine := NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits())
+	ws, err := engine.OpenWorkspace(42, root, stateDir, applier.PolicyStrict)
+	if err != nil {
+		t.Fatalf("OpenWorkspace: %v", err)
+	}
+	after := "hello\n"
+	pkg := WirePackage{
+		WorkspaceID: "42",
+		ProjectID:   42,
+		AfterCursor: 7,
+		RawChangeSets: []WireChangeSet{{
+			ChangeSetID: 7,
+			Status:      "applied",
+			Files: []WireFileEntry{{
+				ChangeID:     "c-7",
+				ChangeSetID:  7,
+				RelativePath: "a.txt",
+				ChangeType:   "create",
+				Status:       "applied",
+				AfterExisted: true,
+				AfterContent: &after,
+			}},
+		}},
+	}
+	if _, err := engine.ApplyPackage(ws, pkg, TailCursor{}, nil); err != nil {
+		t.Fatalf("ApplyPackage: %v", err)
+	}
+	got, err := ReadWorkspaceCursor(stateDir, 42)
+	if err != nil {
+		t.Fatalf("ReadWorkspaceCursor after apply: %v", err)
+	}
+	if got != 7 {
+		t.Fatalf("ReadWorkspaceCursor = %d, want 7", got)
+	}
+}

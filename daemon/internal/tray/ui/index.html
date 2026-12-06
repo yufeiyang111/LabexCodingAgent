@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LabexAgent 桌面端状态</title>
+  <link rel="stylesheet" href="/theme.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <h1 class="brand-title">LabexAgent 桌面端</h1>
+      <span id="connPill" class="status-pill">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="connLabel">加载中…</span>
+      </span>
+      <span id="versionPill" class="tag-pill mono">v-</span>
+    </div>
+    <div class="topbar-right">
+      <a id="webDevicesLink" class="btn is-primary" href="#" target="_blank" rel="noopener noreferrer" hidden>网页设备管理</a>
+      <a id="releasesLink" class="btn" href="https://github.com/yufeiyang111/LabexCodingAgent/releases" target="_blank" rel="noopener noreferrer">发布下载页</a>
+      <button id="themeToggleBtn" type="button" class="btn">切换明暗主题</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="alertBox" class="alert" hidden></div>
+
+    <section class="card">
+      <div class="card-head">
+        <h2 class="card-title">设备与连接（只读状态）</h2>
+        <span id="platformBadge" class="tag-pill mono">-</span>
+      </div>
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">设备名</span>
+          <span id="deviceName" class="meta-value">-</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">设备 ID</span>
+          <span id="deviceId" class="meta-value mono">-</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">云端地址</span>
+          <span id="serverUrl" class="meta-value mono">-</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">凭据存储位置</span>
+          <span id="credLocation" class="meta-value">-</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">离线待办工作区</span>
+          <span id="pendingInfo" class="meta-value">0</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">配置与数据目录</span>
+          <span id="stateDir" class="meta-value mono">-</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2 class="card-title">已绑定本地目录与游标</h2>
+        <span id="bindingCount" class="tag-pill">0 条</span>
+      </div>
+      <ul id="bindingsList" class="list"></ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2 class="card-title">模块能力与最近同步观测</h2>
+        <span id="syncStateTag" class="tag-pill">空闲</span>
+      </div>
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">文件同步（sync）</span>
+          <span id="capSync" class="meta-value">已启用</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">命令规则集（D2）</span>
+          <span id="capRuleset" class="meta-value">尚未启用（只读占位）</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">本机执行日志（D3）</span>
+          <span id="capExec" class="meta-value">尚未启用</span>
+        </div>
+      </div>
+      <ul id="recentSyncsList" class="list"></ul>
+    </section>
+
+    <p class="footer-note">本页仅通过 127.0.0.1 回环接口提供只读权威状态视图；配对、确认、吊销与 L2 自动同步档位请前往网页端操作。</p>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

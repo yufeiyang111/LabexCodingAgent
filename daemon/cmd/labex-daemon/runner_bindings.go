@@ -33,8 +33,9 @@ func (s *stringSliceFlag) Set(value string) error {
 // 让 sync 包反向依赖 device 的接口会把两个包绑在一起，加一个 context 参数
 // 就足够解耦。
 type syncRunner struct {
-	client *sync.Client
-	sender device.SyncSender
+	client  *sync.Client
+	sender  device.SyncSender
+	onError func(workspaceID string, err error)
 }
 
 func (s *syncRunner) Attach(sender device.SyncSender) {
@@ -51,10 +52,25 @@ func (s *syncRunner) Handle(messageType string, payload json.RawMessage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), sync.Timeout)
 	defer cancel()
 	err := s.client.HandleMessage(ctx, messageType, payload)
-	if err != nil && !errors.Is(err, transport.ErrPackageHashMismatch) && s.sender != nil {
-		reportSyncFailure(s.sender, payload, err)
+	if err != nil {
+		if s.onError != nil {
+			s.onError(extractWorkspaceID(payload), err)
+		}
+		if !errors.Is(err, transport.ErrPackageHashMismatch) && s.sender != nil {
+			reportSyncFailure(s.sender, payload, err)
+		}
 	}
 	return err
+}
+
+func extractWorkspaceID(payload json.RawMessage) string {
+	var envelope struct {
+		WorkspaceID string `json:"workspace_id"`
+	}
+	if json.Unmarshal(payload, &envelope) != nil {
+		return ""
+	}
+	return envelope.WorkspaceID
 }
 
 func reportSyncFailure(sender device.SyncSender, payload json.RawMessage, err error) {

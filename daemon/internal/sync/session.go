@@ -110,7 +110,7 @@ func (e *Engine) OpenWorkspace(projectID int, root, stateDir, policy string) (*W
 	if policy == "" {
 		policy = applier.PolicyStrict
 	}
-	store := journal.NewJournalStore(filepath.Join(stateDir, "journal", fmt.Sprintf("%d.jsonl", projectID)))
+	store := journal.NewJournalStore(journalPath(stateDir, projectID))
 	loaded, err := store.Load()
 	if err != nil {
 		return nil, err
@@ -122,6 +122,22 @@ func (e *Engine) OpenWorkspace(projectID int, root, stateDir, policy string) (*W
 		Store:     store,
 		Policy:    policy,
 	}, nil
+}
+
+// ReadWorkspaceCursor 只读返回工作区已落盘的同步游标；尚未创建 journal 时返回 0。
+func ReadWorkspaceCursor(stateDir string, projectID int) (int64, error) {
+	if stateDir == "" || projectID <= 0 {
+		return 0, nil
+	}
+	loaded, err := journal.NewJournalStore(journalPath(stateDir, projectID)).Load()
+	if err != nil {
+		return 0, err
+	}
+	return loaded.Cursor, nil
+}
+
+func journalPath(stateDir string, projectID int) string {
+	return filepath.Join(stateDir, "journal", fmt.Sprintf("%d.jsonl", projectID))
 }
 
 // ApplyPackage 应用一个完整包，并在无失败时推进尾巴续拉点。

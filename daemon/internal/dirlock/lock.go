@@ -47,20 +47,14 @@ func Acquire(stateDir, deviceID, dirPath string) (*Lock, error) {
 	}
 	lockPath := filepath.Join(locksDir, LockFileName(deviceID, canonical))
 
-	processMu.Lock()
-	if _, busy := processLocks[lockPath]; busy {
-		processMu.Unlock()
+	if !reserveProcessLockPath(lockPath) {
 		return nil, fmt.Errorf("%w：设备 %s 的目录 %s 已在当前进程内持有锁",
 			ErrDirectoryLocked, deviceID, canonical)
 	}
-	processLocks[lockPath] = struct{}{}
-	processMu.Unlock()
 
 	releaseOS, osErr := acquireOSFileLock(lockPath)
 	if osErr != nil {
-		processMu.Lock()
-		delete(processLocks, lockPath)
-		processMu.Unlock()
+		releaseProcessLockPath(lockPath)
 		return nil, fmt.Errorf("%w：设备 %s 的目录 %s 无法加锁（锁文件 %s）：%v",
 			ErrDirectoryLocked, deviceID, canonical, lockPath, osErr)
 	}
@@ -93,9 +87,7 @@ func (l *Lock) Unlock() error {
 		releaseErr = releaseFn()
 	}
 
-	processMu.Lock()
-	delete(processLocks, lockFile)
-	processMu.Unlock()
+	releaseProcessLockPath(lockFile)
 	return releaseErr
 }
 

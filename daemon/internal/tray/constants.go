@@ -1,0 +1,63 @@
+// Package tray 实现 LabexAgent 桌面端 D5 托盘菜单与本地只读状态 UI。
+//
+// 唯一职责（constants.go）：集中管理托盘与本地 UI 的可调参数、URL/文案常量与状态映射。
+package tray
+
+import "time"
+
+const (
+	// DefaultMaxRecentSyncRecords 内存中保留的最近同步观测记录条数上限（非持久事实源）。
+	DefaultMaxRecentSyncRecords = 20
+
+	// DefaultHTTPShutdownTimeout 本地只读 UI HTTP 服务的优雅关闭超时。
+	DefaultHTTPShutdownTimeout = 3 * time.Second
+
+	// DefaultHTTPReadHeaderTimeout 本地 HTTP 服务器读请求头超时，防止慢连接占用句柄。
+	DefaultHTTPReadHeaderTimeout = 5 * time.Second
+
+	// ReleaseDownloadURL GitHub Releases 只读发布页地址（与 frontend/src/constants/device.js 对齐）。
+	ReleaseDownloadURL = "https://github.com/yufeiyang111/LabexCodingAgent/releases"
+
+	// WebDevicesPath Web 端设备管理页相对路径。
+	WebDevicesPath = "/devices"
+
+	// TrayWindowClassName Win32 托盘消息窗口类名。
+	TrayWindowClassName = "LabexAgentDaemonTrayWindow"
+
+	// maxWin32TooltipRunes Win32 NOTIFYICONDATAW.szTip 最大字符容量（128 uint16 含结尾 NUL）。
+	maxWin32TooltipRunes = 127
+
+	// trayCommandIDBase Win32 弹出菜单命令 ID 起始值，与内部自定义消息保持隔离。
+	trayCommandIDBase = 1001
+)
+
+// 连接状态补充枚举（与 device.State* 共同覆盖全部运行态）。
+const (
+	ConnectionStateUnpaired   = "unpaired"
+	ConnectionStateConnecting = "connecting"
+	ConnectionStateError      = "error"
+)
+
+// ConnectionLabel 映射权威设备/连接状态到与 Web 端对齐的中文语义文案。
+func ConnectionLabel(state string) string {
+	switch state {
+	case ConnectionStateUnpaired:
+		return "未配对"
+	case ConnectionStateError:
+		return "凭据库不可用"
+	case ConnectionStateConnecting:
+		return "连接中"
+	case "connected":
+		return "在线 · 已连接"
+	case "pending":
+		return "待确认"
+	case "retry":
+		return "离线 · 重连中"
+	case "revoked":
+		return "已吊销"
+	case "protocol":
+		return "协议不兼容"
+	default:
+		return "未知状态"
+	}
+}

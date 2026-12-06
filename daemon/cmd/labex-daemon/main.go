@@ -14,23 +14,15 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"runtime/debug"
 	"strings"
-	stdsync "sync"
-	"syscall"
 	"time"
 
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
-	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/dirlock"
-	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync"
-	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
-	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 )
 
 // version 由构建命令通过 -ldflags "-X main.version=<tag>" 注入；
@@ -61,6 +53,12 @@ func main() {
 		err = runPair(os.Args[2:])
 	case "run":
 		err = runDaemon(os.Args[2:])
+	case "tray":
+		err = runTray(os.Args[2:])
+	case "desktop":
+		err = runDesktop(os.Args[2:])
+	case "desktop-service":
+		err = runDesktopService(os.Args[2:])
 	case "status":
 		err = runStatus(os.Args[2:])
 	case "unpair":
@@ -88,8 +86,14 @@ func usage() {
 子命令：
   pair       用网页生成的配对码注册本机
              labex-daemon pair --server <URL> --code <CODE>
-  run        建立并保持与云端的连接（Ctrl+C 退出）
-             labex-daemon run [--server <URL>]
+  run        建立并保持与云端的连接（Ctrl+C 退出，加 --tray 启用托盘/本地面板）
+             labex-daemon run [--server <URL>] [--tray]
+  tray       启动托盘（Windows）与本地只读状态面板并保持连接
+             labex-daemon tray [--server <URL>] [--open]
+  desktop    连接或启动本机 desktop-service 并请求打开窗口（当前版本尚无窗口宿主）
+             labex-daemon desktop
+  desktop-service  以单实例后台服务方式提供本机 IPC（不含 WSS、HTTP UI 与窗口宿主）
+             labex-daemon desktop-service
   status     显示版本号、本机配对状态与配置文件位置
   unpair     删除本机凭据（服务端设备记录不会自动撤销）
   --version  显示当前构建版本号
@@ -133,114 +137,11 @@ func runDaemon(args []string) error {
 }
 
 func runDaemonWithContext(parentCtx context.Context, args []string) error {
-	flags := flag.NewFlagSet("run", flag.ContinueOnError)
-	server := flags.String("server", "", "覆盖配置里的云端地址")
-	verbose := flags.Bool("verbose", false, "打印每条收到的消息类型")
-	var bindFlags stringSliceFlag
-	flags.Var(&bindFlags, "bind", "临时绑定 workspace 到本地目录，格式 42=D:\\work\\proj（可重复）")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-
-	store := openCredentialStore()
-	credentials, err := store.Load()
-	if err != nil {
-		if errors.Is(err, device.ErrNoCredentials) {
-			return errors.New("本机尚未配对，请先运行 labex-daemon pair")
-		}
-		return err
-	}
-	serverURL := *server
-	if serverURL == "" {
-		serverURL = credentials.ServerURL
-	}
-	if serverURL == "" {
-		return errors.New("没有云端地址：请用 --server 指定，或重新配对")
-	}
-
-	config, err := device.LoadConfig("")
+	opts, err := parseRunFlags("run", args, false)
 	if err != nil {
 		return err
 	}
-	bindings, err := resolveBindings(config, bindFlags)
-	if err != nil {
-		return err
-	}
-	stateDir, err := daemonStateDir()
-	if err != nil {
-		return err
-	}
-	dirLocks, err := dirlock.AcquireAll(stateDir, credentials.DeviceID, toBindingRefs(bindings))
-	if err != nil {
-		return fmt.Errorf("目录加锁失败：%w", err)
-	}
-	defer func() {
-		_ = dirLocks.Unlock()
-	}()
-	syncClient := sync.NewClient(sync.NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits()),
-		stateDir, bindings)
-	syncClient.Downloader = &transport.Downloader{DeviceID: credentials.DeviceID}
-	// FR-P-01：每页应用完输出一行固定格式的分段耗时，便于脚本解析与复盘瓶颈。
-	syncClient.OnTimings = func(workspaceID string, timings sync.PhaseTimings, total time.Duration, files int) {
-		fmt.Printf("[%s] %s\n", time.Now().Format("15:04:05"),
-			sync.TimingsLine(workspaceID, files, timings, total))
-	}
-
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	ctx, cancel := signal.NotifyContext(parentCtx,
-		os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-
-	var reconcileWg stdsync.WaitGroup
-	var channel *device.Channel
-	channel, err = device.NewChannel(device.ChannelConfig{
-		ServerURL:   serverURL,
-		Credentials: credentials,
-		OnStateChange: func(state, detail string) {
-			fmt.Printf("[%s] %s %s\n", time.Now().Format("15:04:05"), state, detail)
-			if state == device.StateConnected && len(bindings) > 0 && channel != nil {
-				pendingCount, pendingWS := channel.PendingWorkspaces()
-				reconcileWg.Add(1)
-				go func() {
-					defer reconcileWg.Done()
-					reconcilePending(ctx, syncClient, bindings, pendingCount, pendingWS)
-				}()
-			}
-		},
-		OnMessage: func(messageType string, payload json.RawMessage) {
-			if *verbose {
-				fmt.Printf("[%s] ← %s %s\n", time.Now().Format("15:04:05"),
-					messageType, truncate(string(payload), 200))
-			}
-		},
-	})
-	if err != nil {
-		return err
-	}
-	channel.WithSyncRunner(&syncRunner{client: syncClient})
-
-	fmt.Printf("连接 %s（设备 %s）…\n", serverURL, credentials.DeviceID)
-	if len(bindings) == 0 {
-		fmt.Println("提示：尚未绑定本地目录，收到同步通知时会被拒绝。用 --bind 42=D:\\work\\proj 绑定。")
-	}
-	runErr := channel.Run(ctx)
-	// 先中止并等待兜底对账协程收尾，再执行 defer dirLocks.Unlock()，避免锁释放后仍在写盘。
-	cancel()
-	reconcileWg.Wait()
-
-	// 吊销与协议不兼容是"需要用户动作"的终态，不能静默退出。
-	if errors.Is(runErr, device.ErrDeviceRevoked) {
-		if err := store.Clear(); err != nil {
-			return fmt.Errorf("设备已被吊销，但清除本地凭据失败：%w。请检查系统凭据库，并在凭据管理器中手动删除该设备条目", err)
-		}
-		return errors.New("设备已被吊销，本地凭据已清除。请重新配对")
-	}
-	if errors.Is(runErr, device.ErrProtocolOutOfRange) {
-		return errors.New("协议版本不兼容，请升级 labex-daemon")
-	}
-	return runErr
+	return executeDaemonRuntime(parentCtx, opts)
 }
 
 // runStatus 显示版本与本机状态，不需要网络。
