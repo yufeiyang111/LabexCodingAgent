@@ -5,17 +5,20 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.labex.entity.AgentChangeSet;
 import com.labex.entity.AgentDevice;
 import com.labex.entity.AgentDeviceSyncCursor;
+import com.labex.entity.AgentProjectSyncSetting;
 import com.labex.entity.StudentProject;
 import com.labex.labexagent.device.AgentDeviceService;
 import com.labex.labexagent.device.DeviceSessionRegistry;
 import com.labex.mapper.AgentChangeSetMapper;
 import com.labex.mapper.AgentDeviceSyncCursorMapper;
+import com.labex.mapper.AgentProjectSyncSettingMapper;
 import com.labex.service.StudentProjectService;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -55,17 +58,33 @@ public class SyncWorkspaceService {
     private final AgentDeviceSyncCursorMapper cursorMapper;
     private final AgentChangeSetMapper changeSetMapper;
     private final DeviceSessionRegistry sessionRegistry;
+    private final AgentProjectSyncSettingMapper settingMapper;
 
     public SyncWorkspaceService(StudentProjectService projectService,
                                 AgentDeviceService deviceService,
                                 AgentDeviceSyncCursorMapper cursorMapper,
                                 AgentChangeSetMapper changeSetMapper,
                                 DeviceSessionRegistry sessionRegistry) {
+        this(projectService, deviceService, cursorMapper, changeSetMapper, sessionRegistry, null);
+    }
+
+    /**
+     * @param settingMapper 项目级同步设置（含显式目标设备）。可为 null：纯解析场景
+     *                      （测试、无设置上下文的调用）下退化为"未指定设备"。
+     */
+    @Autowired
+    public SyncWorkspaceService(StudentProjectService projectService,
+                                AgentDeviceService deviceService,
+                                AgentDeviceSyncCursorMapper cursorMapper,
+                                AgentChangeSetMapper changeSetMapper,
+                                DeviceSessionRegistry sessionRegistry,
+                                AgentProjectSyncSettingMapper settingMapper) {
         this.projectService = projectService;
         this.deviceService = deviceService;
         this.cursorMapper = cursorMapper;
         this.changeSetMapper = changeSetMapper;
         this.sessionRegistry = sessionRegistry;
+        this.settingMapper = settingMapper;
     }
 
     /**
@@ -118,6 +137,20 @@ public class SyncWorkspaceService {
         if (active.isEmpty()) {
             throw new IllegalArgumentException("没有已确认的设备。请先在网页「设备管理」确认添加一台设备");
         }
+
+        // 用户显式选择优先于一切自动启发式（FR-T-09「切换活跃设备需显式操作」）。
+        // 选择指向已吊销/未确认的设备时视为陈旧选择：忽略它并回落自动解析，
+        // 否则用户会看到"同步到哪里都不对"且无法自愈。
+        AgentDevice explicit = explicitTarget(projectId, active);
+        if (explicit != null) {
+            if (!isOnline(explicit.getDeviceId())) {
+                // 按 FR-T-09：明确选定的设备离线时排队给它，不静默改投其它在线设备。
+                log.info("SYNC_TARGET_DEVICE_EXPLICIT_OFFLINE_QUEUE projectId={} deviceId={}",
+                        projectId, explicit.getDeviceId());
+            }
+            return explicit;
+        }
+
         List<AgentDevice> online = active.stream()
                 .filter(device -> sessionRegistry.isOnline(device.getDeviceId()))
                 .toList();
@@ -163,6 +196,34 @@ public class SyncWorkspaceService {
                         .filter(device -> device.getDeviceId().equals(latest.getDeviceId()))
                         .findFirst())
                 .orElse(null);
+    }
+
+    /**
+     * 读取用户为该 workspace 显式指定的目标设备；未指定或指向非 active 设备时返回 null。
+     *
+     * <p>设置行缺失（从未改过档位/设备）是正常状态，不是错误——第一次同步本来就没有选择。
+     */
+    private AgentDevice explicitTarget(int projectId, List<AgentDevice> active) {
+        if (settingMapper == null) {
+            return null;
+        }
+        AgentProjectSyncSetting row = settingMapper.selectById(projectId);
+        if (row == null) {
+            return null;
+        }
+        String targetDeviceId = row.getTargetDeviceId();
+        if (targetDeviceId == null || targetDeviceId.isBlank()) {
+            return null;
+        }
+        AgentDevice matched = active.stream()
+                .filter(device -> targetDeviceId.equals(device.getDeviceId()))
+                .findFirst()
+                .orElse(null);
+        if (matched == null) {
+            log.info("SYNC_TARGET_DEVICE_EXPLICIT_STALE projectId={} staleDeviceId={}",
+                    projectId, targetDeviceId);
+        }
+        return matched;
     }
 
     /** 该 workspace 云端最新游标（= 最大 change_set_id）。没有变更时为 0。 */

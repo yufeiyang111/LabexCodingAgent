@@ -16,7 +16,8 @@ const COMPONENTS = [
   'SyncPanel.vue',
   'SyncProgressList.vue',
   'SyncConflictDialog.vue',
-  'SyncExecutorConfirmDialog.vue'
+  'SyncExecutorConfirmDialog.vue',
+  'SyncTargetDeviceSelect.vue'
 ]
 
 test('sync components style themselves only through theme tokens', async () => {

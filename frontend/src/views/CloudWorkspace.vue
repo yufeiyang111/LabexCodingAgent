@@ -817,6 +817,17 @@
                 @open-devices="openDevicesPage"
                 @cancel="handleCancelSync"
                 @toggle-auto-sync="handleToggleAutoSync"
+                @select-target-device="handleSelectTargetDevice"
+              />
+              <SyncTargetDeviceSelect
+                v-if="syncTargetDevice.deviceOptions.value.length > 0"
+                :options="syncTargetDevice.deviceOptions.value"
+                :model-value="syncTargetDevice.selectedDeviceId.value"
+                :saving="syncTargetDevice.saving.value"
+                :loading="syncTargetDevice.loading.value"
+                :error="syncTargetDevice.error.value"
+                :disabled="syncPanelBusy"
+                @change="handleSelectTargetDevice"
               />
             </div>
             <SyncConflictDialog
@@ -1195,6 +1206,8 @@ import { useFilePreviewActions } from '@/composables/useFilePreviewActions'
 import { useProjectExport } from '@/composables/useProjectExport'
 import { useChangeSetSync } from '@/composables/sync/useChangeSetSync'
 import { useAutoSyncSetting } from '@/composables/sync/useAutoSyncSetting'
+import { useSyncTargetDevice } from '@/composables/sync/useSyncTargetDevice'
+import SyncTargetDeviceSelect from '@/components/sync/SyncTargetDeviceSelect.vue'
 import { useDaemonSync } from '@/composables/sync/useDaemonSync'
 import { useSyncExecutorRouter } from '@/composables/sync/useSyncExecutorRouter'
 import { SYNC_EXECUTORS } from '@/composables/sync/syncExecutor'
@@ -1203,6 +1216,7 @@ import {
   SYNC_AUTO_COPY,
   SYNC_DEFAULT_CONFLICT_POLICY,
   SYNC_DIRECTORY_PICKER_OPTIONS,
+  SYNC_TARGET_DEVICE_COPY,
   SYNC_TIERS
 } from '@/constants/sync'
 import { createWorkspaceMutationProjection } from '@/composables/workspaceMutationProjection'
@@ -2410,7 +2424,8 @@ onMounted(async () => {
     () => loadConversations(),
     () => loadCommandCatalog(),
     () => refreshPendingDevices(),
-    () => autoSyncSetting.load(projectId.value)
+    () => autoSyncSetting.load(projectId.value),
+    () => syncTargetDevice.load(projectId.value)
   ])
   await Promise.all([loadRoot(), projectDetail])
   // 活动栏角标要在进入工作区时正确，但不该和首屏抢：延后到页面稳定后再查，见 scheduleGitPendingCount
@@ -3208,6 +3223,8 @@ async function runBrowserSyncWithDirectory(runOptions = {}) {
 // daemon 模式（I7）：触发只投递通知，进度靠轮询 status。
 const daemonSync = useDaemonSync({ api: syncApi })
 const autoSyncSetting = useAutoSyncSetting({ api: syncApi })
+// 目标设备选择（FR-T-09）：权威值在服务端设置里，这里只做读取与切换。
+const syncTargetDevice = useSyncTargetDevice({ api: syncApi, deviceApi })
 let lastNotifiedDowngradeError = ''
 // 执行主体路由：决定这次由谁写盘，并把 FR-D-03 的三态文案交给面板。
 const syncRouter = useSyncExecutorRouter({
@@ -3273,6 +3290,24 @@ async function handleToggleAutoSync(targetTier) {
   }
 }
 const pendingDeviceCount = ref(0)
+
+/**
+ * 切换同步目标设备（FR-T-09）。传 null 表示恢复自动选择。
+ *
+ * 只写设置、不立即触发同步：用户可能只是想"以后都同步到这台"，
+ * 而不是要求现在就把内容推过去——后者由面板上的同步按钮负责。
+ */
+async function handleSelectTargetDevice(deviceId) {
+  try {
+    await syncTargetDevice.select(projectId.value, deviceId)
+    await daemonSync.refreshStatus(projectId.value)
+    ElMessage.success(
+      deviceId ? SYNC_TARGET_DEVICE_COPY.saved : SYNC_TARGET_DEVICE_COPY.clear
+    )
+  } catch (error) {
+    ElMessage.error(error?.message || (SYNC_TARGET_DEVICE_COPY.errorPrefix + '未知错误'))
+  }
+}
 
 async function refreshPendingDevices() {
   try {

@@ -65,6 +65,7 @@ final class SyncSettingMapperStub {
                 case "consecutive_failures" -> target.setConsecutiveFailures((Integer) val);
                 case "last_auto_sync_error" -> target.setLastAutoSyncError((String) val);
                 case "downgraded_at" -> target.setDowngradedAt((LocalDateTime) val);
+                case "target_device_id" -> target.setTargetDeviceId((String) val);
                 case "updated_at" -> target.setUpdatedAt((LocalDateTime) val);
                 default -> {
                 }
@@ -83,6 +84,7 @@ final class SyncSettingMapperStub {
         copy.setConsecutiveFailures(src.getConsecutiveFailures());
         copy.setLastAutoSyncError(src.getLastAutoSyncError());
         copy.setDowngradedAt(src.getDowngradedAt());
+        copy.setTargetDeviceId(src.getTargetDeviceId());
         copy.setUpdatedAt(src.getUpdatedAt());
         return copy;
     }

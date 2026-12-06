@@ -49,6 +49,19 @@ export const SYNC_TIERS = Object.freeze({
   AUTO: 'L2'
 })
 
+/** 同步目标设备选择器的文案（FR-T-09 显式操作，禁止在组件模板内联）。 */
+export const SYNC_TARGET_DEVICE_COPY = Object.freeze({
+  label: '同步到',
+  autoOption: '自动选择（推荐）',
+  autoHint: '优先同步到最近同步过这个项目的设备',
+  saving: '保存中…',
+  saved: '已选择',
+  clear: '恢复自动选择',
+  empty: '还没有已确认的桌面端设备',
+  offlineSuffix: '（离线，将在上线后同步）',
+  errorPrefix: '切换目标设备失败：'
+})
+
 /** L1/L2 自动同步开关文案与提示（FR-T-04，禁止在组件模板内联）。 */
 export const SYNC_AUTO_COPY = Object.freeze({
   title: '自动同步',

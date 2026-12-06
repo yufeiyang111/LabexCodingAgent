@@ -3,6 +3,7 @@ package com.labex.labexagent.sync;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.labex.entity.AgentDevice;
 import com.labex.entity.AgentProjectSyncSetting;
+import com.labex.labexagent.device.AgentDeviceService;
 import com.labex.labexagent.device.DevicePendingNotifier;
 import com.labex.mapper.AgentProjectSyncSettingMapper;
 import java.time.LocalDateTime;
@@ -14,7 +15,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -49,8 +52,16 @@ public class SyncAutoTriggerService {
             int consecutiveFailures,
             int maxConsecutiveFailures,
             String lastAutoSyncError,
-            LocalDateTime downgradedAt
+            LocalDateTime downgradedAt,
+            String targetDeviceId
     ) {
+        /** 兼容既有调用点：未携带目标设备时按"未指定"处理。 */
+        public SettingSnapshot(int projectId, String syncTier, boolean autoSyncEnabled, boolean downgraded,
+                               int consecutiveFailures, int maxConsecutiveFailures,
+                               String lastAutoSyncError, LocalDateTime downgradedAt) {
+            this(projectId, syncTier, autoSyncEnabled, downgraded, consecutiveFailures,
+                    maxConsecutiveFailures, lastAutoSyncError, downgradedAt, null);
+        }
     }
 
     private final AgentProjectSyncSettingMapper settingMapper;
@@ -58,6 +69,7 @@ public class SyncAutoTriggerService {
     private final DevicePendingNotifier pendingNotifier;
     private final SyncSessionRegistry sessionRegistry;
     private final SyncTriggerProperties properties;
+    private final AgentDeviceService deviceService;
     private final ConcurrentHashMap<Integer, Object> projectLocks = new ConcurrentHashMap<>();
 
     public SyncAutoTriggerService(AgentProjectSyncSettingMapper settingMapper,
@@ -65,11 +77,26 @@ public class SyncAutoTriggerService {
                                   DevicePendingNotifier pendingNotifier,
                                   SyncSessionRegistry sessionRegistry,
                                   SyncTriggerProperties properties) {
+        this(settingMapper, workspaceService, pendingNotifier, sessionRegistry, properties, null);
+    }
+
+    /**
+     * @param deviceService 用于校验显式目标设备是否为本用户已确认设备。可为 null：
+     *                      无设备校验上下文时（纯设置读取测试）跳过归属校验。
+     */
+    @Autowired
+    public SyncAutoTriggerService(AgentProjectSyncSettingMapper settingMapper,
+                                  SyncWorkspaceService workspaceService,
+                                  DevicePendingNotifier pendingNotifier,
+                                  SyncSessionRegistry sessionRegistry,
+                                  SyncTriggerProperties properties,
+                                  @Nullable AgentDeviceService deviceService) {
         this.settingMapper = settingMapper;
         this.workspaceService = workspaceService;
         this.pendingNotifier = pendingNotifier;
         this.sessionRegistry = sessionRegistry;
         this.properties = properties;
+        this.deviceService = deviceService;
         if (this.sessionRegistry != null) {
             this.sessionRegistry.registerFailureListener(this::onSessionFailed);
         }
@@ -89,7 +116,7 @@ public class SyncAutoTriggerService {
         AgentProjectSyncSetting row = settingMapper.selectById(projectId);
         int maxFailures = properties.getAutoSyncMaxConsecutiveFailures();
         if (row == null) {
-            return new SettingSnapshot(projectId, TIER_L1, false, false, 0, maxFailures, null, null);
+            return new SettingSnapshot(projectId, TIER_L1, false, false, 0, maxFailures, null, null, null);
         }
         String tier = normalizeTierOrDefault(row.getSyncTier());
         int failures = row.getConsecutiveFailures() == null ? 0 : Math.max(0, row.getConsecutiveFailures());
@@ -98,7 +125,8 @@ public class SyncAutoTriggerService {
                 && row.getLastAutoSyncError() != null
                 && !row.getLastAutoSyncError().isBlank();
         return new SettingSnapshot(projectId, tier, TIER_L2.equals(tier), downgraded,
-                failures, maxFailures, row.getLastAutoSyncError(), row.getDowngradedAt());
+                failures, maxFailures, row.getLastAutoSyncError(), row.getDowngradedAt(),
+                blankToNull(row.getTargetDeviceId()));
     }
 
     public boolean isAutoSyncEnabled(int projectId) {
@@ -143,6 +171,58 @@ public class SyncAutoTriggerService {
             }
             return findSetting(projectId);
         }
+    }
+
+    /**
+     * 设置/清除该 workspace 的显式目标设备（FR-T-09「切换活跃设备需显式操作」）。
+     *
+     * <p>{@code deviceId} 为空表示清除选择，回到自动解析。非空时必须是当前用户
+     * **已确认（active）** 的设备——否则用户能选到别人的或未确认的设备。
+     * 这里只写设置行，不改游标、不触发同步：选择与投递是两个动作。
+     */
+    public SettingSnapshot updateTargetDevice(Integer userId, int projectId, String deviceId) {
+        workspaceService.requireOwnedProject(userId, String.valueOf(projectId));
+        String normalized = blankToNull(deviceId);
+        if (normalized != null) {
+            if (deviceService == null) {
+                throw new IllegalArgumentException("设备服务不可用，无法校验目标设备");
+            }
+            boolean owned = deviceService.listByUser(userId).stream()
+                    .anyMatch(device -> normalized.equals(device.getDeviceId())
+                            && AgentDeviceService.STATUS_ACTIVE.equals(device.getStatus()));
+            if (!owned) {
+                throw new IllegalArgumentException("目标设备不存在或尚未确认：" + normalized);
+            }
+        }
+        synchronized (lockFor(projectId)) {
+            LocalDateTime now = LocalDateTime.now();
+            upsert(projectId,
+                    wrapper -> wrapper
+                            .set("user_id", userId)
+                            .set("target_device_id", normalized)
+                            .set("updated_at", now),
+                    () -> {
+                        AgentProjectSyncSetting row = new AgentProjectSyncSetting();
+                        row.setProjectId(projectId);
+                        row.setUserId(userId);
+                        row.setSyncTier(TIER_L1);
+                        row.setConsecutiveFailures(0);
+                        row.setTargetDeviceId(normalized);
+                        row.setUpdatedAt(now);
+                        return row;
+                    });
+            log.info("SYNC_TARGET_DEVICE_SET projectId={} userId={} deviceId={}",
+                    projectId, userId, normalized);
+            return findSetting(projectId);
+        }
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /** Agent change-set 落库完成后回调：活动事务内严格等 afterCommit 且按项目去重，回滚跳过。 */

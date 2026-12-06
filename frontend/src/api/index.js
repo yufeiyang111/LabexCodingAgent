@@ -692,6 +692,14 @@ export const syncApi = {
       payload,
       { silent: true }
     )
+  },
+  /** 设置同步目标设备（FR-T-09）：传 deviceId 指定，传 null 清除选择回到自动解析。 */
+  updateTargetDevice(workspaceId, deviceId) {
+    return request.put(
+      '/sync/' + encodeURIComponent(workspaceId) + '/target-device',
+      { deviceId: deviceId ?? null },
+      { silent: true }
+    )
   }
 }
 

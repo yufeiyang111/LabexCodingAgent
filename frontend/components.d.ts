@@ -110,6 +110,7 @@ declare module 'vue' {
     SyncPanel: typeof import('./src/components/sync/SyncPanel.vue')['default']
     SyncProgressBar: typeof import('./src/components/sync/SyncProgressBar.vue')['default']
     SyncProgressList: typeof import('./src/components/sync/SyncProgressList.vue')['default']
+    SyncTargetDeviceSelect: typeof import('./src/components/sync/SyncTargetDeviceSelect.vue')['default']
     SyncToLocalButton: typeof import('./src/components/sync/SyncToLocalButton.vue')['default']
     TerminalPanel: typeof import('./src/components/terminal/TerminalPanel.vue')['default']
     ThemeChoiceCard: typeof import('./src/components/theme/ThemeChoiceCard.vue')['default']

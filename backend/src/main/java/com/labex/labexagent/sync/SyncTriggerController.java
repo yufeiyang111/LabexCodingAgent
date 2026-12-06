@@ -206,6 +206,39 @@ public class SyncTriggerController {
     }
 
     /**
+     * 设置该 workspace 的同步目标设备（FR-T-09「切换活跃设备需显式操作」）。
+     *
+     * <p>{@code {"deviceId": "<id>"}} 指定设备；{@code {"deviceId": null}} 或空串清除选择、
+     * 回到自动解析。与 {@code /settings}（档位）分开：档位是"什么时候同步"，
+     * 目标是"同步到哪台"，混在一个 PUT 里会让"只想改档位"的请求意外清掉设备选择。
+     */
+    @PutMapping("/{workspaceId}/target-device")
+    public Result<Map<String, Object>> updateTargetDevice(@PathVariable String workspaceId,
+                                                          @RequestBody(required = false) Map<String, Object> payload,
+                                                          HttpServletRequest request) {
+        Integer userId = userIdOf(request);
+        if (userId == null) {
+            return Result.error(-1007, "未登录");
+        }
+        if (autoTriggerService == null) {
+            return Result.error(-1105, "同步设置服务尚未启用");
+        }
+        Object raw = payload == null ? null : payload.get("deviceId");
+        String requested = raw == null ? null : String.valueOf(raw);
+        try {
+            int projectId = workspaceService.requireOwnedProject(userId, workspaceId);
+            SyncAutoTriggerService.SettingSnapshot updated =
+                    autoTriggerService.updateTargetDevice(userId, projectId, requested);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("projectId", projectId);
+            body.put("targetDeviceId", updated.targetDeviceId());
+            return Result.success(body);
+        } catch (IllegalArgumentException e) {
+            return Result.error(-1105, e.getMessage());
+        }
+    }
+
+    /**
      * 设备可用性探测（FR-D-01 的判据）。
      *
      * <p>与 {@code /status} 分开的理由：前端在**点同步之前**就要知道该走哪条路径，
@@ -350,6 +383,7 @@ public class SyncTriggerController {
         body.put("maxConsecutiveFailures", s.maxConsecutiveFailures());
         body.put("lastAutoSyncError", s.lastAutoSyncError());
         body.put("downgradedAt", s.downgradedAt() == null ? null : s.downgradedAt().toString());
+        body.put("targetDeviceId", s.targetDeviceId());
         return body;
     }
 

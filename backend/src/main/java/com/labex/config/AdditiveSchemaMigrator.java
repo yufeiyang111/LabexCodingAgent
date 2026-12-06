@@ -25,6 +25,7 @@ import org.springframework.stereotype.Component;
 public class AdditiveSchemaMigrator {
     private static final Logger log = LoggerFactory.getLogger(AdditiveSchemaMigrator.class);
     private static final List<ColumnDefinition> REQUIRED_COLUMNS = List.of(
+            new ColumnDefinition("t_agent_project_sync_setting", "target_device_id", "VARCHAR(64) DEFAULT NULL"),
             new ColumnDefinition("t_agent_model_config", "context_window_tokens", "INT"),
             new ColumnDefinition("t_agent_model_config", "prompt_cache_key_enabled", "TINYINT NOT NULL DEFAULT 0"),
             new ColumnDefinition("t_agent_model_config", "reasoning_effort", "VARCHAR(16) NOT NULL DEFAULT 'medium'"),

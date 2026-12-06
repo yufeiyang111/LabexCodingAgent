@@ -1079,6 +1079,7 @@ CREATE TABLE IF NOT EXISTS t_agent_project_sync_setting (
     consecutive_failures INT NOT NULL DEFAULT 0 COMMENT 'L2 自动同步连续失败次数',
     last_auto_sync_error VARCHAR(500) DEFAULT NULL COMMENT '降级原因或最近一次自动同步失败原因',
     downgraded_at DATETIME DEFAULT NULL COMMENT '自动降级回 L1 的时间',
+    target_device_id VARCHAR(64) DEFAULT NULL COMMENT '用户显式指定的同步目标设备；NULL 表示自动解析',
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_sync_setting_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='项目桌面端自动同步档位与降级状态';

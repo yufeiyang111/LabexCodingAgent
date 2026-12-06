@@ -33,6 +33,16 @@ public class AgentProjectSyncSetting {
     @TableField(value = "downgraded_at")
     private LocalDateTime downgradedAt;
 
+    /**
+     * 用户为该 workspace 显式指定的目标设备（FR-T-09「切换活跃设备需显式操作」）。
+     *
+     * <p>null 表示未指定，此时 {@code SyncWorkspaceService.resolveTargetDevice}
+     * 沿用原有的自动解析（粘住有游标的设备 → 最近绑定的在线设备 → 排队）。
+     * 存 deviceId 而不是自增主键：设备吊销后重建不应把选择漂移到另一台机器。
+     */
+    @TableField(value = "target_device_id")
+    private String targetDeviceId;
+
     @TableField(value = "updated_at")
     private LocalDateTime updatedAt;
 
@@ -82,6 +92,14 @@ public class AgentProjectSyncSetting {
 
     public void setDowngradedAt(LocalDateTime value) {
         this.downgradedAt = value;
+    }
+
+    public String getTargetDeviceId() {
+        return targetDeviceId;
+    }
+
+    public void setTargetDeviceId(String value) {
+        this.targetDeviceId = value;
     }
 
     public LocalDateTime getUpdatedAt() {

@@ -10,11 +10,13 @@ import static org.mockito.Mockito.when;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.labex.entity.AgentDevice;
 import com.labex.entity.AgentDeviceSyncCursor;
+import com.labex.entity.AgentProjectSyncSetting;
 import com.labex.labexagent.device.AgentDeviceService;
 import com.labex.labexagent.device.DeviceSessionRegistry;
 import com.labex.mapper.AgentChangeSetMapper;
 import com.labex.mapper.AgentDeviceMapper;
 import com.labex.mapper.AgentDeviceSyncCursorMapper;
+import com.labex.mapper.AgentProjectSyncSettingMapper;
 import com.labex.service.StudentProjectService;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -28,6 +30,7 @@ class SyncWorkspaceServiceTest {
     private AgentDeviceService deviceService;
     private AgentDeviceSyncCursorMapper cursorMapper;
     private DeviceSessionRegistry sessionRegistry;
+    private AgentProjectSyncSettingMapper settingMapper;
     private SyncWorkspaceService workspaceService;
 
     @BeforeEach
@@ -35,12 +38,14 @@ class SyncWorkspaceServiceTest {
         deviceService = mock(AgentDeviceService.class);
         cursorMapper = mock(AgentDeviceSyncCursorMapper.class);
         sessionRegistry = mock(DeviceSessionRegistry.class);
+        settingMapper = mock(AgentProjectSyncSettingMapper.class);
         workspaceService = new SyncWorkspaceService(
                 mock(StudentProjectService.class),
                 deviceService,
                 cursorMapper,
                 mock(AgentChangeSetMapper.class),
-                sessionRegistry);
+                sessionRegistry,
+                settingMapper);
     }
 
     /** (a) 两台都在线、其中一台有该项目游标行 → 必须粘住有游标那台，即使另一台绑定更新。 */
@@ -129,6 +134,71 @@ class SyncWorkspaceServiceTest {
         return device;
     }
 
+    /** (d) 用户显式指定了设备 → 必须投给该设备，即使另一台在线且有更新的游标。 */
+    @Test
+    void explicitTargetOverridesStickyCursorDevice() {
+        AgentDevice selected = activeDevice("dev-selected");
+        AgentDevice sticky = activeDevice("dev-sticky");
+        when(deviceService.listByUser(1)).thenReturn(List.of(sticky, selected));
+        when(sessionRegistry.isOnline(any())).thenReturn(true);
+        when(cursorMapper.selectList(any())).thenReturn(List.of(cursorRow("dev-sticky", 42, 9L)));
+        when(settingMapper.selectById(42)).thenReturn(settingRow("dev-selected"));
+
+        AgentDevice chosen = workspaceService.resolveTargetDevice(1, 42);
+        assertEquals("dev-selected", chosen.getDeviceId());
+    }
+
+    /** (e) 显式指定的设备离线 → 按 FR-T-09 排队给它，绝不静默改投另一台在线设备。 */
+    @Test
+    void explicitTargetOfflineQueuesToItInsteadOfSwitchingDevices() {
+        AgentDevice selected = activeDevice("dev-selected");
+        AgentDevice other = activeDevice("dev-other");
+        when(deviceService.listByUser(1)).thenReturn(List.of(other, selected));
+        when(sessionRegistry.isOnline("dev-selected")).thenReturn(false);
+        when(sessionRegistry.isOnline("dev-other")).thenReturn(true);
+        when(cursorMapper.selectList(any())).thenReturn(List.of(cursorRow("dev-other", 42, 9L)));
+        when(settingMapper.selectById(42)).thenReturn(settingRow("dev-selected"));
+
+        AgentDevice chosen = workspaceService.resolveTargetDevice(1, 42);
+        assertEquals("dev-selected", chosen.getDeviceId(),
+                "显式选择优先：设备离线时排队，不得改投其它设备");
+    }
+
+    /** (f) 显式指定的设备已不在 active 列表（吊销/未确认）→ 忽略陈旧选择，回落自动解析。 */
+    @Test
+    void staleExplicitTargetFallsBackToAutomaticResolution() {
+        AgentDevice online = activeDevice("dev-online");
+        when(deviceService.listByUser(1)).thenReturn(List.of(online));
+        when(sessionRegistry.isOnline("dev-online")).thenReturn(true);
+        when(cursorMapper.selectList(any())).thenReturn(List.of());
+        when(settingMapper.selectById(42)).thenReturn(settingRow("dev-revoked"));
+
+        AgentDevice chosen = workspaceService.resolveTargetDevice(1, 42);
+        assertEquals("dev-online", chosen.getDeviceId());
+    }
+
+    /** (g) 未做显式选择（列为空）→ 行为与之前完全一致。 */
+    @Test
+    void absentExplicitTargetKeepsExistingPriority() {
+        AgentDevice newer = activeDevice("dev-new");
+        AgentDevice older = activeDevice("dev-old");
+        when(deviceService.listByUser(1)).thenReturn(List.of(newer, older));
+        when(sessionRegistry.isOnline(any())).thenReturn(true);
+        when(cursorMapper.selectList(any())).thenReturn(List.of(cursorRow("dev-old", 42, 5L)));
+        when(settingMapper.selectById(42)).thenReturn(null);
+
+        AgentDevice chosen = workspaceService.resolveTargetDevice(1, 42);
+        assertEquals("dev-old", chosen.getDeviceId());
+    }
+
+    private static AgentProjectSyncSetting settingRow(String targetDeviceId) {
+        AgentProjectSyncSetting row = new AgentProjectSyncSetting();
+        row.setProjectId(42);
+        row.setUserId(1);
+        row.setSyncTier("L1");
+        row.setTargetDeviceId(targetDeviceId);
+        return row;
+    }
     private static AgentDeviceSyncCursor cursorRow(String deviceId, int projectId, long applied) {
         AgentDeviceSyncCursor row = new AgentDeviceSyncCursor();
         row.setDeviceId(deviceId);
