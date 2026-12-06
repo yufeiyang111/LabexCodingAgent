@@ -84,7 +84,10 @@ Linux Unix domain socket 只用标准库。`golang.org/x/sys` 保持 `v0.27.0`�
 - **旧二进制不识别 runtime 锁。** 若旧实例没有绑定任何目录，无法靠目录锁发现它；
   安装/升级必须要求用户先正常退出旧 daemon。
 - **Windows 命名管道跨用户实际拒绝尚未在第二个本地标准用户或干净 VM 上验收。**
-  当前只验证了 DACL 结构：恰好一条 ACE、只授予当前用户、不带继承。
+  当前只验证了 SDDL 本身：Windows 能将其解析为合法安全描述符、恰好一条 allow ACE、
+  只授予当前用户、且带该 SDDL 的管道可正常创建并服务连接。管道上实际生效的 ACL
+  无法在单元测试读取——go-winio 的 listenerRoutine 会让实例持续处于
+  `ConnectNamedPipe` 等待态，按名或按句柄打开都会得到 `ERROR_PIPE_BUSY`。
 - **Linux 端点与权限只在开发环境验证过**，目标发行版与 snap 形态尚未验证。
 
 ## 目录
