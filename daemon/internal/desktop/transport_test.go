@@ -8,25 +8,26 @@ import (
 	"time"
 )
 
-// acceptInBackground 让测试里的 listener 真正接受连接，并在连接结束时立即关闭
-// 服务端句柄。返回的通道在后台循环退出后关闭。
+// serveOnceInBackground 在后台接受恰好一条连接并立即关闭服务端句柄，
+// 返回的通道在后台 Accept 返回后关闭。
 //
 // Windows 命名管道的第一个实例处于未连接状态，客户端必须等 Accept 调用
 // ConnectNamedPipe 才能连上；不 Accept 时 Dial 会一直忙等直到超时。
 // 接受后必须立刻关闭服务端连接：只要还有一个实例句柄存活，
 // 同名管道的下一次 ListenPipe（FILE_CREATE）就会失败。
-func acceptInBackground(t *testing.T, listener net.Listener) <-chan struct{} {
+//
+// 只接受一条而不是循环接受：循环会在 Close 之后再次向 winio 的 acceptCh 发送，
+// 而 listenerRoutine 此时已退出，该发送永久阻塞。
+func serveOnceInBackground(t *testing.T, listener net.Listener) <-chan struct{} {
 	t.Helper()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.Close()
+		conn, err := listener.Accept()
+		if err != nil {
+			return
 		}
+		_ = conn.Close()
 	}()
 	return done
 }
@@ -115,20 +116,23 @@ func TestListenAndDialRepeatWithoutLeakingEndpoints(t *testing.T) {
 		if err != nil {
 			t.Fatalf("第 %d 次 Listen: %v", i, err)
 		}
-		accepted := acceptInBackground(t, listener)
+		served := serveOnceInBackground(t, listener)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		conn, err := Dial(ctx, endpoint)
 		cancel()
 		if err != nil {
 			_ = listener.Close()
-			<-accepted
+			<-served
 			t.Fatalf("第 %d 次 Dial: %v", i, err)
 		}
+		// 顺序很关键：必须先等服务端 Accept 返回，再关闭客户端连接。
+		// 若客户端先断开，go-winio 的 connectPipe 会得到 ERROR_NO_DATA 并自动
+		// 创建下一个实例继续等待，Accept 永不返回，测试与 Close 互相卡死。
+		<-served
 		_ = conn.Close()
 		if err := listener.Close(); err != nil {
 			t.Fatalf("第 %d 次 Close: %v", i, err)
 		}
-		<-accepted
 	}
 }

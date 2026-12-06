@@ -8,104 +8,19 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// TestNamedPipeDACLGrantsOnlyCurrentUser 验证管道的 DACL 恰好只有一条 ACE，
-// 且只授予当前用户；没有任何 Everyone / Users / Network / Authenticated Users 条目。
+func contextWithShortTimeout() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 150*time.Millisecond)
+}
+
+// TestCurrentUserSDDLShapeIsExactlyOneAllowACEForCurrentUser 按结构断言
+// Listen 实际使用的 SDDL：受保护 DACL、恰好一条 allow ACE、只授予当前用户。
 //
-// 跨用户实际拒绝仍需第二个本地标准用户或干净 VM 验收（G0 未完成项），
-// 这里只验证 ACL 结构本身没有开口子。
-func TestNamedPipeDACLGrantsOnlyCurrentUser(t *testing.T) {
-	endpoint := Endpoint(t.TempDir())
-	listener, err := Listen(endpoint)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	defer func() { _ = listener.Close() }()
-	// 没有实例进入监听态时，任何按名打开管道的调用都会得到 ERROR_PIPE_BUSY。
-	acceptInBackground(t, listener)
-
-	sd, err := windows.GetNamedSecurityInfo(endpoint, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		t.Fatalf("读取管道 DACL 失败：%v", err)
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		t.Fatalf("管道没有 DACL：%v", err)
-	}
-	if dacl.AceCount != 1 {
-		t.Fatalf("管道 DACL 必须恰好 1 条 ACE，实际 %d", dacl.AceCount)
-	}
-
-	var ace *windows.ACCESS_ALLOWED_ACE
-	if err := windows.GetAce(dacl, 0, &ace); err != nil {
-		t.Fatalf("GetAce: %v", err)
-	}
-	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-		t.Fatalf("ACE 类型必须是 ACCESS_ALLOWED，实际 %d", ace.Header.AceType)
-	}
-	// GA（GENERIC_ALL）在管道对象上被展开成 FILE_ALL_ACCESS(0x1F01FF) 后存储，
-	// 因此这里断言展开后的具体掩码，而不是 GENERIC_ALL 常量本身。
-	const fileAllAccess = 0x1F01FF
-	if ace.Mask != fileAllAccess {
-		t.Fatalf("ACE 掩码必须是 FILE_ALL_ACCESS(0x%x)，实际 0x%x", fileAllAccess, ace.Mask)
-	}
-
-	allowedSID := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-	currentUser, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		t.Fatalf("读取当前用户 SID 失败：%v", err)
-	}
-	if !windows.EqualSid(allowedSID, currentUser.User.Sid) {
-		t.Fatalf("唯一 ACE 必须授予当前用户，实际授予 %s，当前用户 %s",
-			allowedSID.String(), currentUser.User.Sid.String())
-	}
-
-	for _, broad := range []string{
-		"S-1-1-0",     // Everyone
-		"S-1-5-11",    // Authenticated Users
-		"S-1-5-32-545", // Users
-		"S-1-5-2",     // Network
-		"S-1-5-32-546", // Guests
-	} {
-		sid, err := windows.StringToSid(broad)
-		if err != nil {
-			t.Fatalf("StringToSid(%s): %v", broad, err)
-		}
-		if windows.EqualSid(allowedSID, sid) {
-			t.Fatalf("管道不得授权给宽泛主体 %s", broad)
-		}
-	}
-}
-
-// TestNamedPipeDACLIsProtectedWithoutInheritance 验证 D:P：没有继承来的额外 ACE。
-func TestNamedPipeDACLIsProtectedWithoutInheritance(t *testing.T) {
-	endpoint := Endpoint(t.TempDir())
-	listener, err := Listen(endpoint)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	defer func() { _ = listener.Close() }()
-	acceptInBackground(t, listener)
-
-	sd, err := windows.GetNamedSecurityInfo(endpoint, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		t.Fatalf("读取管道 DACL 失败：%v", err)
-	}
-	sddl := sd.String()
-	if !strings.Contains(sddl, "D:P") {
-		t.Fatalf("管道 DACL 必须受保护且不带继承（D:P），实际 SDDL：%s", sddl)
-	}
-	if strings.Contains(sddl, "D:PAI") || strings.Contains(sddl, "D:(A") {
-		t.Fatalf("管道 DACL 不得带继承标志，实际 SDDL：%s", sddl)
-	}
-}
-
-// TestCurrentUserSDDLShapeIsExactlyOneAllowACEForCurrentUser 按结构断言 SDDL，
-// 不用子串匹配（S-1-5-2 会误命中 S-1-5-21-… 形式的真实用户 SID）。
+// 不用裸子串匹配宽泛主体：S-1-5-2（Network）是真实用户 SID S-1-5-21-… 的前缀，
+// 裸 Contains 会误命中。
 func TestCurrentUserSDDLShapeIsExactlyOneAllowACEForCurrentUser(t *testing.T) {
 	sddl, err := currentUserSDDL()
 	if err != nil {
@@ -115,26 +30,104 @@ func TestCurrentUserSDDLShapeIsExactlyOneAllowACEForCurrentUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取当前用户 SID 失败：%v", err)
 	}
+
 	want := "D:P(A;;GA;;;" + currentUser.User.Sid.String() + ")"
 	if sddl != want {
 		t.Fatalf("SDDL 形状必须精确为 %q，实际 %q", want, sddl)
 	}
-	// 精确形状已经排除了其他 ACE；这里只额外确认宽泛主体的 SID 字符串没有以
-	// 独立 ACE 出现。S-1-5-2（Network）是 S-1-5-21-… 的前缀，不能用裸子串匹配，
-	// 所以只检查以 ";;;" 结尾的 ACE 尾部。
-	aceSuffix := ";;;" + currentUser.User.Sid.String() + ")"
-	if strings.Count(sddl, aceSuffix) != 1 || strings.Count(sddl, ";;;") != 1 {
+	// D:P = DACL 存在且受保护（不继承）；D:PAI / D:(A… 都表示带继承标志。
+	if !strings.HasPrefix(sddl, "D:P(") {
+		t.Fatalf("DACL 必须是受保护且无继承（D:P），实际：%s", sddl)
+	}
+	if strings.Count(sddl, ";;;") != 1 {
 		t.Fatalf("SDDL 必须恰好一条 ACE：%s", sddl)
 	}
-	for _, broad := range []string{"S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-2", "S-1-5-32-546"} {
+
+	for _, broad := range []string{
+		"S-1-1-0",      // Everyone
+		"S-1-5-11",     // Authenticated Users
+		"S-1-5-32-545", // Users
+		"S-1-5-2",      // Network
+		"S-1-5-32-546", // Guests
+	} {
 		sid, err := windows.StringToSid(broad)
 		if err != nil {
 			t.Fatalf("StringToSid(%s): %v", broad, err)
 		}
 		if strings.Contains(sddl, ";;;"+sid.String()+")") {
-			t.Fatalf("SDDL 不得包含宽泛主体 %s：%s", broad, sddl)
+			t.Fatalf("SDDL 不得把权限授予宽泛主体 %s：%s", broad, sddl)
 		}
 	}
+}
+
+// TestCurrentUserSDDLIsAcceptedByWindowsSecurityDescriptor 验证该 SDDL 能被
+// Windows 解析成合法安全描述符，并确实只含一条授予当前用户的 allow ACE。
+//
+// 这是本测试能在单元层做到的最强验证：go-winio 的 listenerRoutine 会让管道实例
+// 持续处于 ConnectNamedPipe 等待态，因此无论按名（GetNamedSecurityInfo）还是自行
+// CreateFile 按句柄读取已监听管道，都会得到 ERROR_PIPE_BUSY，读不到真实管道 ACL。
+// 管道实际生效的 ACL 只能由 G6 的跨用户实机验收确认。
+func TestCurrentUserSDDLIsAcceptedByWindowsSecurityDescriptor(t *testing.T) {
+	sddl, err := currentUserSDDL()
+	if err != nil {
+		t.Fatalf("currentUserSDDL: %v", err)
+	}
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatalf("Windows 拒绝该 SDDL：%v", err)
+	}
+	if !sd.IsValid() {
+		t.Fatal("生成的安全描述符必须有效")
+	}
+
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatalf("安全描述符没有 DACL：%v", err)
+	}
+	if dacl.AceCount != 1 {
+		t.Fatalf("DACL 必须恰好 1 条 ACE，实际 %d 条", dacl.AceCount)
+	}
+
+	var ace *windows.ACCESS_ALLOWED_ACE
+	if err := windows.GetAce(dacl, 0, &ace); err != nil {
+		t.Fatalf("GetAce: %v", err)
+	}
+	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+		t.Fatalf("ACE 类型必须是 ACCESS_ALLOWED，实际 %d", ace.Header.AceType)
+	}
+	// GA（GENERIC_ALL）在这个结构里以通用位保存；管道对象上会被展开成 FILE_ALL_ACCESS。
+	if ace.Mask&windows.GENERIC_ALL == 0 {
+		t.Fatalf("ACE 必须授予 GENERIC_ALL，实际掩码 0x%x", ace.Mask)
+	}
+
+	currentUser, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatalf("读取当前用户 SID 失败：%v", err)
+	}
+	if !strings.Contains(sd.String(), currentUser.User.Sid.String()) {
+		t.Fatalf("DACL 必须授予当前用户 %s，实际：%s", currentUser.User.Sid.String(), sd.String())
+	}
+}
+
+// TestListenSucceedsWithCurrentUserOnlySDDL 验证带该 SDDL 的管道能正常创建并服务连接，
+// 即 SDDL 不会让 Listen 失败。
+func TestListenSucceedsWithCurrentUserOnlySDDL(t *testing.T) {
+	endpoint := Endpoint(t.TempDir())
+	listener, err := Listen(endpoint)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	served := serveOnceInBackground(t, listener)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, err := Dial(ctx, endpoint)
+	if err != nil {
+		t.Fatalf("当前用户必须能连接自己的管道：%v", err)
+	}
+	<-served
+	_ = conn.Close()
 }
 
 // TestDialReportsNotRespondingWhenPipeExistsButNobodyAccepts 验证端点存在但
@@ -148,7 +141,7 @@ func TestDialReportsNotRespondingWhenPipeExistsButNobodyAccepts(t *testing.T) {
 	}
 	defer func() { _ = listener.Close() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := contextWithShortTimeout()
 	defer cancel()
 	_, err = Dial(ctx, endpoint)
 	if err == nil {
