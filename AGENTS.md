@@ -1,14 +1,18 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file provides guidance to coding agents (OpenCode / Codex / Claude Code) working in this repository.
 
 ---
 
 ## Project at a glance
 
-LabexAgent 是从 Labex 云编程工作台剥离出来的独立版本：Spring Boot 3 后端 + Vue 3 前端，提供 Agent 工作区、项目文件操作、终端、MCP 服务配置、流式对话、以及改动 diff 的 apply / reject / undo 流程。鉴权靠 JWT，subject 是用户数字 ID（前端代码仍以 `studentId` 命名沿用历史逻辑）。
+LabexAgent 是从 Labex 云编程工作台剥离出来的独立版本：Spring Boot 3 后端 + Vue 3 前端，提供 Agent 工作区、项目文件操作、终端、MCP 服务配置、流式对话、以及改动 diff 的 apply / reject / undo 流程；`daemon/` 是配套的桌面同步常驻进程（Go 1.24 独立 module）。鉴权靠 JWT，subject 是用户数字 ID（前端代码仍以 `studentId` 命名沿用历史逻辑）。
+
+三个独立构建单元：`backend/`（Maven）、`frontend/`（Vite）、`daemon/`（Go，不参与 Maven/npm 构建）；`shared/` 存放跨语言契约向量 JSON，被三端测试共同读取。
 
 完整的启动步骤、环境变量、端口表、故障排查都在 [README.md](README.md) 里。**改 AGENTS.md 之前先读一遍 README.md，不要重复里面的内容。**
+
+`docs/`、`CLAUDE.md`、`LabexAgent.md` 整体被 `.gitignore` 忽略（本地可见、不会推送到仓库）。必须随代码走的契约要写在代码目录里（先例：`backend/src/main/java/com/labex/labexagent/sync/README.md`、`frontend/src/composables/sync/STATUS.md`），不要只写进 `docs/`。
 
 ---
 
@@ -83,7 +87,7 @@ Provider 请求、预算、压缩选择和恢复必须以 `AgentRunMessage` / `A
 2. 引入新的权威模型或 projector，先双写并做 shadow compare；
 3. 切换读取路径后，监控旧路径是否仍被写入；
 4. 旧路径只保留明确的兼容投影，达到删除条件后立刻删除；
-5. 运行后端单测、前端测试、构建和 live smoke；
+5. 运行后端单测、前端测试、构建和 live smoke（范围按「测试执行纪律」一节的改动类型表，不跑全量）；
 6. 最终报告必须区分“源码/测试通过”和“已启动 JVM/浏览器真实验证”。
 
 禁止一次性重写整个 AgentLoopEngine、整个前端工作区或数据库；优先围绕单一事实源、协议 projector、持久化 compaction 和生命周期服务分阶段收敛。
@@ -132,7 +136,7 @@ Provider 请求、预算、压缩选择和恢复必须以 `AgentRunMessage` / `A
 - 新增配置按域归入已有 properties 类，或在域包内新建一个；禁止建一个包罗万象的 `Constants` 类。新增环境变量必须同步更新 README 对应表格和 `.env.example`。
 - 纯协议常量（JWT claim、事件类型、状态枚举值、命名空间字符串等不需要用户调参的）留在所属模块内且只定义一次，全仓库引用，不得复制。
 - 前端同理：可调常量集中到一个 constants 模块，禁止在组件里内联魔法数字。
-- 已知待收敛点（改动到这些文件时必须顺手收敛，不得新增同类硬编码）：`LlmProviderFactory.buildConfig` 的 `32768`、`OpenAiCompatibleProvider` 的 `8192`、`CompactionAgent` 的 `128 / 1_200 / 1_800`、`MiniMaxChat` / `OllamaChat` 的 `8192 / 4096`、`AgentModelConfigService.DEFAULT_MAX_TOKENS`，以及 `ProjectTerminalService` 与 `AgentApprovedCommandExecutor` 重复的 `MAX_OUTPUT_CHARS = 60_000`。
+- 已知待收敛点（改动到这些文件时必须顺手收敛，不得新增同类硬编码）：`MiniMaxChat` / `OllamaChat` 的 `8192 / 4096`，以及 `ProjectTerminalService` 与 `commandsecurity/AgentApprovedCommandExecutor` 重复的 `MAX_OUTPUT_CHARS = 60_000`。
 
 **8.3 复用优先，禁止复制粘贴**
 
@@ -146,12 +150,9 @@ Provider 请求、预算、压缩选择和恢复必须以 `AgentRunMessage` / `A
 任何涉及**代码上线、版本发布、环境升级或数据库变更**的任务，AI Agent 必须严格查阅并遵循 [CI/CD 自动化流水线发布与数据库迁移规范手册 (deploy/linux/CI_CD_DEPLOYMENT_PLAYBOOK.md)](deploy/linux/CI_CD_DEPLOYMENT_PLAYBOOK.md)：
 
 - **禁止生产现编译**：生产机为 2GB 低内存环境，所有编译打包必须交由 GitHub Actions 云端隔离容器完成，严禁在生产机执行 `mvn package` 或 `npm run build`。
-- **发布前三道强制门禁**：
-  1. 后端单测/编译检查：`mvn -s settings-local.xml test-compile -DskipTests`；
-  2. 前端单元测试全绿：`npm run test`（330+ 自动化用例）；
-  3. 前端生产打包与预算：`npx vite build && node scripts/check-chunk-budget.mjs`。
+- **本地验证用 preflight**：`node scripts/preflight-release.mjs`（可 `--fast` / `--only=`）在 push 前复刻 CI 判据；注意 migrations 命名门禁要求严格 `upgrade-YYYYMMDD.sql`。
 - **数据库增量迁移铁律**：严禁直接导入全量 `schema.sql`。涉及表结构或索引变更时，必须编写幂等脚本 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，使用存储过程与 `information_schema` 校验 `IF NOT EXISTS`，做到重复执行零破坏、零报错，同时对齐更新开发基线 `backend/src/main/resources/sql/schema.sql`。
-- **触发规范**：优先通过推送语义化版本标签 `v*`（如 `git tag -a v1.0.0` && `git push origin v1.0.0`）或在 GitHub Actions 页面手动运行流水线，保障容器拉取与服务重启的确定性。
+- **触发规范**：推送语义化版本标签 `v*`（如 `git tag -a v1.0.0` && `git push origin v1.0.0`）或在 GitHub Actions 页面手动运行流水线，保障容器拉取与服务重启的确定性。注意 `v*` 标签会同时触发 `deploy.yml`（生产发布）和 `daemon-release.yml`（daemon 二进制），只发 daemon 也会带一次完整生产发布。
 
 ### 10. 生产数据库受控迁移：当前剩余风险（2026-10-29）
 
@@ -184,21 +185,79 @@ mvn test                                               # 跑后端单测（sprin
 
 主类：[com.labex.LabexAgentApplication](backend/src/main/java/com/labex/LabexAgentApplication.java)，带 `@MapperScan("com.labex.mapper")`。
 
+后端测试**不启动 Spring 容器**：450 个测试文件里没有 `@SpringBootTest`，MyBatis 测试手工装配 `SqlSession` + H2 内存库；真实 MySQL 用例（`AgentSyncFeedServiceMySqlIsolationTest` 等）在缺少 `LABEX_AGENT_DB_PASSWORD` 时经 `assumeTrue` 自动跳过。所以 `mvn test` 不需要本地 DB，但"全绿"不代表 MySQL 语义被验证过。
+
 ### Frontend (Vue 3, Vite)
 
 ```bash
 cd frontend
 npm install                                            # 仅首次或依赖变更后
 npm run dev                                            # 开发服务器：http://localhost:3000
-npm run build                                          # 生产构建，产物在 frontend/dist
+npm run test                                           # node --test 收集 src/**/*.test.mjs（130+ 文件）
+npm run check:undef                                    # acorn 作用域检查，等价 ESLint no-undef
+npm run build                                          # vite build + chunk 预算检查
 npm run preview                                        # 本地预览生产构建
+node --test src/composables/sync/syncVerdictVectors.test.mjs   # 跑单个测试文件
 ```
 
-`vite.config.js` 里 `/api` 代理到 `http://localhost:8080`（含 WebSocket 透传 `ws: true`，流式对话依赖这个）。**改了 vite 配置必须重启 dev server。**
+`vite.config.js` 里 `/api` **和 `/ws`** 都代理到 `http://localhost:8080`（可用 `VITE_API_TARGET` 覆盖；含 WebSocket 透传 `ws: true`）。**改了 vite 配置必须重启 dev server。**
+
+前端测试大多是**读源码做正则断言**（`readFile` + `assert.match`），不挂载组件：改 `.vue` 的结构、props、import 语句会打破对应的 `.test.mjs`。`npm run build` 会检查 chunk 预算（`CloudWorkspace-` / `index-` / `TerminalPanel-` 各自恰好一个 chunk 且不超预算），改懒加载会同时踩"恰好一个"和体积上限两条。
+
+### Desktop daemon（Go 1.24，`daemon/`）
+
+```bash
+cd daemon
+go vet ./...                                            # deploy.yml 的 daemon 门禁
+go test ./internal/... ./cmd/labex-daemon/... -count=1  # daemon-release.yml 只测受测包
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>" ./cmd/labex-daemon
+```
+
+- `daemon/` 是独立 Go module（`github.com/yufeiyang111/LabexCodingAgent/daemon`，唯一外部依赖 gorilla/websocket），没有 go.work：**所有 go 命令必须在 `daemon/` 里跑**。
+- **只构建 `./cmd/labex-daemon`**：`cmd/bench-*`、`cmd/live-*` 是诊断/验收辅助命令（live-* 需要真实后端 + JWT），不随发布编译。
+- `cmd/bench-sync-write/cputime_windows.go` 只有 Windows 实现：Linux/CI 上 `go vet ./...` / `go test ./...` 会报 `undefined: cpuTime`。
+- 版本由 ldflags 注入 `main.version`，未注入时 `--version` 显示 `dev`；CLI 版本必须与 `auth.hello` 上报的 `daemon_version` 一致（`main_test` 覆盖）。
+- 凭据/配置在 `%LOCALAPPDATA%\LabexAgent\`（Linux `$XDG_CONFIG_HOME/labex-agent/`）：`device.json`（0600）、`config.json`（目录绑定）、journal 同目录；`run --bind 42=路径` 只是本次临时绑定，不落盘。
+- 协议：daemon 只发起出站连接 `/api/ws/device`（`--server` 根地址不带 `/api`）；关闭码 4401 吊销（清凭据不重连）/ 4403 待网页确认 / 4409 被新连接顶替 / 4426 协议不兼容，与后端 `DeviceRevokedCloseStatus` 逐条对应；`protocolVersion = 1` 对应后端 `labex-agent.device.protocol-min/max`。
+- 同步的两条进度线（`afterChangeSetId` + `tailUpdateTime`/`tailChangeId`）必须分开保存，契约见 `backend/src/main/java/com/labex/labexagent/sync/README.md`。
+
+### 跨语言契约向量（`shared/`）
+
+- `shared/sync-verdict-vectors.json`：由 JS 实现（`frontend/src/composables/sync/syncFileVerdict.js`）经 `frontend/scripts/acceptance/generate-verdict-vectors.mjs` 生成，JS 测试和 Go `internal/sync` 测试读同一份文件；CI 跑 `--check`。
+- `shared/sync-transport-vectors.json`：由后端 `SyncTransportVectorsTest` 从服务端实现生成（回写用 `-Dlabex.sync.writeTransportVectors=true`），Go 测试断言能复现同样的片数 / 片长 / CRC32。
+- **改判定顺序或分片算法必须同时跑三端（JS / Go / Java）**，不能手改 JSON。
+
+### 测试执行纪律
+
+**全量测试只属于 preflight 和 CI，开发过程中不执行全量测试。** 后端全量 `mvn test`（约 2400+ 用例、20~40 分钟）跑在 CI 的 `Gate - Backend Full Test Suite`；前端全量 `npm run test` 跑在 CI 和 preflight 的 `frontend-test` 门禁。本地开发再跑一遍是重复付费：跑绿了不额外证明什么，跑红了多半是本地环境差异（例如 export 了 `LABEX_AGENT_DB_*` 会顶掉 `.env`，把 `LabexAgentDatasourceConfigurationTest` 跑挂）。
+
+开发过程中按改动范围跑对应门禁：
+
+| 改动性质 | 开发中本地门禁 |
+|---|---|
+| 单类 / 单包内部逻辑 | 该包测试 + `mvn compile` |
+| 共享构造器、bean 装配、启动路径 | 该包测试 + 全仓扫描型测试（如 `BeanConstructorWiringTest`）+ **启动一次真实 JVM 看 `Started`** |
+| schema / 迁移 | 迁移测试 + 隔离库实跑 + 启动一次 |
+| 前端单组件 / 单 composable | 对应 `*.test.mjs` + `npm run check:undef`；未改 `.vue` 结构或懒加载时不必跑 `npm run build` |
+| 跨语言契约（`shared/*.json`） | 三端（JS / Go / Java）对应测试，见上一节 |
+| 涉及运行状态、审批、上下文、工具调用、SSE、前端回放 | 第 6 节那套场景，逐条覆盖 |
+| 发版前 | `preflight-release.mjs`（前端全量 + 后端 `test-compile` + 高风险回归）；后端全量由 CI 承担 |
+
+注意 preflight **不含**后端全量测试：它的 `backend` 门禁只做 `test-compile`，`backend-tests` 只跑 7 个高风险测试类。需要后端全量时必须走 CI，不要在本地手工补跑。
+
+少数"对应功能"本身就是全仓范围的测试（`BeanConstructorWiringTest` 扫整个 `com.labex`、`AdditiveSchemaMigratorTimingTest` 断言全量 DDL 条数），改到相关代码时必须跑——它们秒级完成，不属于全量测试。
+
+结论按"源码/测试通过"与"已启动 JVM / 浏览器真实验证"分开写；没有真实验证就不要写成已验证。
+
+### 发布前本地门禁
+
+`node scripts/preflight-release.mjs`（可 `--fast` / `--only=seed,migrations,frontend-undef,file-lines,...`）复刻 CI 判据。CI（`.github/workflows/deploy.yml`）顺序：verify-seed-version → npm ci → check:undef → check-file-lines → npm run test → verdict vectors `--check` → daemon `go vet`/`go test` → `SyncTransportVectorsTest` → `npm run build` → 后端高风险回归 → 后端全量 `mvn test`。
+
+`scripts/check-file-lines.mjs` 强制 400 行/文件上限，只对登记过的目录生效（前端 sync/device 目录、`daemon/internal/sync`、`daemon/internal/device`、`daemon/cmd/labex-daemon`）；**新增受约束目录必须先在脚本 `DEFAULT_TARGETS` 里登记**。迁移文件名必须是 `upgrade-YYYYMMDD.sql`（preflight 的 migrations 门禁会拒绝其他形式；CI 不查命名，`apply-migrations.sh` 只按 `upgrade-*.sql` 排序执行）。
 
 ### 没有的命令
 
-仓库里**没有**前端 lint、format、test 脚本（package.json 里只有 `dev` / `build` / `preview`）。后端也没有单独的 `lint` 或 `format` profile。引入任何新的构建工具前先确认不会和现有依赖打架。
+前端没有 ESLint / Prettier / `tsc` typecheck（`tsconfig.json` 存在但没有 typecheck script）；后端也没有单独的 `lint` / `format` profile。引入任何新的构建工具前先确认不会和现有依赖打架。
 
 ---
 
@@ -219,9 +278,9 @@ npm run preview                                        # 本地预览生产构�
 | `service/ProjectTerminalService` | 项目内终端命令调度 |
 | `filter/JwtAuthenticationFilter` | 解析 `Authorization: Bearer <token>` 写入 `Authentication` |
 | `security/JwtUtil` | JWT 签发 / 解析 |
-| `config/SecurityConfig` | 全部路径 `authenticated()`，仅 `/auth/**`、`/error`、`/preview/**`、`/ws/**` 放行；CORS 全部 origin |
-| `config/MybatisPlusConfig`、`config/WebSocketConfig` | MyBatis-Plus 分页 / WebSocket 端点注册 |
-| `entity/` | MyBatis-Plus 实体，命名沿用历史：`AppUser`（对应表 `t_user`）、`StudentProject`（`t_student_project`）、`AgentConversation`、`AgentMessage`、`AgentTask`、`AgentChangeSet`、`AgentFileChange`、`AgentModelConfig`、`AgentMcpServer`、`AgentSkill`、`AgentTokenUsage`、`AgentVerification` |
+| `config/SecurityConfig` | 默认 `authenticated()`；放行 `/auth/**`、`/error`、`/preview/**`、`/ws/**`、`/ops/**`、`/git/**`、`/sync/download/**`、`/devices/register`、`/tutorials`（后三类靠 ticket / 配对码 / 设备头自校验，不是漏配过滤器） |
+| `config/MybatisPlusConfig`、`config/WebSocketConfig` | MyBatis-Plus 分页 / WebSocket 端点注册（`/ws/terminal` 终端、`/ws/device` 设备通道） |
+| `entity/` | MyBatis-Plus 实体，命名沿用历史：`AppUser`（对应表 `t_user`）、`StudentProject`（`t_student_project`）、`AgentConversation`、`AgentMessage`、`AgentTask`、`AgentChangeSet`、`AgentFileChange`、`AgentModelConfig`、`AgentMcpServer`、`AgentSkill`、`AgentTokenUsage`、`AgentVerification`、`AgentPermissionApproval`、`AgentRunEvent`、`AgentRunOutbox`、`AgentRunInteraction`、`AgentRunArtifact`、`AgentSubagent`（含 `parentSubagentId` 支持树形结构）、`AgentSubagentEvent`、`AgentEvaluationRun` |
 | `mapper/` | MyBatis-Plus BaseMapper，每个 entity 一个 |
 | `common/Result` | 统一返回 `{code, data, message}`（前端 request.js 里只把 `code === 0` 视作成功） |
 
@@ -239,7 +298,7 @@ HTTP request
       → LlmProviderFactory                ← 选 provider（OpenAiCompatibleProvider 等）
       → 模型返回 tool_call 序列
       → ToolRegistry                      ← 按 name 找实现
-      → labexagent/tool/impl/*Tool        ← 27 个工具
+      → labexagent/tool/impl/*Tool        ← 31 个模型可见工具
       → DiffService / GitSnapshotService  ← 改动落盘 / 回滚
       → AgentSsePublisher                 ← 通过 SSE 把事件流式推回前端
 ```
@@ -248,8 +307,8 @@ HTTP request
 
 | 包 | 职责 |
 |---|---|
-| `runtime/AgentLoopEngine` | Agent 主循环、SSE 推送、工具调度、错误恢复（`MAX_RECOVERABLE_MODEL_ERRORS = 10`） |
-| `runtime/AgentContext` / `AgentContextManager` | 会话级上下文（消息历史、工具结果、token 计数） |
+| `runtime/AgentLoopEngine` | Agent 主循环、SSE 推送、工具调度（约 6000 行单文件，改动要小步）；循环/预算阈值集中在 `AgentLoopProperties`（`labex-agent.loop.*`），总轮数上限默认 0 = 不启用 |
+| `runtime/AgentContext` / `AgentContextManager` | 会话级派生缓存（token 计数、上下文视图）；**不是 transcript 权威**——权威在 `AgentRunMessage` / `AgentRunPart`（见治理第 2 节） |
 | `runtime/AgentCancellationRegistry` | 中断信号（前端 `/agent/interrupt`） |
 | `runtime/AgentSsePublisher` | Spring `SseEmitter` 封装 |
 | `runtime/ToolCallExtractor` | 从模型输出里解析 tool_call JSON |
@@ -261,7 +320,7 @@ HTTP request
 | `service/AgentPostEditHookService` | 文件改完之后的钩子（lint、format、auto-test） |
 | `service/AgentWorkspaceMemoryService` | 跨会话的 workspace 记忆 |
 | `service/ProjectCodeMapService` / `ProjectIndexService` | 项目代码索引（repo map、文件树） |
-| `tool/AgentTool` (接口) + `tool/impl/*Tool` | 27 个工具实现（看 [tool/impl/](backend/src/main/java/com/labex/labexagent/tool/impl/) 列表） |
+| `tool/AgentTool` (接口) + `tool/impl/*Tool` | 34 个实现类，31 个注册给模型（`repo_clone` / `external_directory` 在 `ToolRegistry.DISABLED_TOOLS` 禁用、`invalid` 仅内部；旧名经 `ToolRegistry.COMPATIBILITY_ALIASES` 映射） |
 | `tool/ToolRegistry` | 按 name 注册 / 查找工具实现 |
 | `permission/*` | 工具调用前的权限规则匹配 + 等待前端 approve |
 | `llm/LlmProvider` (接口) + `OpenAiCompatibleProvider` | 抽象 LLM 调用；走 OpenAI-compatible 协议 |
@@ -272,9 +331,12 @@ HTTP request
 | `prompt/LabexSystemPrompt` | 系统提示词装配 |
 | `terminal/TerminalWebSocketHandler` + `TerminalSession` | 项目内交互式终端（WebSocket） |
 | `command/*` | Agent 内部命令（区别于终端命令） |
+| `run/AgentRunLifecycleService` + `AgentRunStateMachine` | `AgentTask.status` 唯一写入入口、状态机与租约（见治理第 3 节） |
+| `device/` | 设备配对 / 凭据 / `/ws/device` 长连接（`DeviceChannelHandler`）、`DeviceRevokedCloseStatus` 关闭码契约 |
+| `sync/` | 桌面同步供给：`/agent/changes/feed` 只读投影、`sync.*` WSS 下发、下载票据；**契约见本包 `README.md`** |
 | `dto/AgentEvent` + `AgentStreamRequest` | SSE 事件 / 流式请求体 |
 
-工具列表（[backend/src/main/java/com/labex/labexagent/tool/impl/](backend/src/main/java/com/labex/labexagent/tool/impl/)）按使用频率看：`ReadFileTool`、`WriteFileTool`、`EditFileTool`、`ApplyPatchTool`、`BashTool`、`RunCommandTool`、`ExecuteCodeTool`、`RunTestsTool`、`GrepTool`、`GlobTool`、`SearchCodeTool`、`RepoMapTool`、`RepoCloneTool`、`ListFilesTool`、`LspTool` / `LspSymbolsTool`、`WebSearchTool`、`WebFetchTool`、`ImageUnderstandingTool`、`RetrieveContextTool`、`SkillTool`、`McpCallTool`、`TodoWriteTool`、`CreatePlanTool`、`PlanExitTool`、`QuestionTool`、`DiagnosticsTool`、`ExternalDirectoryTool`、`ContextNoteTool`，加占位 `InvalidTool` 和别名配置 `AgentAliasToolConfig`。
+工具列表（[backend/src/main/java/com/labex/labexagent/tool/impl/](backend/src/main/java/com/labex/labexagent/tool/impl/)，34 个类）：`ReadFileTool`、`WriteFileTool`、`EditFileTool`、`ApplyPatchTool`、`BashTool`、`RunCommandTool`、`ExecuteCodeTool`、`RunTestsTool`、`GrepTool`、`GlobTool`、`SearchCodeTool`、`RepoMapTool`、`ProjectOverviewTool`、`ReadToolOutputTool`、`ListFilesTool`、`LspTool`（旧名 `lsp_symbols` / `diagnostics` 是兼容别名）、`WebSearchTool`、`WebFetchTool`、`ImageUnderstandingTool`、`RetrieveContextTool`、`SkillTool`、`McpCallTool`、`TodoWriteTool`、`CreatePlanTool`、`PlanExitTool`、`QuestionTool`、`TaskTool`、`ProposeProjectConfigTool`、`StartPreviewTool`、`StopPreviewTool`、`ContextNoteTool`；`RepoCloneTool` / `ExternalDirectoryTool` 已禁用，`InvalidTool` 是内部占位。plan / explore 模式的工具白名单在 `ToolRegistry.MODE_ALLOWED_TOOLS`。
 
 ### RAG 子系统 (`com.labex.rag.*`)
 
@@ -289,22 +351,22 @@ HTTP request
 ## Frontend architecture
 
 ```
-main.js  ── 装载 Pinia、Vue Router、Element Plus、wabi-sabi.scss
+main.js  ── 装载 Pinia、Vue Router、主题 store；Element Plus 按需引入（unplugin-vue-components + ElementPlusResolver，不要 app.use(ElementPlus)）
   └─ App.vue
-       ├─ router/index.js  ── 3 条路由
-       │    ├─ /login                       → views/Login.vue        (anon)
-       │    ├─ /projects                    → views/CloudSpace.vue   (auth)
-       │    └─ /workspace/:projectId        → views/CloudWorkspace.vue (auth)
+       ├─ router/index.js  ── 懒加载路由（懒加载 chunk 受 check-chunk-budget 门禁约束）
+       │    ├─ / /login /legal/:slug /tutorials(/:slug) /ops          (公开)
+       │    └─ /projects /workspace/:projectId /devices               (auth)
        └─ stores/user.js   ── token + userInfo (localStorage 持久化)
             └─ utils/request.js  ── axios 实例，baseURL /api，自动带 Bearer
                  └─ api/index.js ── 所有后端 API 封装 (authApi / projectApi)
 ```
 
 - `components/cloud/` 是 CloudSpace / CloudWorkspace 里用到的子组件。
+- `components/sync/` + `composables/sync/`、`composables/device/` 是桌面同步与设备管理的前端侧（与 `daemon/`、后端 `sync/` 走同一套契约；STATUS.md 说明接线范围）。
 - `components/terminal/` 是 xterm 终端封装（`@xterm/xterm` + `addon-fit` / `addon-search` / `addon-web-links`）。
 - `components/MonacoEditor.vue` + `@guolao/vue-monaco-editor` 提供编辑器。
 - 主题样式：[src/styles/wabi-sabi.scss](frontend/src/styles/wabi-sabi.scss)。
-- 鉴权守卫在 [router/index.js](frontend/src/router/index.js) 的 `beforeEach`：未登录访问受保护路由会被踢到 `/login`。
+- 鉴权守卫在 [router/index.js](frontend/src/router/index.js) 的 `beforeEach`：未登录访问受保护路由会被踢到 `/`（Landing），不是 `/login`。
 
 API 调用全部走 `projectApi.xxx(projectId, ...)` 形式，路径前缀 `/student/projects/{id}/...`。**新增前端 API 调用时在 `src/api/index.js` 集中加，不要在组件里写裸 axios。**
 
@@ -312,8 +374,9 @@ API 调用全部走 `projectApi.xxx(projectId, ...)` 形式，路径前缀 `/stu
 
 ## Configuration & data
 
-- 后端配置：[backend/src/main/resources/application.yml](backend/src/main/resources/application.yml)。所有环境变量都带默认值，所以即便不 export 也能起来，但生产环境必须覆盖 `LABEX_AGENT_JWT_SECRET`、`LABEX_AGENT_DB_PASSWORD`、`MINIMAX_API_KEY`。
-- 本地开发默认由 `spring.sql.init.mode: always` 在启动时执行 [schema.sql](backend/src/main/resources/sql/schema.sql) 与 `data.sql`。**生产 profile 强制 `never`，且启动期 `AdditiveSchemaMigrator` / `AuthSchemaMigrator` 不加载**；生产结构变更只能新增 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，由发布流水线的 `apply-migrations.sh` 按台账执行。
+- 后端配置：[backend/src/main/resources/application.yml](backend/src/main/resources/application.yml)。所有环境变量都带默认值，所以即便不 export 也能起来，但生产环境必须覆盖 `LABEX_AGENT_JWT_SECRET`（≥64 字节，不能用占位值）、`LABEX_AGENT_DB_PASSWORD`、`LABEX_AGENT_SECRET_STORE_MASTER_KEY`（Base64 32 字节）、`MINIMAX_API_KEY`——缺了会被 `ProductionStartupValidator` 直接拒绝启动。
+- `application.yml` 通过 `spring.config.import` 读取 `${user.dir}/../.env` 与 `${user.dir}/.env`：从 `backend/` 目录启动才会加载仓库根的 `.env`。`.env` 已被 gitignore，不要提交。
+- 本地开发默认由 `spring.sql.init.mode: always` 在启动时执行 [schema.sql](backend/src/main/resources/sql/schema.sql) 与 `data.sql`。**生产 profile 强制 `never`，且启动期 `AdditiveSchemaMigrator` / `AuthSchemaMigrator` 不加载（`@Profile("!prod & !production")`）**；生产结构变更只能新增 `deploy/linux/migrations/upgrade-YYYYMMDD.sql`，由发布流水线的 `apply-migrations.sh` 按台账执行。
 - 前端配置：[frontend/vite.config.js](frontend/vite.config.js)（别名、端口、代理）。
 - 用户级运行时数据落在 `${LABEX_AGENT_PROJECT_BASE_PATH}`（默认 `D:/LabexAgent/workspaces`）下，**已被 .gitignore 忽略**。
 
@@ -324,9 +387,11 @@ API 调用全部走 `projectApi.xxx(projectId, ...)` 形式，路径前缀 `/stu
 - **改了 application.yml 里的 `server.servlet.context-path`**：前端 Vite 代理的 `target` 也要相应调整（默认就是 `/api`）。
 - **改了 vite.config.js 里 `proxy['/api'].target`**：必须重启 Vite dev server，HMR 不会重载代理配置。
 - **改了 vite.config.js 把 `ws: true` 去掉**：流式对话回退成一次性返回，用户体验直接崩。
-- **`AgentLoopEngine` 用的是 `SseEmitter`**，不是 WebSocket；前端对应看 `api/index.js` 里 `askAgent` 的调用方式（注意 `EVENTSOURCE` 客户端行为和 reconnect）。
-- **`TerminalWebSocketHandler` 才走 WebSocket**，端口和 SSE 不共享连接池。
-- **新增 Tool**：实现 `labexagent/tool/AgentTool` 接口，然后在 `ToolRegistry` 里注册。权限策略对应在 `labexagent/permission/DefaultPermissionRuleset` 加规则。
+- **Agent 流式对话走 `SseEmitter`（POST `/agent/stream`），不是 EventSource 也不是 WebSocket**：前端 `useAgentStream` 用 `fetch` + `agentSse.js` 手动解析 SSE 帧（90s 空闲看门狗），断线 / 刷新恢复走 `/agent/tasks/{taskId}/subscribe` 的 durable 事件通道；`api/index.js` 里的 `askAgent`（POST `/agent/ask`）不是流式路径。
+- **`TerminalWebSocketHandler`（`/ws/terminal`）和 `DeviceChannelHandler`（`/ws/device`）才走 WebSocket**，端口和 SSE 不共享连接池。
+- **新增 Tool**：实现 `labexagent/tool/AgentTool` 接口，然后在 `ToolRegistry` 里注册。权限策略对应在 `labexagent/permission/DefaultPermissionRuleset` 加规则；名字不能撞 `COMPATIBILITY_ALIASES`（旧名仅供 durable replay，不再暴露给模型）。
 - **新增 MCP server**：UI 走 `AgentModelConfigController` / `AgentMcpServerService`，后端通过 `McpManager` 连接。
-- **JWT secret 太短**会被后端启动期校验拦截（`JwtUtil` 里有最小长度断言）；用 `openssl rand -base64 64` 生成一个就行。
+- **JWT secret 不足 64 字节**：`JwtUtil` 只会 warn 并派生 HS512 key；真正拒绝启动的是生产 profile 的 `ProductionStartupValidator`（同时要求 secret-store master key）。
+- **改同步判定 / 分片算法**：`shared/*.json` 是三端契约，先看"跨语言契约向量"一节，不能只改一侧。
+- **新增受 400 行约束的模块目录**：先在 `scripts/check-file-lines.mjs` 的 `DEFAULT_TARGETS` 登记，否则 CI 之外的目录不设防。
 - **`t_user` / `t_student_project` 等表名沿用历史**（前缀 `t_`，列名 snake_case），跟 entity 类名驼峰无关。MyBatis-Plus 已开 `map-underscore-to-camel-case`，所以 entity 字段直接驼峰即可。

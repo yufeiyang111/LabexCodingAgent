@@ -413,13 +413,19 @@ $ labex-daemon pair --server https://labex.example.com --code ABCD-1234
 下一步：打开网页「设备管理」点击「确认添加」，然后运行 labex-daemon run
 ```
 
-- **`run`**：建立到云端 `/api/ws/device` 的出站 WSS 长连接、按已绑定目录对账，并持续响应网页点同步或自动同步触发。前台运行时需保持终端窗口开着（`Ctrl+C` 退出），生产日常使用推荐按 7.2 / 7.3 节配置开机自启。
+- **`run`**：建立到云端 `/api/ws/device` 的出站 WSS 长连接、按已绑定目录对账，并持续响应网页点同步或自动同步触发。默认无界面运行（`Ctrl+C` 退出），生产日常使用推荐按 7.2 / 7.3 节配置开机自启；追加 `--tray` 可同时启用桌面托盘/本地只读状态面板。
 
 ```text
 $ labex-daemon run --bind 42=D:\work\my-project
 连接 https://labex.example.com（设备 7b9c3b8e-4d1a-4c32-9a11-2a8e15c4f102）…
 [21:15:02] connected 
 [21:15:18] SYNC_TIMINGS workspace=42 files=12 pulling_ms=18 verifying_ms=2 applying_ms=6 journal_ms=1 total_ms=27
+```
+
+- **`tray`**：显式启动本地只读状态面板（监听 `127.0.0.1` 随机端口，采用与 Web 端同源的设计变量，不开放本地写接口；可加 `--open` 在启动时打开浏览器）并保持设备连接与同步。Windows 下同时注册原生系统托盘图标与右键菜单（连接状态、打开状态面板、立即同步、打开工作/数据目录、打开网页设备管理、查看发布页与退出；尚未启用的 D2 规则文件显示为禁用占位）；Linux（`CGO_ENABLED=0`）仅启动本地只读状态面板（无原生系统托盘图标）；macOS 暂不支持。
+
+```text
+$ labex-daemon tray --bind 42=D:\work\my-project --open
 ```
 
 - **`status`**：离线查看本机版本号、凭据存储位置与配置文件路径、配对状态和目录绑定列表（不需要联网；系统凭据库不可用时将明确报错而非显示未配对）。
