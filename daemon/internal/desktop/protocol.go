@@ -56,6 +56,7 @@ const (
 	CodeUnknownCommand        ErrorCode = "unknown_command"
 	CodeUnexpectedPayload     ErrorCode = "unexpected_payload"
 	CodeWindowHostUnavailable ErrorCode = "window_host_unavailable"
+	CodeServiceStopping       ErrorCode = "service_stopping"
 	CodeProtocolError         ErrorCode = "protocol_error"
 	// 连接阶段的三个结果必须各有独立错误码：launcher 只在 service_unavailable 时
 	// 才允许启动新的 desktop-service，access_denied 与 not_responding 表示端点上
@@ -96,6 +97,7 @@ var (
 	ErrUnknownCommand        = &ProtocolError{Code: CodeUnknownCommand, Message: "IPC 命令不受支持"}
 	ErrUnexpectedPayload     = &ProtocolError{Code: CodeUnexpectedPayload, Message: "IPC 请求不得携带任何参数"}
 	ErrWindowHostUnavailable = &ProtocolError{Code: CodeWindowHostUnavailable, Message: "窗口宿主不可用：当前 daemon 版本尚未实现桌面窗口 host（G1 仅提供 IPC 骨架）"}
+	ErrServiceStopping       = &ProtocolError{Code: CodeServiceStopping, Message: "desktop-service 正在退出，不再接受新请求"}
 	ErrPeerClosed            = &ProtocolError{Code: CodeProtocolError, Message: "IPC 对端已关闭连接"}
 )
 
@@ -123,7 +125,49 @@ type Envelope struct {
 type ServiceStatus struct {
 	DaemonVersion       string `json:"daemon_version"`
 	WindowHostAvailable bool   `json:"window_host_available"`
+	// PID 是 service 进程的 OS 进程 ID。
+	//
+	// launcher 用它确认端口上的 service 就是自己刚启动的子进程：两个 launcher
+	// 可能同时判定「没有 service」并各自启动一个，只有一个能取得 runtime 锁，
+	// 另一个必须靠 PID 认出响应者不是自己的子进程，从而不得关闭它。
+	PID int `json:"pid"`
+	// Paired 表示本机是否已持有设备凭据。
+	Paired bool `json:"paired"`
+	// PairedKnown 表示 Paired 是否是已确认的事实。
+	//
+	// false 表示「暂时无法确认」：service 启动时第一次读凭据就失败，
+	// 或之前从未成功读过凭据库。此时 Paired=false 不代表未配对，
+	// 调用方不能用它推断「需要重新配对」。
+	PairedKnown bool `json:"paired_known"`
+	// CredentialRefreshFailed 表示最近一次凭据刷新失败，但已有已知配对状态。
+	CredentialRefreshFailed bool `json:"credential_refresh_failed,omitempty"`
+	// ConnectionState 是权威连接态投影，取值与托盘投影一致：
+	// unpaired / connecting / connected / retry / pending / revoked / protocol / error。
+	ConnectionState string `json:"connection_state"`
+	// ErrorCode 是可恢复错误的稳定机器码，正常时为空。
+	ErrorCode string `json:"error_code,omitempty"`
+	// ErrorMessage 是给用户看的一句话说明，不含凭据、票据、路径或内部细节。
+	ErrorMessage string `json:"error_message,omitempty"`
 }
+
+// 运行态错误码。它们只描述「service 当前处于哪种可恢复错误」，
+// 不携带任何凭据内容或内部路径。
+const (
+	// StatusErrorCredentialStore 表示系统凭据库不可用（不是未配对）。
+	StatusErrorCredentialStore = "credential_store_unavailable"
+	// StatusErrorConfig 表示配置文件无法读取或解析。
+	StatusErrorConfig = "config_invalid"
+	// StatusErrorBindingConflict 表示绑定配置自相矛盾（如同一目录被两个项目占用）。
+	StatusErrorBindingConflict = "binding_conflict"
+	// StatusErrorDirectoryLock 表示某个绑定目录已被另一个 daemon 占用。
+	StatusErrorDirectoryLock = "directory_locked"
+	// StatusErrorChannel 表示设备通道初始化失败。
+	StatusErrorChannel = "channel_init_failed"
+	// StatusErrorRevoked 表示设备已被服务端吊销，需要重新配对。
+	StatusErrorRevoked = "device_revoked"
+	// StatusErrorProtocol 表示协议版本不兼容，需要升级 daemon。
+	StatusErrorProtocol = "protocol_incompatible"
+)
 
 // WriteFrame 把一个信封按「4 字节大端长度前缀 + JSON」写出。
 func WriteFrame(w io.Writer, env Envelope) error {
@@ -136,11 +180,26 @@ func WriteFrame(w io.Writer, env Envelope) error {
 	}
 	var header [frameHeaderBytes]byte
 	binary.BigEndian.PutUint32(header[:], uint32(len(payload)))
-	if _, err := w.Write(header[:]); err != nil {
+	if err := writeFull(w, header[:]); err != nil {
 		return err
 	}
-	_, err = w.Write(payload)
-	return err
+	return writeFull(w, payload)
+}
+
+func writeFull(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if n > 0 {
+			data = data[n:]
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
 }
 
 // ReadFrame 读入一个完整帧。

@@ -3,10 +3,10 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // Handlers 是 service 侧的命令处理入口。
@@ -16,7 +16,17 @@ import (
 type Handlers struct {
 	// OpenWindow 请求打开或激活窗口。nil 表示当前没有可用 host。
 	OpenWindow func() error
-	// Shutdown 请求 service 优雅退出。nil 时只关闭 IPC。
+	// StopAccepting 在写出 Shutdown 成功响应前同步调用一次，用于立即禁止
+	// 新的后台同步工作与只读 UI 请求，同时不提前关闭 IPC。可为 nil。
+	StopAccepting func()
+	// Shutdown 请求拥有者开始优雅退出。
+	//
+	// 正常情况下 Server 在完整写回 Shutdown 成功响应后触发该回调（最多一次）；
+	// 若响应未完整写到客户端，不得视为成功回复（Server 会关闭该失效连接），
+	// 但因 StopAccepting 已生效，仍会触发该回调走完有序关机流程，避免服务
+	// 卡在「拒绝新请求、却不退出」。Server 不会在后台提前关闭 listener 或活动
+	// 连接；拥有者应在完成排空与其他服务关闭后，显式调用 Close() 与 Wait()。
+	// 若为 nil，Server 自行关闭。
 	Shutdown func()
 	// Status 返回脱敏的 service 状态。
 	Status func() ServiceStatus
@@ -31,14 +41,18 @@ type Server struct {
 	handlers Handlers
 	listener net.Listener
 
-	closeOnce sync.Once
-	closing   chan struct{}
-	done      chan struct{}
+	closeOnce         sync.Once
+	stopAcceptingOnce sync.Once
+	// shutdownOnce 让重复/并发 Shutdown 只触发一次退出 handler。
+	shutdownOnce sync.Once
+	stopping     atomic.Bool
+	closing      chan struct{}
+	done         chan struct{}
 
-	connMu   sync.Mutex
-	conns    map[net.Conn]struct{}
-	active   atomic.Int64
-	serveErr error
+	connMu sync.Mutex
+	conns  map[net.Conn]struct{}
+	connWg sync.WaitGroup
+	active atomic.Int64
 }
 
 // NewServer 在 endpoint 上创建 listener。端点已被存活 service 占用时失败。
@@ -46,6 +60,17 @@ func NewServer(endpoint string, handlers Handlers) (*Server, error) {
 	listener, err := Listen(endpoint)
 	if err != nil {
 		return nil, err
+	}
+	return NewServerWithListener(endpoint, listener, handlers)
+}
+
+// NewServerWithListener 使用调用方提供的 listener 创建 IPC 服务端。
+//
+// 生产路径通过 NewServer 创建真实端点；注入 listener 仅供需要可控
+// Accept 故障或连接屏障的测试使用。
+func NewServerWithListener(endpoint string, listener net.Listener, handlers Handlers) (*Server, error) {
+	if listener == nil {
+		return nil, errors.New("IPC listener 不能为空")
 	}
 	return &Server{
 		endpoint: endpoint,
@@ -63,7 +88,22 @@ func (s *Server) Endpoint() string { return s.endpoint }
 // ActiveConnections 返回当前仍未结束的连接数，用于验证断开后的资源清理。
 func (s *Server) ActiveConnections() int { return int(s.active.Load()) }
 
-// Serve 阻塞接受连接，直到 Close 被调用。
+// IsStopping 报告服务端是否已进入退出阶段（拒绝新工作启动）。
+func (s *Server) IsStopping() bool { return s.stopping.Load() }
+
+// StopAccepting 标记服务端进入退出阶段并同步触发一次 StopAccepting 回调。
+//
+// 它不关闭 listener 与在途连接，只禁止后续 IPC 请求启动新的工作；可重复调用。
+func (s *Server) StopAccepting() {
+	s.stopping.Store(true)
+	s.stopAcceptingOnce.Do(func() {
+		if s.handlers.StopAccepting != nil {
+			s.handlers.StopAccepting()
+		}
+	})
+}
+
+// Serve 阻塞接受连接，直到 Close 被调用或 listener 返回错误。
 func (s *Server) Serve() error {
 	defer close(s.done)
 	for {
@@ -79,7 +119,10 @@ func (s *Server) Serve() error {
 			}
 			return fmt.Errorf("IPC Accept 失败：%w", err)
 		}
-		s.trackConn(conn, true)
+		if !s.trackConn(conn, true) {
+			_ = conn.Close()
+			return nil
+		}
 		go s.serveConn(conn)
 	}
 }
@@ -88,14 +131,15 @@ func (s *Server) Serve() error {
 func (s *Server) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
-		close(s.closing)
-		err = s.listener.Close()
+		s.StopAccepting()
 		s.connMu.Lock()
+		close(s.closing)
 		conns := make([]net.Conn, 0, len(s.conns))
 		for conn := range s.conns {
 			conns = append(conns, conn)
 		}
 		s.connMu.Unlock()
+		err = s.listener.Close()
 		for _, conn := range conns {
 			_ = conn.Close()
 		}
@@ -106,22 +150,38 @@ func (s *Server) Close() error {
 // Done 在 Serve 退出后关闭。
 func (s *Server) Done() <-chan struct{} { return s.done }
 
-func (s *Server) trackConn(conn net.Conn, add bool) {
+// Wait 等待 Serve 循环退出及全部已接受连接的处理 goroutine 结束。
+//
+// 必须与 Serve + Close 配对使用；Serve 从未启动时不得调用。
+func (s *Server) Wait() {
+	<-s.done
+	s.connWg.Wait()
+}
+
+func (s *Server) trackConn(conn net.Conn, add bool) bool {
 	s.connMu.Lock()
+	defer s.connMu.Unlock()
 	if add {
+		select {
+		case <-s.closing:
+			return false
+		default:
+		}
 		s.conns[conn] = struct{}{}
 		s.active.Add(1)
-	} else {
-		delete(s.conns, conn)
-		s.active.Add(-1)
+		s.connWg.Add(1)
+		return true
 	}
-	s.connMu.Unlock()
+	delete(s.conns, conn)
+	s.active.Add(-1)
+	return true
 }
 
 func (s *Server) serveConn(conn net.Conn) {
 	defer func() {
 		_ = conn.Close()
 		s.trackConn(conn, false)
+		s.connWg.Done()
 	}()
 
 	for {
@@ -140,9 +200,22 @@ func (s *Server) serveConn(conn net.Conn) {
 			}
 			return
 		}
-		resp, fatal := s.dispatch(req)
-		if err := WriteFrame(conn, resp); err != nil {
+		resp, fatal, isShutdown := s.processRequest(req)
+		writeErr := WriteFrame(conn, resp)
+		if writeErr != nil {
+			if isShutdown {
+				// 关机成功回复未完整写到客户端：不得将其当成成功回复，
+				// 但 StopAccepting 已将服务置为拒绝新请求状态，仍须触发
+				// 有序关机并关闭该失效连接，避免卡在「拒绝新请求却不退出」。
+				log.Printf("[desktop] 写回 shutdown 响应失败：%v", writeErr)
+				s.triggerShutdown()
+			}
 			return
+		}
+		// 必须在完整响应写出之后才通知拥有者进入退出流程：否则空服务可能
+		// 在客户端读到响应前就完成排空并调用 Close 截断响应。
+		if isShutdown {
+			s.triggerShutdown()
 		}
 		if fatal {
 			return
@@ -150,10 +223,20 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 }
 
-// dispatch 执行一条请求并生成响应。fatal 为 true 时调用方应关闭连接。
+// dispatch 执行一条请求并生成响应，仅供包内测试直接并发验证命令分发。
 func (s *Server) dispatch(req Envelope) (Envelope, bool) {
+	resp, fatal, isShutdown := s.processRequest(req)
+	if isShutdown {
+		s.triggerShutdown()
+	}
+	return resp, fatal
+}
+
+// processRequest 校验并执行请求；isShutdown 为 true 表示调用方在写回响应后
+// 应触发一次 Shutdown 通知。
+func (s *Server) processRequest(req Envelope) (Envelope, bool, bool) {
 	if err := ValidateRequest(req); err != nil {
-		return NewErrorResponse(req.ID, req.Command, err), false
+		return NewErrorResponse(req.ID, req.Command, err), false, false
 	}
 	switch req.Command {
 	case CommandServiceStatus:
@@ -161,48 +244,46 @@ func (s *Server) dispatch(req Envelope) (Envelope, bool) {
 		if s.handlers.Status != nil {
 			status = s.handlers.Status()
 		}
-		return NewOKResponse(req.ID, req.Command, status), false
+		return NewOKResponse(req.ID, req.Command, status), false, false
 	case CommandOpenWindow:
+		if s.stopping.Load() {
+			return NewErrorResponse(req.ID, req.Command, ErrServiceStopping), false, false
+		}
 		if s.handlers.OpenWindow == nil {
-			return NewErrorResponse(req.ID, req.Command, ErrWindowHostUnavailable), false
+			return NewErrorResponse(req.ID, req.Command, ErrWindowHostUnavailable), false, false
 		}
 		if err := s.handlers.OpenWindow(); err != nil {
+			if errors.Is(err, ErrServiceStopping) {
+				return NewErrorResponse(req.ID, req.Command, ErrServiceStopping), false, false
+			}
 			if errors.Is(err, ErrWindowHostUnavailable) {
-				return NewErrorResponse(req.ID, req.Command, ErrWindowHostUnavailable), false
+				return NewErrorResponse(req.ID, req.Command, ErrWindowHostUnavailable), false, false
 			}
 			return NewErrorResponse(req.ID, req.Command, &ProtocolError{
 				Code:    CodeWindowHostUnavailable,
 				Message: "窗口宿主启动失败",
-			}), false
+			}), false, false
 		}
-		return NewOKResponse(req.ID, req.Command, nil), false
+		return NewOKResponse(req.ID, req.Command, nil), false, false
 	case CommandShutdown:
-		// 先响应再触发退出，避免客户端在读到响应前连接被关掉。
-		resp := NewOKResponse(req.ID, req.Command, nil)
-		go s.beginShutdown()
-		return resp, false
+		// 在写回响应前同步停止接收新工作，但绝不在此处关闭 listener 或连接。
+		s.StopAccepting()
+		return NewOKResponse(req.ID, req.Command, nil), false, true
 	default:
-		return NewErrorResponse(req.ID, req.Command, ErrUnknownCommand), false
+		return NewErrorResponse(req.ID, req.Command, ErrUnknownCommand), false, false
 	}
 }
 
-// beginShutdown 在 Shutdown 响应写出后关闭监听与在途连接，并调用退出 handler。
+// triggerShutdown 保证 Shutdown handler 在整个 Server 生命周期内最多触发一次。
 //
-// handler 由调用方决定如何收尾（等待写盘、释放目录锁与 runtime 锁）；
-// 这里只负责让 IPC 端点不再可连接，避免 launcher 误判 service 仍在线。
-func (s *Server) beginShutdown() {
-	timer := time.NewTimer(shutdownGrace)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-s.closing:
-		return
-	}
-	_ = s.Close()
-	if s.handlers.Shutdown != nil {
-		s.handlers.Shutdown()
-	}
+// 若调用方未注入 Shutdown handler（单测或最小 stub），由 Server 在响应写出后
+// 自行关闭；否则交由拥有者在排空在途工作与其他服务后显式调用 Close/Wait。
+func (s *Server) triggerShutdown() {
+	s.shutdownOnce.Do(func() {
+		if s.handlers.Shutdown != nil {
+			go s.handlers.Shutdown()
+			return
+		}
+		go func() { _ = s.Close() }()
+	})
 }
-
-// shutdownGrace 是 Shutdown 响应写出到真正关闭连接之间的最短间隔。
-const shutdownGrace = 50 * time.Millisecond

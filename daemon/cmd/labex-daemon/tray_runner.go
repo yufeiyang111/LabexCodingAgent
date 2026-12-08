@@ -2,21 +2,16 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
-	stdsync "sync"
 	"syscall"
 	"time"
 
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
-	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/dirlock"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync"
-	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/applier"
-	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync/transport"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/tray"
 )
 
@@ -116,17 +111,6 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 	defer func() {
 		_ = runtimeLock.Unlock()
 	}()
-	dirLocks, err := dirlock.AcquireAll(stateDir, credentials.DeviceID, toBindingRefs(bindings))
-	if err != nil {
-		return fmt.Errorf("目录加锁失败：%w", err)
-	}
-	defer func() {
-		_ = dirLocks.Unlock()
-	}()
-
-	syncClient := sync.NewClient(sync.NewEngine(applier.DefaultLimits(), transport.DefaultTransportLimits()),
-		stateDir, bindings)
-	syncClient.Downloader = &transport.Downloader{DeviceID: credentials.DeviceID}
 
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -139,55 +123,32 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 		hub = buildTrayStateHub(store, credentials, serverURL, stateDir, bindings)
 	}
 
-	syncClient.OnTimings = func(workspaceID string, timings sync.PhaseTimings, total time.Duration, files int) {
-		fmt.Printf("[%s] %s\n", time.Now().Format("15:04:05"),
-			sync.TimingsLine(workspaceID, files, timings, total))
-		if hub != nil {
-			hub.RecordSyncTimings(workspaceID, files, timings.Pulling, timings.Verifying, timings.Applying, timings.Journal, total)
-		}
-	}
-
-	var reconcileWg stdsync.WaitGroup
-	var channel *device.Channel
-	channel, err = device.NewChannel(device.ChannelConfig{
-		ServerURL:   serverURL,
-		Credentials: credentials,
-		OnStateChange: func(state, detail string) {
-			fmt.Printf("[%s] %s %s\n", time.Now().Format("15:04:05"), state, detail)
-			var pendingCount int
-			var pendingWS []string
-			if channel != nil {
-				pendingCount, pendingWS = channel.PendingWorkspaces()
-			}
-			if hub != nil {
-				hub.SetConnectionState(state, detail, pendingCount, pendingWS)
-			}
-			if state == device.StateConnected && len(bindings) > 0 && channel != nil {
-				reconcileWg.Add(1)
-				go func() {
-					defer reconcileWg.Done()
-					reconcilePending(ctx, syncClient, bindings, pendingCount, pendingWS)
-				}()
-			}
+	// 与 desktop-service 共用同一套装配：目录锁 → sync.Client → Channel。
+	// 差别只在旧入口在配对后才启动，且用自己的连接打印与退出语义。
+	runtime, statusErr := materialize(ctx, materializeOptions{
+		store:       store,
+		credentials: credentials,
+		serverURL:   serverURL,
+		stateDir:    stateDir,
+		bindings:    bindings,
+		hub:         hub,
+		verbose:     opts.verbose,
+		onTimings: func(workspaceID string, timings sync.PhaseTimings, total time.Duration, files int) {
+			fmt.Printf("[%s] %s\n", time.Now().Format("15:04:05"),
+				sync.TimingsLine(workspaceID, files, timings, total))
 		},
-		OnMessage: func(messageType string, payload json.RawMessage) {
-			if opts.verbose {
-				fmt.Printf("[%s] ← %s %s\n", time.Now().Format("15:04:05"),
-					messageType, truncate(string(payload), 200))
-			}
+		onConnectionState: func(state, detail string) {
+			fmt.Printf("[%s] %s %s\n", time.Now().Format("15:04:05"), state, detail)
 		},
 	})
-	if err != nil {
-		return err
+	if statusErr != nil {
+		return statusErr
 	}
+	// 先等兜底对账收尾，再让 runtime.close 释放目录锁，避免锁释放后仍在写盘。
+	defer runtime.close()
 
-	runner := &syncRunner{client: syncClient}
-	if hub != nil {
-		runner.onError = func(workspaceID string, syncErr error) {
-			hub.RecordSyncFailure(workspaceID, syncErr)
-		}
-	}
-	channel.WithSyncRunner(runner)
+	channel := runtime.channel
+	syncClient := runtime.syncClient
 
 	fmt.Printf("连接 %s（设备 %s）…\n", serverURL, credentials.DeviceID)
 	if len(bindings) == 0 {
@@ -201,9 +162,9 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 		runErr = runChannelWithTray(ctx, cancel, channel, hub, syncClient, bindings, opts.openOnStart)
 	}
 
-	// 先中止并等待兜底对账协程收尾，再执行 defer dirLocks.Unlock()，避免锁释放后仍在写盘。
+	// 先中止并等待兜底对账协程收尾，再让 defer runtime.close() 释放目录锁。
 	cancel()
-	reconcileWg.Wait()
+	runtime.waitBackground()
 
 	return finalizeDaemonExit(store, runErr)
 }
@@ -283,19 +244,7 @@ func pullAllBindings(ctx context.Context, client *sync.Client, bindings []sync.B
 	if len(bindings) == 0 {
 		return errors.New("尚未绑定本地目录，无法同步")
 	}
-	var firstErr error
-	for i, binding := range bindings {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if i > 0 && !sleepWithContext(ctx, 200*time.Millisecond) {
-			return ctx.Err()
-		}
-		if err := client.Pull(ctx, fmt.Sprint(binding.ProjectID)); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	return client.PullAll(ctx)
 }
 
 func finalizeDaemonExit(store *device.CredentialStore, runErr error) error {

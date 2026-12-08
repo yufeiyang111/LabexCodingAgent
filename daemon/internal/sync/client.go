@@ -7,7 +7,6 @@ package sync
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -41,16 +40,23 @@ type Client struct {
 	Downloader *transport.Downloader
 	// OnTimings 每页应用完成后调用（FR-P-01），可为 nil。
 	OnTimings func(workspaceID string, timings PhaseTimings, total time.Duration, files int)
+	// Observer 接收此 Client 真实执行路径产生的唯一生命周期事件流。
+	Observer LifecycleObserver
+	// ResponseTimeout 为零时使用 Timeout；测试可缩短以驱动同一真实定时器路径。
+	ResponseTimeout time.Duration
 
 	mu       sync.Mutex
 	sender   Sender
 	channels map[string]*wireBatch
 	// pullSentAt 记录每个 workspace 的 sync.pull 发出时刻，用来量 pulling 段。
 	pullSentAt map[string]time.Time
-	// active 记录正在同步的 workspace，防同一 workspace 并发写同一目录。
-	active map[string]struct{}
-	// activeDirs 记录正在写入的规范目录，防止不同 workspace 指向同一目录并发写盘（FR-T-08）。
-	activeDirs map[string]string
+	// tasks 以 operation ID 记录每个 workspace 的唯一活动任务。
+	tasks map[string]*syncTask
+	// activeDirs 以 operation ID 记录规范目录所有者，迟到任务不能释放新任务的槽位。
+	activeDirs map[string]uint64
+	// now/afterFunc 由确定性测试替换，生产使用真实单调时钟。
+	now       func() time.Time
+	afterFunc func(time.Duration, func()) timer
 }
 
 // wireBatch 是一次 sync.batch 信封携带的元信息（不含内容）。
@@ -83,8 +89,12 @@ func NewClient(engine *Engine, stateDir string, bindings []Binding) *Client {
 		Bindings:   bindings,
 		channels:   map[string]*wireBatch{},
 		pullSentAt: map[string]time.Time{},
-		active:     map[string]struct{}{},
-		activeDirs: map[string]string{},
+		tasks:      map[string]*syncTask{},
+		activeDirs: map[string]uint64{},
+		now:        time.Now,
+		afterFunc: func(delay time.Duration, fn func()) timer {
+			return time.AfterFunc(delay, fn)
+		},
 	}
 }
 
@@ -101,10 +111,14 @@ func (c *Client) Attach(sender Sender) {
 // 内容来自不同批次，最后整包哈希失败，而错误指向"内容被改过"。
 func (c *Client) Detach() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.sender = nil
 	c.channels = map[string]*wireBatch{}
 	c.pullSentAt = map[string]time.Time{}
+	c.mu.Unlock()
+	events := c.detachTasks()
+	for _, event := range events {
+		c.emit(event)
+	}
 }
 
 // HandleMessage 处理一条云端发来的同步消息。
@@ -117,13 +131,41 @@ func (c *Client) HandleMessage(ctx context.Context, messageType string, payload 
 	switch messageType {
 	case "sync.notify":
 		return c.handleNotify(ctx, payload)
-	case "sync.batch":
-		return c.handleBatch(ctx, payload)
-	case "sync.batch.chunk":
-		return c.handleChunk(ctx, payload)
+	case "sync.batch", "sync.batch.chunk":
+		return c.handleBatchMessage(ctx, messageType, payload)
 	default:
 		return nil
 	}
+}
+
+func (c *Client) handleBatchMessage(ctx context.Context, messageType string, payload json.RawMessage) error {
+	var envelope struct {
+		WorkspaceID string `json:"workspace_id"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return fmt.Errorf("decode %s: %w", messageType, err)
+	}
+	if envelope.WorkspaceID == "" {
+		return fmt.Errorf("%s without workspace_id", messageType)
+	}
+	task, err := c.ensureInboundTask(envelope.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	operationID := task.id
+	c.mu.Lock()
+	task.processing++
+	c.mu.Unlock()
+	if messageType == "sync.batch" {
+		err = c.handleBatch(ctx, payload, operationID)
+	} else {
+		err = c.handleChunk(ctx, payload, operationID)
+	}
+	if err != nil {
+		c.failOperation(envelope.WorkspaceID, operationID, err)
+	}
+	c.finishOperation(envelope.WorkspaceID, operationID)
+	return err
 }
 
 // handleNotify 处理触发通知：先按本地游标发 sync.pull，并透传云端的触发来源。
@@ -139,7 +181,7 @@ func (c *Client) handleNotify(ctx context.Context, payload json.RawMessage) erro
 	if notify.WorkspaceID == "" {
 		return fmt.Errorf("sync.notify without workspace_id")
 	}
-	return c.pullWithTrigger(ctx, notify.WorkspaceID, notify.Trigger)
+	return c.pullWithTrigger(ctx, notify.WorkspaceID, notify.Trigger, "notify")
 }
 
 // Pull 按本地游标向云端要下一批。
@@ -147,10 +189,65 @@ func (c *Client) handleNotify(ctx context.Context, payload json.RawMessage) erro
 // 游标来自 journal 而不是内存：进程重启后内存是空的，而 journal 记着
 // "上次写到哪"。用内存游标会让重启后的第一次同步重放全部历史。
 func (c *Client) Pull(ctx context.Context, workspaceID string) error {
-	return c.pullWithTrigger(ctx, workspaceID, "")
+	return c.pullWithTrigger(ctx, workspaceID, "", "manual")
 }
 
-func (c *Client) pullWithTrigger(_ context.Context, workspaceID, trigger string) error {
+func (c *Client) pullReserved(ctx context.Context, task *syncTask) error {
+	c.mu.Lock()
+	current := c.tasks[task.workspaceID]
+	c.mu.Unlock()
+	if current != task {
+		return fmt.Errorf("workspace %s: %w", task.workspaceID, ErrSyncBusy)
+	}
+	return c.pullWithTrigger(ctx, task.workspaceID, "", "reserved:"+task.source)
+}
+
+func (c *Client) pullWithTrigger(_ context.Context, workspaceID, trigger, source string) (returnErr error) {
+	if source == "notify" {
+		c.mu.Lock()
+		current := c.tasks[workspaceID]
+		if current != nil && current.isActive() {
+			current.rerun = true
+			event := LifecycleEvent{OperationID: current.id, WorkspaceID: workspaceID, Phase: PhaseNotifyReceived,
+				Source: source, Page: current.page, Files: current.files, Cursor: current.cursor}
+			deferred := event
+			deferred.Phase = PhaseNotifyDeferred
+			c.mu.Unlock()
+			c.emit(event)
+			c.emit(deferred)
+			return nil
+		}
+		c.mu.Unlock()
+	}
+	reserved := strings.HasPrefix(source, "reserved:")
+	if reserved {
+		source = strings.TrimPrefix(source, "reserved:")
+	}
+	var task *syncTask
+	var err error
+	if source == "continuation" || reserved {
+		c.mu.Lock()
+		current := c.tasks[workspaceID]
+		if current == nil || !current.isActive() {
+			inactiveErr := c.operationInactiveErrLocked(current, workspaceID)
+			c.mu.Unlock()
+			return inactiveErr
+		}
+		task = current
+		c.mu.Unlock()
+	} else {
+		task, err = c.startTask(workspaceID, source)
+		if err != nil {
+			return err
+		}
+	}
+	c.beginOperation(workspaceID, task.id)
+	defer func() {
+		if returnErr != nil {
+			c.failOperation(workspaceID, task.id, returnErr)
+		}
+		c.finishOperation(workspaceID, task.id)
+	}()
 	binding, ok := c.bindingOf(workspaceID)
 	if !ok {
 		return fmt.Errorf("workspace %s 未绑定本地目录，请在配置里添加绑定", workspaceID)
@@ -160,10 +257,21 @@ func (c *Client) pullWithTrigger(_ context.Context, workspaceID, trigger string)
 		return err
 	}
 	c.mu.Lock()
+	if _, active := c.activeTaskLocked(workspaceID, task.id); !active {
+		inactiveErr := c.operationInactiveErrLocked(c.tasks[workspaceID], workspaceID)
+		c.mu.Unlock()
+		return inactiveErr
+	}
 	sender := c.sender
 	c.mu.Unlock()
 	if sender == nil {
-		return fmt.Errorf("设备连接已断开，无法拉取")
+		return wrapLifecycleError(ErrorTransport, fmt.Errorf("设备连接已断开，无法拉取"))
+	}
+	if _, lockErr := c.reserveTarget(workspaceID, binding.LocalPath); lockErr != nil {
+		return lockErr
+	}
+	if source == "notify" {
+		c.emit(LifecycleEvent{OperationID: task.id, WorkspaceID: workspaceID, Phase: PhaseNotifyReceived, Source: source})
 	}
 	request := map[string]any{
 		"workspace_id": workspaceID,
@@ -183,11 +291,22 @@ func (c *Client) pullWithTrigger(_ context.Context, workspaceID, trigger string)
 		"workspace_id": workspaceID, "applied": 0, "total": 0, "phase": "pulling",
 	})
 	if err := sender.Send("sync.pull", request); err != nil {
-		return fmt.Errorf("send sync.pull: %w", err)
+		return wrapLifecycleError(ErrorTransport, fmt.Errorf("send sync.pull: %w", err))
 	}
 	c.mu.Lock()
-	c.pullSentAt[workspaceID] = time.Now()
+	c.pullSentAt[workspaceID] = c.now()
+	var event LifecycleEvent
+	if current, active := c.activeTaskLocked(workspaceID, task.id); active {
+		current.awaiting = true
+		current.page++
+		event = c.eventFor(current, PhasePullSent)
+		event.Cursor = ws.Journal.Cursor
+	}
 	c.mu.Unlock()
+	if event.Phase != "" {
+		c.emit(event)
+		c.armDeadline(workspaceID, task.id)
+	}
 	return nil
 }
 
@@ -201,135 +320,7 @@ func (c *Client) takePullDuration(workspaceID string) time.Duration {
 		return 0
 	}
 	delete(c.pullSentAt, workspaceID)
-	return time.Since(sentAt)
-}
-
-// handleBatch 处理 sync.batch 信封：单帧直接应用，分片等收齐，HTTP 走下载。
-func (c *Client) handleBatch(ctx context.Context, payload json.RawMessage) error {
-	var envelope struct {
-		WorkspaceID  string                    `json:"workspace_id"`
-		BatchID      string                    `json:"batch_id"`
-		Channel      string                    `json:"channel"`
-		PayloadBytes int64                     `json:"payload_bytes"`
-		PackageHash  string                    `json:"package_hash"`
-		TotalChunks  int                       `json:"total_chunks"`
-		HasMore      bool                      `json:"has_more"`
-		NextCursor   WireCursor                `json:"next_cursor"`
-		Payload      string                    `json:"payload"`
-		Ticket       *transport.DownloadTicket `json:"ticket"`
-	}
-	if err := json.Unmarshal(payload, &envelope); err != nil {
-		return fmt.Errorf("decode sync.batch: %w", err)
-	}
-	if envelope.WorkspaceID == "" {
-		return fmt.Errorf("sync.batch without workspace_id")
-	}
-	switch envelope.Channel {
-	case "wss-single-frame":
-		raw, err := base64.StdEncoding.DecodeString(envelope.Payload)
-		if err != nil {
-			return fmt.Errorf("decode single frame payload: %w", err)
-		}
-		actualHash := payloadSHA256(raw)
-		if envelope.PackageHash != "" && !strings.EqualFold(actualHash, envelope.PackageHash) {
-			return fmt.Errorf("%w: batch %s (expected %s, got %s)",
-				transport.ErrPackageHashMismatch, envelope.BatchID, envelope.PackageHash, actualHash)
-		}
-		reportHash := envelope.PackageHash
-		if reportHash == "" {
-			reportHash = actualHash
-		}
-		if err := c.sendBatchComplete(envelope.WorkspaceID, envelope.BatchID, reportHash); err != nil {
-			return err
-		}
-		return c.applyPayload(ctx, envelope.WorkspaceID, envelope.NextCursor, raw, envelope.HasMore)
-	case "wss-chunked":
-		c.mu.Lock()
-		c.channels[envelope.BatchID] = &wireBatch{
-			workspaceID:  envelope.WorkspaceID,
-			batchID:      envelope.BatchID,
-			channel:      envelope.Channel,
-			payloadBytes: envelope.PayloadBytes,
-			packageHash:  envelope.PackageHash,
-			totalChunks:  envelope.TotalChunks,
-			hasMore:      envelope.HasMore,
-			nextCursor:   envelope.NextCursor,
-		}
-		c.mu.Unlock()
-		return nil
-	case "http-download":
-		if envelope.Ticket == nil {
-			return fmt.Errorf("http-download batch without ticket")
-		}
-		return c.applyDownload(ctx, envelope.WorkspaceID, envelope.BatchID, envelope.NextCursor,
-			envelope.HasMore, *envelope.Ticket, envelope.PackageHash)
-	default:
-		return fmt.Errorf("unknown sync channel %q", envelope.Channel)
-	}
-}
-
-// handleChunk 收一片。收齐后整包校验 → 应用 → 回报。
-func (c *Client) handleChunk(ctx context.Context, payload json.RawMessage) error {
-	var frame transport.ChunkFrame
-	if err := json.Unmarshal(payload, &frame); err != nil {
-		return fmt.Errorf("decode sync.batch.chunk: %w", err)
-	}
-	c.mu.Lock()
-	batch := c.channels[frame.BatchID]
-	if batch == nil {
-		c.mu.Unlock()
-		// 没有信封的分片必然是乱序或陈旧投递。回 ack 让云端重发，
-		// 而不是静默丢弃——静默会让这次同步停在"等片"状态直到超时。
-		return c.ackMissing(frame.WorkspaceID, frame.BatchID, allSeqs(frame.Total))
-	}
-	if batch.reassembler == nil {
-		batch.reassembler = transport.NewReassembler(c.Engine.Transport, c.Engine.Limits.MaxBatchBytes)
-	}
-	// Accept 在锁内调用：Reassembler 的槽位 map 不是并发安全的，
-	// 而未来若把消息处理移出读循环（并行处理多条），没有这把锁就会出现
-	// "同一 seq 收到两份"以外的、更难复现的写入交错。
-	pkg, missing, err := batch.reassembler.Accept(frame)
-	nextCursor := batch.nextCursor
-	workspaceID := batch.workspaceID
-	hasMore := batch.hasMore
-	packageHash := batch.packageHash
-	totalChunks := batch.totalChunks
-	if totalChunks <= 0 {
-		totalChunks = frame.Total
-	}
-	if err == nil && pkg != nil {
-		actualHash := payloadSHA256(pkg.Payload)
-		if packageHash != "" && !strings.EqualFold(actualHash, packageHash) {
-			// 整包哈希不符：重置重组器但保留 wireBatch 元数据，以便重传分片后继续校验。
-			batch.reassembler = nil
-			c.mu.Unlock()
-			if ackErr := c.ackMissing(workspaceID, frame.BatchID, allSeqs(totalChunks)); ackErr != nil {
-				return fmt.Errorf("%w: batch %s (expected %s, got %s); ack: %v",
-					transport.ErrPackageHashMismatch, frame.BatchID, packageHash, actualHash, ackErr)
-			}
-			return fmt.Errorf("%w: batch %s (expected %s, got %s)",
-				transport.ErrPackageHashMismatch, frame.BatchID, packageHash, actualHash)
-		}
-		delete(c.channels, frame.BatchID)
-		c.mu.Unlock()
-		reportHash := packageHash
-		if reportHash == "" {
-			reportHash = actualHash
-		}
-		if err := c.sendBatchComplete(workspaceID, frame.BatchID, reportHash); err != nil {
-			return err
-		}
-		return c.applyPayload(ctx, workspaceID, nextCursor, pkg.Payload, hasMore)
-	}
-	c.mu.Unlock()
-
-	if err != nil {
-		return fmt.Errorf("accept chunk seq %d: %w", frame.Seq, err)
-	}
-	if pkg == nil {
-		return c.ackMissing(workspaceID, frame.BatchID, missing)
-	}
-	return nil
+	return c.now().Sub(sentAt)
 }
 
 func (c *Client) bindingOf(workspaceID string) (Binding, bool) {
@@ -339,23 +330,6 @@ func (c *Client) bindingOf(workspaceID string) (Binding, bool) {
 		}
 	}
 	return Binding{}, false
-}
-
-// acquire 占住一个 workspace，避免同一目录被两次同步并发写。
-func (c *Client) acquire(workspaceID string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, busy := c.active[workspaceID]; busy {
-		return false
-	}
-	c.active[workspaceID] = struct{}{}
-	return true
-}
-
-func (c *Client) release(workspaceID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.active, workspaceID)
 }
 
 func allSeqs(total int) []int {

@@ -105,6 +105,28 @@ func TestWriteFrameRejectsOversizedPayload(t *testing.T) {
 	}
 }
 
+type shortWriter struct {
+	wroteHeader bool
+}
+
+func (s *shortWriter) Write(p []byte) (int, error) {
+	if !s.wroteHeader {
+		s.wroteHeader = true
+		return len(p), nil
+	}
+	if len(p) > 1 {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func TestWriteFrameRejectsShortWrite(t *testing.T) {
+	env := NewOKResponse("req-short", CommandShutdown, nil)
+	if err := WriteFrame(&shortWriter{}, env); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("短写未写全时 WriteFrame 必须返回 io.ErrShortWrite，实际：%v", err)
+	}
+}
+
 func TestValidateRequestAcceptsEverySupportedCommand(t *testing.T) {
 	for _, cmd := range []Command{CommandOpenWindow, CommandShutdown, CommandServiceStatus} {
 		env := Envelope{Version: ProtocolVersion, ID: "req-1", Command: cmd}
@@ -242,6 +264,7 @@ func TestProtocolErrorCodesAreStableStrings(t *testing.T) {
 		CodeUnknownCommand:        "unknown_command",
 		CodeUnexpectedPayload:     "unexpected_payload",
 		CodeWindowHostUnavailable: "window_host_unavailable",
+		CodeServiceStopping:       "service_stopping",
 		CodeProtocolError:         "protocol_error",
 		CodeServiceUnavailable:    "service_unavailable",
 		CodeServiceAccessDenied:   "service_access_denied",
@@ -256,12 +279,13 @@ func TestProtocolErrorCodesAreStableStrings(t *testing.T) {
 	}
 }
 
-// TestConnectOutcomesAreMutuallyExclusive 验证三个连接结果互不等价。
+// TestConnectOutcomesAreMutuallyExclusive 验证连接结果互不等价。
 //
 // launcher 只在「无 service」时启动新的 desktop-service；若 errors.Is 把
-// 「未响应」也当成「无 service」，就会在已有 service 旁边起出第二个实例。
+// 「未响应」或「无法归类」也当成「无 service」，就会在已有 service 旁边
+// 起出第二个实例。
 func TestConnectOutcomesAreMutuallyExclusive(t *testing.T) {
-	outcomes := []error{ErrServiceUnavailable, ErrServiceAccessDenied, ErrServiceNotResponding}
+	outcomes := []error{ErrServiceUnavailable, ErrServiceAccessDenied, ErrServiceNotResponding, ErrConnectFailed}
 	for i, a := range outcomes {
 		for j, b := range outcomes {
 			if i == j {
@@ -271,5 +295,17 @@ func TestConnectOutcomesAreMutuallyExclusive(t *testing.T) {
 				t.Fatalf("连接结果 %v 不得与 %v 等价", a, b)
 			}
 		}
+	}
+}
+
+// TestConnectFailedIsNotTreatedAsNoService 验证「无法归类的连接失败」不会被
+// launcher 当成「没有 service」。
+func TestConnectFailedIsNotTreatedAsNoService(t *testing.T) {
+	if errors.Is(ErrConnectFailed, ErrServiceUnavailable) {
+		t.Fatal("connect_failed 不得等价于 service_unavailable")
+	}
+	// 反向也必须是 false：判定只认明确的 service_unavailable。
+	if errors.Is(ErrServiceUnavailable, ErrConnectFailed) {
+		t.Fatal("service_unavailable 不得等价于 connect_failed")
 	}
 }

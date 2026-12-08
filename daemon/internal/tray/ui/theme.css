@@ -144,6 +144,16 @@ body {
   background: var(--theme-danger);
 }
 
+/* 「状态未知」是中性待定态，不是错误：用次要前景色，避免误导用户。 */
+.status-pill.is-unknown {
+  border-color: var(--theme-border);
+  color: var(--theme-text-secondary);
+}
+
+.status-pill.is-unknown .status-dot {
+  background: var(--theme-text-muted);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

@@ -27,14 +27,22 @@ type SyncSender interface {
 	Send(messageType string, payload any) error
 }
 
-// WithSyncRunner 让通道把 sync.* 消息转给 runner，并在连接状态变化时通知它。
+// WithSyncRunner 让通道把 sync.* 消息转给 runner，并在通道退出时通知它。
 //
 // 注意顺序：先 Attach 再开始读，先停读再 Detach。反过来会让一条正在处理
 // 的分片在 Detach 之后才发 ack，而那时 sender 已经被清空。
+//
+// Detach 的保证：它由 Channel 的 Run 在退出时统一执行一次，覆盖正常 Stop、
+// 上下文取消、不可恢复关闭与重连断开四种退出方式。只靠 OnStateChange 不够——
+// Stop 与上下文取消都不会触发状态回调，runner 会一直以为自己还挂着 sender。
 func (c *Channel) WithSyncRunner(runner SyncRunner) {
 	if runner == nil {
 		return
 	}
+	c.mu.Lock()
+	c.syncRunner = runner
+	c.mu.Unlock()
+
 	previous := c.config.OnMessage
 	c.config.OnMessage = func(messageType string, payload json.RawMessage) {
 		if previous != nil {
@@ -49,6 +57,7 @@ func (c *Channel) WithSyncRunner(runner SyncRunner) {
 		if state == StateConnected {
 			// 先 Attach 再触发连接回调，确保回调里启动的同步请求可见可用的 sender。
 			runner.Attach(c)
+			c.markRunnerAttached()
 			if previousState != nil {
 				previousState(state, detail)
 			}
@@ -57,6 +66,28 @@ func (c *Channel) WithSyncRunner(runner SyncRunner) {
 		if previousState != nil {
 			previousState(state, detail)
 		}
+		c.detachRunner()
+	}
+}
+
+// markRunnerAttached 记录 runner 当前已 Attach，供退出路径判断是否要 Detach。
+func (c *Channel) markRunnerAttached() {
+	c.mu.Lock()
+	c.runnerAttached = true
+	c.mu.Unlock()
+}
+
+// detachRunner 在 runner 确实已 Attach 时执行一次 Detach。
+//
+// 幂等：重连断开与 Run 退出两条路径都可能走到这里，重复 Detach 会把
+// 已经清空的 sender 再清一次，虽然无害但会掩盖真实调用次数。
+func (c *Channel) detachRunner() {
+	c.mu.Lock()
+	runner := c.syncRunner
+	attached := c.runnerAttached
+	c.runnerAttached = false
+	c.mu.Unlock()
+	if runner != nil && attached {
 		runner.Detach()
 	}
 }

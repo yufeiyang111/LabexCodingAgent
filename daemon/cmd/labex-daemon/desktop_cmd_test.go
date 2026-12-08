@@ -143,7 +143,8 @@ func TestDesktopLauncherConnectsToExistingServiceAndNeverClosesIt(t *testing.T) 
 }
 
 // TestDesktopLauncherStartsStubServiceAndCleansItUp 验证无 service 时 launcher
-// 启动最小 service，收到 host-unavailable 后只关闭本次新建的 stub 并等锁释放。
+// 启动最小 service，收到 host-unavailable 后只关闭本次新建的 stub，并在返回前
+// 等到子进程真正退出、runtime 锁已释放。
 func TestDesktopLauncherStartsStubServiceAndCleansItUp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("需要重新执行自身二进制")
@@ -153,32 +154,34 @@ func TestDesktopLauncherStartsStubServiceAndCleansItUp(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgRoot)
 
 	stateDir := device.DefaultStateDir()
-	endpoint := desktop.Endpoint(stateDir)
 
 	launcher := newDesktopLauncher()
 	launcher.executable = os.Args[0]
 	launcher.serviceArgs = []string{"-test.run=^TestHelperDesktopServiceStub$"}
-	launcher.env = append(os.Environ(),
-		"LABEX_DESKTOP_SERVICE_STUB=1",
-		"LOCALAPPDATA="+cfgRoot,
-		"XDG_CONFIG_HOME="+cfgRoot,
-	)
+	launcher.env = stubEnv(cfgRoot, "LABEX_DESKTOP_SERVICE_STUB=1")
+
+	var started *serviceProcess
+	launcher.onServiceStarted = func(proc *serviceProcess) { started = proc }
 
 	// G1 没有 host：stub 返回 host-unavailable，launcher 必须关闭 stub 并等锁释放。
 	err := launcher.run()
 	if !errors.Is(err, desktop.ErrWindowHostUnavailable) {
 		t.Fatalf("launcher 必须报告 host-unavailable，实际：%v", err)
 	}
+	if started == nil {
+		t.Fatal("launcher 必须真的启动过子进程")
+	}
 
-	// stub 必须已退出：端点不再可连接，runtime 锁可重新取得。
-	dialCtx, dialCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer dialCancel()
-	if _, dialErr := desktop.Dial(dialCtx, endpoint); !errors.Is(dialErr, desktop.ErrServiceUnavailable) {
-		t.Fatalf("launcher 必须关闭本次启动的 stub service，实际端点仍可连接：%v", dialErr)
+	// launcher 返回的这一刻就必须满足：子进程已退出、runtime 锁可立即重新取得。
+	// 端点不可连接只说明 IPC 关闭，不能替代这两个断言。
+	select {
+	case <-started.done:
+	default:
+		t.Fatal("launcher 返回时子进程必须已经退出，不能依赖之后碰巧完成的异步清理")
 	}
 	lock, err := dirlock.AcquireRuntime(stateDir)
 	if err != nil {
-		t.Fatalf("stub 退出后 runtime 锁必须释放：%v", err)
+		t.Fatalf("launcher 返回时 runtime 锁必须已释放：%v", err)
 	}
 	_ = lock.Unlock()
 }
@@ -187,6 +190,13 @@ func TestDesktopLauncherStartsStubServiceAndCleansItUp(t *testing.T) {
 func TestHelperDesktopServiceStub(t *testing.T) {
 	if os.Getenv("LABEX_DESKTOP_SERVICE_STUB") != "1" {
 		return
+	}
+	// marker 用于证明「launcher 是否真的启动过子进程」；不设置时不写。
+	if marker := os.Getenv("LABEX_DESKTOP_SERVICE_MARKER"); marker != "" {
+		if err := os.WriteFile(marker, []byte("started"), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(1)
+		}
 	}
 	if err := runDesktopServiceWithContext(context.Background(), nil); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())

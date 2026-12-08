@@ -170,6 +170,7 @@ func (s *CredentialStore) Save(credentials Credentials) error {
 	return s.removeLegacyLocked()
 }
 
+
 func (s *CredentialStore) saveVerifiedLocked(credentials Credentials) error {
 	if credentials.DeviceID == "" || credentials.RefreshToken == "" {
 		return errors.New("credentials are incomplete")

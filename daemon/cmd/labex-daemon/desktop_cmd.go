@@ -2,17 +2,17 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
+	stdsync "sync"
 	"syscall"
 	"time"
 
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/desktop"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/tray"
 )
 
 const (
@@ -25,18 +25,60 @@ const (
 	launcherReadyInterval = 50 * time.Millisecond
 	// launcherRequestTimeout 是单次 IPC 请求的超时。
 	launcherRequestTimeout = 5 * time.Second
-	// serviceShutdownTimeout 是 launcher 关闭自建 stub service 后等待其退出的上限。
-	serviceShutdownTimeout = 5 * time.Second
+	// serviceExitTimeout 是等待自建子进程退出、runtime 锁释放的上限。
+	//
+	// IPC 端点不可连接不等于进程退出，进程退出也不等于 runtime 锁已释放；
+	// 三者都成立才允许 launcher 返回。
+	serviceExitTimeout = 10 * time.Second
+	// launcherSupersededGrace 是「自己的子进程已退出后，再等别的 service 应答」
+	// 的有界窗口。
+	//
+	// 两个 launcher 同时启动时只有一个能拿到 runtime 锁，另一个的子进程会
+	// 立刻退出；此时胜出者可能还在监听建立阶段，直接判失败会误报。
+	launcherSupersededGrace = 3 * time.Second
 )
 
-// runDesktopService 启动 G1 的最小 desktop-service：runtime 锁 + 本机 IPC。
+// desktopUIServer 是本地只读 HTTP UI 服务的最小控制接口。
+type desktopUIServer interface {
+	URL() string
+	Shutdown(context.Context) error
+}
+
+// desktopServiceOptions 是 desktop-service 的可注入部分。
 //
-// 它不建立设备通道、不启动 HTTP UI、不创建窗口 host；这些归属 G2/G4/G6/G7。
+// 生产路径只用零值（G2 仍没有窗口 host）；测试用它验证 service 真实生命周期，
+// 而不是手工复制一份监听与收尾逻辑。
+type desktopServiceOptions struct {
+	// openWindow 是窗口 host 的打开动作；nil 表示当前没有可用 host。
+	openWindow func() error
+	// store 是凭据库；nil 时用进程默认凭据库。
+	store *device.CredentialStore
+	// interval 是 supervisor 轮询间隔；0 表示用 credentialPollInterval。
+	interval time.Duration
+	// onService 在 service 组装完成后回调，供测试观察内部状态。
+	onService func(*desktopService)
+	// onStatusHub 在只读状态投影建立后回调。
+	onStatusHub func(*tray.StateHub, string)
+	// listenIPC 覆盖本机 IPC 服务端创建；nil 时用 desktop.NewServer。
+	listenIPC func(endpoint string, handlers desktop.Handlers) (*desktop.Server, error)
+	// startUI 覆盖只读状态页服务创建；nil 时用 tray.StartUIServer。
+	startUI func(*tray.StateHub) (desktopUIServer, error)
+	// onBeforeRuntimeUnlock 在释放目录锁之后、释放 runtime 锁之前调用。
+	onBeforeRuntimeUnlock func()
+}
+
+// runDesktopService 启动 desktop-service：runtime 锁 + 本机 IPC + 凭据 supervisor。
+//
+// 它不建立窗口 host、不提供 HTTP 写动作；这些归属后续阶段。
 func runDesktopService(args []string) error {
 	return runDesktopServiceWithContext(context.Background(), args)
 }
 
 func runDesktopServiceWithContext(parentCtx context.Context, args []string) error {
+	return runDesktopServiceWithOptions(parentCtx, args, desktopServiceOptions{})
+}
+
+func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts desktopServiceOptions) (err error) {
 	flags := flag.NewFlagSet("desktop-service", flag.ContinueOnError)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -51,6 +93,7 @@ func runDesktopServiceWithContext(parentCtx context.Context, args []string) erro
 	if err != nil {
 		return err
 	}
+	// runtime 锁必须最后释放：在此之前所有 goroutine、写盘与目录锁都要收尾。
 	defer func() { _ = runtimeLock.Unlock() }()
 
 	if parentCtx == nil {
@@ -59,166 +102,117 @@ func runDesktopServiceWithContext(parentCtx context.Context, args []string) erro
 	ctx, cancel := signal.NotifyContext(parentCtx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
+	store := opts.store
+	if store == nil {
+		store = openCredentialStore()
+	}
+	service := newDesktopService(store, stateDir, opts.openWindow, opts.interval)
 	shutdown := make(chan struct{})
-	server, err := desktop.NewServer(desktop.Endpoint(stateDir), desktop.Handlers{
-		// G1 没有窗口 host：OpenWindow 留空，服务端返回 window_host_unavailable。
-		Status: func() desktop.ServiceStatus {
-			return desktop.ServiceStatus{
-				DaemonVersion:       device.EffectiveDaemonVersion(),
-				WindowHostAvailable: false,
+
+	// 只读状态投影：未配对也是真实状态，不伪造凭据或项目。
+	hub := buildServiceStateHub(store, stateDir)
+	service.setHub(hub)
+	if opts.onStatusHub != nil {
+		opts.onStatusHub(hub, "")
+	}
+	if opts.onService != nil {
+		opts.onService(service)
+	}
+
+	var openWindowHandler func() error
+	if opts.openWindow != nil {
+		openWindowHandler = func() error {
+			if ctx.Err() != nil || !service.trackWorkAllowed() {
+				return desktop.ErrServiceStopping
 			}
+			return opts.openWindow()
+		}
+	}
+
+	var shutdownOnce stdsync.Once
+	handlers := desktop.Handlers{
+		OpenWindow: openWindowHandler,
+		Status:     service.Status,
+		// 在写出 Shutdown 成功响应前同步禁止新同步工作与只读 UI 请求，
+		// 确保客户端收到响应的那一刻起就不会再启动新工作。
+		StopAccepting: service.stopAccepting,
+		// Shutdown 在完整响应写出后触发，唤醒主循环执行有序排空、关闭
+		// HTTP/IPC 并最后释放锁，避免提前关连接导致响应被截断。
+		Shutdown: func() {
+			shutdownOnce.Do(func() { close(shutdown) })
 		},
-		Shutdown: func() { close(shutdown) },
-	})
+	}
+	listenIPC := opts.listenIPC
+	if listenIPC == nil {
+		listenIPC = desktop.NewServer
+	}
+	server, err := listenIPC(desktop.Endpoint(stateDir), handlers)
 	if err != nil {
 		return fmt.Errorf("无法启动本机 IPC 服务：%w", err)
 	}
 
+	var uiServer desktopUIServer
+	var uiErr error
+	if opts.startUI != nil {
+		uiServer, uiErr = opts.startUI(hub)
+	} else {
+		var realUI *tray.UIServer
+		realUI, uiErr = tray.StartUIServer(hub)
+		if uiErr == nil {
+			uiServer = realUI
+		}
+	}
+	if uiErr != nil {
+		// 只读状态页不可用不应阻断后台服务：IPC 与同步仍然可用。
+		logStatusError("启动本地只读状态页失败", uiErr)
+	} else if uiServer != nil {
+		hub.SetDashboardURL(uiServer.URL())
+	}
+	// cleanup 开始后只读页面不再接受新请求；它仍可读到当前快照。
+	hub.SetAcceptingRequests(true)
+
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve() }()
 
+	// supervisor 在 IPC 就绪后启动：即使第一轮加载失败，端点也已可查询。
+	service.startSupervisor(ctx)
+
 	fmt.Printf("desktop-service 已就绪（%s）\n", server.Endpoint())
+	var exitErr error
 	select {
 	case <-ctx.Done():
 	case <-shutdown:
-	case err := <-serveErr:
-		if err != nil {
-			_ = server.Close()
-			return err
-		}
+	case serveResult := <-serveErr:
+		exitErr = serveResult
+	}
+
+	// §5.1 顺序：
+	// 1. 立即禁止新的同步工作、只读 UI 请求（503）与新 IPC 启动工作；
+	// 2. 取消并 join supervisor，停 Channel（含 fatal/Detach/reconcile），
+	//    等在途 sync apply/写盘收尾（此时目录锁与 runtime 锁仍持有）；
+	// 3. 关闭 HTTP 与 IPC 并等待各自 Serve/Shutdown 完成；
+	// 4. 释放 workspace 目录锁；
+	// 5. 函数返回前由 defer 释放 daemon runtime 锁。
+	server.StopAccepting()
+	service.drain()
+
+	if uiServer != nil {
+		_ = uiServer.Shutdown(newShutdownContext())
 	}
 	_ = server.Close()
-	<-server.Done()
-	return nil
+	server.Wait()
+
+	service.releaseLocks()
+	if opts.onBeforeRuntimeUnlock != nil {
+		opts.onBeforeRuntimeUnlock()
+	}
+	return exitErr
 }
 
-// desktopLauncher 是 desktop 命令的启动逻辑。
-//
-// executable / serviceArgs / env 仅供测试注入；生产路径使用当前进程自身。
-type desktopLauncher struct {
-	executable  string
-	serviceArgs []string
-	env         []string
-}
-
-func newDesktopLauncher() *desktopLauncher {
-	return &desktopLauncher{executable: os.Args[0]}
-}
-
-// runDesktop 连接已有 desktop-service 并请求打开窗口；没有 service 时启动一个
-// 最小 service，等待明确 ready 后再发 OpenWindow。
-func runDesktop(args []string) error {
-	flags := flag.NewFlagSet("desktop", flag.ContinueOnError)
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	return newDesktopLauncher().run()
-}
-
-func (l *desktopLauncher) run() error {
-	stateDir, err := daemonStateDir()
-	if err != nil {
-		return err
-	}
-	endpoint := desktop.Endpoint(stateDir)
-	client := desktop.NewClient(endpoint)
-
-	// 先确认调用前是否已有 service：只有「无 service」才允许启动新的。
-	preExisting := l.serviceResponds(client)
-
-	if !preExisting {
-		if err := l.startService(); err != nil {
-			return err
-		}
-		if err := l.waitReady(client); err != nil {
-			// 本次启动的 service 没就绪：必须关掉它，不留半成品。
-			l.stopOwnService(client)
-			return err
-		}
-	}
-
-	reqCtx, cancel := context.WithTimeout(context.Background(), launcherRequestTimeout)
-	defer cancel()
-	openErr := client.OpenWindow(reqCtx)
-	if openErr == nil {
-		return nil
-	}
-
-	// 只有本次由 launcher 新建的 stub 才允许关闭；调用前已存在的 service
-	// 不得擅自关闭，否则会把用户正在使用的后台服务杀掉。
-	if !preExisting && errors.Is(openErr, desktop.ErrWindowHostUnavailable) {
-		l.stopOwnService(client)
-	}
-	return openErr
-}
-
-func (l *desktopLauncher) serviceResponds(client *desktop.Client) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), launcherRequestTimeout)
-	defer cancel()
-	_, err := client.ServiceStatus(ctx)
-	return err == nil
-}
-
-// startService 以脱离 launcher 生命周期的方式启动 desktop-service。
-func (l *desktopLauncher) startService() error {
-	args := l.serviceArgs
-	if args == nil {
-		args = []string{"desktop-service"}
-	}
-	cmd := exec.Command(l.executable, args...)
-	cmd.Env = l.env
-	if l.env == nil {
-		cmd.Env = os.Environ()
-	}
-	detachProcess(cmd)
-	// service 的输出丢弃：它有自己的生命周期，不能因 launcher 退出而收到 SIGPIPE。
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("%w：启动 desktop-service 失败：%v", desktop.ErrServiceUnavailable, err)
-	}
-	// 不 Wait：launcher 退出后 service 继续存活。
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
-
-// waitReady 轮询到 service 明确应答为止。
-func (l *desktopLauncher) waitReady(client *desktop.Client) error {
-	deadline := time.Now().Add(launcherReadyTimeout)
-	var lastErr error
-	for time.Now().Before(deadline) {
-		ctx, cancel := context.WithTimeout(context.Background(), launcherRequestTimeout)
-		_, err := client.ServiceStatus(ctx)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		// 端点被拒绝或存在但未响应说明已有别的 service：不能再等，也不能覆盖。
-		if errors.Is(err, desktop.ErrServiceAccessDenied) {
-			return fmt.Errorf("本机 IPC 端点拒绝当前用户访问，不启动新的 desktop-service：%w", err)
-		}
-		lastErr = err
-		time.Sleep(launcherReadyInterval)
-	}
-	if lastErr == nil {
-		lastErr = desktop.ErrServiceUnavailable
-	}
-	return fmt.Errorf("%w：desktop-service 未在 %s 内就绪：%v", desktop.ErrServiceUnavailable, launcherReadyTimeout, lastErr)
-}
-
-// stopOwnService 向本次新建的 service 发送 Shutdown 并等待其退出、锁释放。
-func (l *desktopLauncher) stopOwnService(client *desktop.Client) {
-	ctx, cancel := context.WithTimeout(context.Background(), launcherRequestTimeout)
-	defer cancel()
-	if err := client.Shutdown(ctx); err != nil {
-		return
-	}
-	deadline := time.Now().Add(serviceShutdownTimeout)
-	for time.Now().Before(deadline) {
-		if !l.serviceResponds(client) {
-			return
-		}
-		time.Sleep(launcherReadyInterval)
-	}
+// newShutdownContext 返回本地 HTTP 服务的优雅关闭超时 context。
+func newShutdownContext() context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), tray.DefaultHTTPShutdownTimeout)
+	// 超时后由 context 自身触发取消；正常返回时立刻释放计时器。
+	context.AfterFunc(ctx, cancel)
+	return ctx
 }

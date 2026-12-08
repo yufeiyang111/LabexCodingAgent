@@ -83,6 +83,8 @@ func platformDial(ctx context.Context, endpoint string) (net.Conn, error) {
 	case errors.Is(err, windows.ERROR_ACCESS_DENIED):
 		return nil, ErrServiceAccessDenied
 	default:
-		return nil, fmt.Errorf("%w：连接 %s 失败：%v", ErrServiceUnavailable, endpoint, err)
+		// 无法归类的失败不能算「无 service」：那样 launcher 会在端点已有
+		// 未知状态对象时另起一个实例。
+		return nil, fmt.Errorf("%w：连接 %s 失败：%v", ErrConnectFailed, endpoint, err)
 	}
 }

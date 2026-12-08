@@ -237,10 +237,10 @@ func (c *Controller) triggerSyncNow() error {
 		}()
 		err := c.runSync(c.runCtx)
 		if err != nil {
-			c.hub.RecordSyncFailure("", err)
 			c.hub.SetSyncing(false, "同步触发失败："+err.Error())
 		} else {
-			c.hub.SetSyncing(false, "已触发对账同步")
+			// 返回只说明触发请求已发出；完成/失败由 Client observer 投影。
+			c.hub.SetSyncing(false, "同步请求已发出，等待云端处理")
 		}
 		c.hub.RefreshFromSources()
 	}()

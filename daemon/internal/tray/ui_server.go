@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 //go:embed ui/theme.css ui/index.html ui/app.js
@@ -21,9 +22,12 @@ var embeddedUI embed.FS
 // 安全边界：仅绑定 127.0.0.1 随机端口，仅开放 GET/HEAD，校验 Host 防止 DNS Rebinding，
 // 且状态 JSON 绝对不包含 refreshToken 或 sessionTicket。
 type UIServer struct {
-	listener net.Listener
-	server   *http.Server
-	url      string
+	listener     net.Listener
+	server       *http.Server
+	url          string
+	done         chan struct{}
+	shutdownOnce sync.Once
+	shutdownErr  error
 }
 
 // StartUIServer 启动本地只读 HTTP UI。
@@ -54,12 +58,14 @@ func StartUIServer(hub *StateHub) (*UIServer, error) {
 	})
 	mux.Handle("/", http.FileServer(http.FS(subFS)))
 
-	handler := withSecurityMiddleware(addr, mux)
+	handler := withSecurityMiddleware(addr, hub, mux)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: DefaultHTTPReadHeaderTimeout,
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		if serveErr := srv.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			_ = serveErr
 		}
@@ -69,6 +75,7 @@ func StartUIServer(hub *StateHub) (*UIServer, error) {
 		listener: listener,
 		server:   srv,
 		url:      baseURL,
+		done:     done,
 	}, nil
 }
 
@@ -77,15 +84,25 @@ func (s *UIServer) URL() string {
 	return s.url
 }
 
-// Shutdown 优雅关闭本地 HTTP 服务器。
+// Shutdown 优雅关闭本地 HTTP 服务器，并等待 Serve 循环完全退出；可重复调用。
 func (s *UIServer) Shutdown(ctx context.Context) error {
 	if s == nil || s.server == nil {
 		return nil
 	}
-	return s.server.Shutdown(ctx)
+	s.shutdownOnce.Do(func() {
+		err := s.server.Shutdown(ctx)
+		if err != nil {
+			_ = s.server.Close()
+		}
+		if s.done != nil {
+			<-s.done
+		}
+		s.shutdownErr = err
+	})
+	return s.shutdownErr
 }
 
-func withSecurityMiddleware(listenAddr string, next http.Handler) http.Handler {
+func withSecurityMiddleware(listenAddr string, hub *StateHub, next http.Handler) http.Handler {
 	_, port, _ := net.SplitHostPort(listenAddr)
 	allowedHosts := map[string]struct{}{
 		"127.0.0.1:" + port: {},
@@ -106,6 +123,10 @@ func withSecurityMiddleware(listenAddr string, next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		if hub != nil && !hub.AcceptingRequests() {
+			http.Error(w, "service is shutting down", http.StatusServiceUnavailable)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

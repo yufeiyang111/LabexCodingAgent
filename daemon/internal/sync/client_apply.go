@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,18 +22,27 @@ import (
 
 // applyDownload 走 HTTP 通道取包。
 func (c *Client) applyDownload(ctx context.Context, workspaceID, batchID string,
-	cursor WireCursor, hasMore bool, ticket transport.DownloadTicket, packageHash string) error {
+	cursor WireCursor, hasMore bool, ticket transport.DownloadTicket, packageHash string, operationID uint64) error {
 	if c.Downloader == nil {
 		return fmt.Errorf("http-download 通道需要 Downloader，本机未配置")
 	}
 	if packageHash != "" && ticket.PackageHash != "" && packageHash != ticket.PackageHash {
-		return fmt.Errorf("票据哈希 %s 与信封哈希 %s 不一致", ticket.PackageHash, packageHash)
+		return wrapLifecycleError(ErrorChecksum, fmt.Errorf("票据哈希 %s 与信封哈希 %s 不一致", ticket.PackageHash, packageHash))
+	}
+	if err := c.checkOperationActive(workspaceID, operationID); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Join(c.StateDir, "downloads"), 0o755); err != nil {
 		return fmt.Errorf("create download dir: %w", err)
 	}
 	dest := filepath.Join(c.StateDir, "downloads", batchID+".json")
 	if _, err := c.Downloader.Fetch(ctx, ticket, dest); err != nil {
+		if errors.Is(err, transport.ErrPackageHashMismatch) {
+			return wrapLifecycleError(ErrorChecksum, err)
+		}
+		return wrapLifecycleError(ErrorTransport, err)
+	}
+	if err := c.checkOperationActive(workspaceID, operationID); err != nil {
 		return err
 	}
 	raw, err := os.ReadFile(dest)
@@ -43,10 +53,10 @@ func (c *Client) applyDownload(ctx context.Context, workspaceID, batchID string,
 	if reportHash == "" {
 		reportHash = payloadSHA256(raw)
 	}
-	if err := c.sendBatchComplete(workspaceID, batchID, reportHash); err != nil {
+	if err := c.sendBatchComplete(workspaceID, batchID, reportHash, operationID); err != nil {
 		return err
 	}
-	if err := c.applyPayload(ctx, workspaceID, cursor, raw, hasMore); err != nil {
+	if err := c.applyPayload(ctx, workspaceID, cursor, raw, hasMore, operationID); err != nil {
 		return err
 	}
 	// 应用成功后才删：失败时留着，下次续传不必重下。
@@ -59,19 +69,16 @@ func (c *Client) applyDownload(ctx context.Context, workspaceID, batchID string,
 // 三条通道都汇到这里：单帧、分片重组、HTTP 下载拿到的都是同一份序列化字节，
 // 所以只应有一次解析与一次应用。
 func (c *Client) applyPayload(ctx context.Context, workspaceID string, cursor WireCursor,
-	raw []byte, hasMore bool) error {
+	raw []byte, hasMore bool, operationID uint64) error {
 	binding, ok := c.bindingOf(workspaceID)
 	if !ok {
 		return fmt.Errorf("workspace %s 未绑定本地目录", workspaceID)
 	}
-	dirKey, lockErr := c.acquireTarget(workspaceID, binding.LocalPath)
-	if lockErr != nil {
+	if _, lockErr := c.acquireOperationTarget(workspaceID, binding.LocalPath, operationID); lockErr != nil {
 		return lockErr
 	}
-	// 占用只覆盖"处理这一页"的过程。续拉请求发出后即释放：下一页的分片
-	// 会在读循环里回到同一个 workspace，而那时本函数早已返回——
-	// 若把占用拖到整条同步结束，第二页会被判成"正在同步中"并丢掉。
-	defer c.releaseTarget(workspaceID, dirKey)
+	// 规范目录占用由当前 operation 持续持有，直到 completePage 完成整次同步或失败/断连释放，
+	// 避免 has_more 多页等待间隙被指向同一目录的另一 workspace 抢占。
 
 	pageStart := time.Now()
 	pulling := c.takePullDuration(workspaceID)
@@ -88,34 +95,63 @@ func (c *Client) applyPayload(ctx context.Context, workspaceID string, cursor Wi
 		return fmt.Errorf("包内 workspace %q 与信封 %q 不一致", pkg.WorkspaceID, workspaceID)
 	}
 
+	c.emitOperationSnapshot(workspaceID, operationID, PhaseApplying, func(event *LifecycleEvent) {
+		event.HasMore = hasMore
+		event.Files = pkg.FileCount()
+		event.Cursor = cursor.AfterChangeSetID
+	})
+	if err := c.checkOperationActive(workspaceID, operationID); err != nil {
+		return err
+	}
 	reporter := c.newProgressReporter(workspaceID, c.Engine.Limits.ProgressMinInterval)
 	reporter.phase("verifying", 0, pkg.FileCount(), "", 0)
 	tail := TailCursor{UpdateTime: cursor.TailUpdateTime, ChangeID: cursor.TailChangeID}
 	outcome, err := c.Engine.ApplyPackage(ws, pkg, tail, reporter.event)
+	if activeErr := c.checkOperationActive(workspaceID, operationID); activeErr != nil {
+		if err != nil {
+			return &LifecycleError{Kind: ErrorJournal, Err: err}
+		}
+		return activeErr
+	}
 	if err != nil {
 		// journal 保存失败：文件可能已写盘，但游标不能报成功。
-		return err
+		return &LifecycleError{Kind: ErrorJournal, Err: err}
 	}
+	c.emitOperationSnapshot(workspaceID, operationID, PhaseJournalCommitted, func(event *LifecycleEvent) {
+		event.Files = outcome.FileCount
+		event.AppliedFiles = outcome.Applied
+		event.Cursor = outcome.Cursor
+	})
 	reporter.final()
 	c.reportTimings(workspaceID, outcome, pulling, time.Since(pageStart))
 	if len(outcome.Failures) > 0 {
-		return fmt.Errorf("写盘失败 %d 个：%s", len(outcome.Failures), outcome.Failures[0].Err)
+		return &LifecycleError{Kind: ErrorApply, Err: fmt.Errorf("写盘失败 %d 个：%s", len(outcome.Failures), outcome.Failures[0].Err)}
 	}
 
 	for _, conflict := range outcome.ReportConflicts() {
-		_ = c.sendReport("sync.conflict", map[string]any{
+		_ = c.sendOperationReport(workspaceID, operationID, "sync.conflict", map[string]any{
 			"workspace_id": workspaceID,
 			"path":         conflict["path"],
 			"reason":       conflict["reason"],
 		})
 	}
-	if err := c.report(workspaceID, cursor, outcome); err != nil {
+	if err := c.reportOperation(workspaceID, operationID, cursor, outcome); err != nil {
 		return err
 	}
-	// 还有下一页就立刻续拉：一次 sync.notify 只推进一页，而超过 limit 的项目
-	// 会停在"已同步一部分"，且云端不会再发通知——用户看到的是永远差最后一批。
-	if hasMore {
-		return c.Pull(ctx, workspaceID)
+	applied := outcome.Cursor
+	if cursor.AfterChangeSetID > applied {
+		applied = cursor.AfterChangeSetID
+	}
+	c.emitOperationSnapshot(workspaceID, operationID, PhasePageApplied, func(event *LifecycleEvent) {
+		event.HasMore = hasMore
+		event.Files = outcome.FileCount
+		event.AppliedFiles = outcome.Applied
+		event.Cursor = applied
+	})
+	more, _ := c.completePage(workspaceID, operationID, outcome.FileCount, outcome.Applied, applied, hasMore)
+	// 续页与合并通知复用同一 operation 所有权；只有无后续工作的最终 applied 才完成。
+	if more {
+		return c.pullWithTrigger(ctx, workspaceID, "", "continuation")
 	}
 	return nil
 }
@@ -139,6 +175,14 @@ func (c *Client) reportTimings(workspaceID string, outcome ApplyOutcome, pulling
 // 同步多个项目，而 sync.applied 里没有别的东西能区分）。漏了它云端只能报
 // "缺少 workspace_id"，而 daemon 侧看不到这条错误。
 func (c *Client) report(workspaceID string, cursor WireCursor, outcome ApplyOutcome) error {
+	return c.sendReport("sync.applied", appliedReportPayload(workspaceID, cursor, outcome))
+}
+
+func (c *Client) reportOperation(workspaceID string, operationID uint64, cursor WireCursor, outcome ApplyOutcome) error {
+	return c.sendOperationReport(workspaceID, operationID, "sync.applied", appliedReportPayload(workspaceID, cursor, outcome))
+}
+
+func appliedReportPayload(workspaceID string, cursor WireCursor, outcome ApplyOutcome) map[string]any {
 	applied := outcome.Cursor
 	if cursor.AfterChangeSetID > applied {
 		applied = cursor.AfterChangeSetID
@@ -150,12 +194,12 @@ func (c *Client) report(workspaceID string, cursor WireCursor, outcome ApplyOutc
 			"reason": string(conflict.Reason),
 		})
 	}
-	return c.sendReport("sync.applied", map[string]any{
+	return map[string]any{
 		"workspace_id":   workspaceID,
 		"applied_cursor": applied,
 		"conflicts":      conflicts,
 		"skipped":        outcome.Skipped,
-	})
+	}
 }
 
 // sendReport 向云端发一条回报消息；连接已断时返回错误而不是静默丢弃。
@@ -164,9 +208,24 @@ func (c *Client) sendReport(messageType string, payload map[string]any) error {
 	sender := c.sender
 	c.mu.Unlock()
 	if sender == nil {
-		return fmt.Errorf("连接已断开，无法回报 %s", messageType)
+		return wrapLifecycleError(ErrorTransport, fmt.Errorf("连接已断开，无法回报 %s", messageType))
 	}
-	return sender.Send(messageType, payload)
+	return wrapLifecycleError(ErrorTransport, sender.Send(messageType, payload))
+}
+
+func (c *Client) sendOperationReport(workspaceID string, operationID uint64, messageType string, payload map[string]any) error {
+	c.mu.Lock()
+	if _, active := c.activeTaskLocked(workspaceID, operationID); !active {
+		inactiveErr := c.operationInactiveErrLocked(c.tasks[workspaceID], workspaceID)
+		c.mu.Unlock()
+		return inactiveErr
+	}
+	sender := c.sender
+	c.mu.Unlock()
+	if sender == nil {
+		return wrapLifecycleError(ErrorTransport, fmt.Errorf("连接已断开，无法回报 %s", messageType))
+	}
+	return wrapLifecycleError(ErrorTransport, sender.Send(messageType, payload))
 }
 
 // ackMissing 回报缺片。
@@ -186,15 +245,19 @@ func (c *Client) ackMissing(workspaceID, batchID string, missing []int) error {
 
 // sendBatchComplete 回报整包已收齐且哈希校验通过（协议 §4.3）。
 // 必须在写盘与 sync.applied 之前发出，云端据此区分"收到了但写盘失败"。
-func (c *Client) sendBatchComplete(workspaceID, batchID, packageHash string) error {
+func (c *Client) sendBatchComplete(workspaceID, batchID, packageHash string, operationID uint64) error {
 	if batchID == "" {
 		return nil
 	}
-	return c.sendReport("sync.batch.complete", map[string]any{
+	if err := c.sendOperationReport(workspaceID, operationID, "sync.batch.complete", map[string]any{
 		"workspace_id": workspaceID,
 		"batch_id":     batchID,
 		"package_hash": packageHash,
-	})
+	}); err != nil {
+		return err
+	}
+	c.emitOperation(workspaceID, operationID, PhaseBatchComplete)
+	return nil
 }
 
 func payloadSHA256(raw []byte) string {
@@ -202,31 +265,72 @@ func payloadSHA256(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// acquireTarget 同时占用 workspace 单飞槽位与规范化目录槽位（FR-T-08）。
+// acquireTarget 把当前 operation 绑定到规范目录，防止同目录跨 workspace 并发写。
 func (c *Client) acquireTarget(workspaceID, localPath string) (string, error) {
+	c.mu.Lock()
+	task := c.tasks[workspaceID]
+	if task == nil {
+		task = c.newTaskLocked(workspaceID, "batch")
+	}
+	operationID := task.id
+	c.mu.Unlock()
+	return c.reserveOperationTarget(workspaceID, localPath, operationID)
+}
+
+func (c *Client) acquireOperationTarget(workspaceID, localPath string, operationID uint64) (string, error) {
+	return c.reserveOperationTarget(workspaceID, localPath, operationID)
+}
+
+func (c *Client) reserveTarget(workspaceID, localPath string) (string, error) {
+	task := c.taskFor(workspaceID)
+	if task == nil {
+		return "", fmt.Errorf("workspace %s: %w", workspaceID, ErrSyncBusy)
+	}
+	return c.reserveOperationTarget(workspaceID, localPath, task.id)
+}
+
+func (c *Client) reserveOperationTarget(workspaceID, localPath string, operationID uint64) (string, error) {
 	dirKey, err := dirlock.Canonicalize(localPath)
 	if err != nil {
 		return "", err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, busy := c.active[workspaceID]; busy {
-		return "", fmt.Errorf("workspace %s 正在同步中", workspaceID)
+	task := c.tasks[workspaceID]
+	if task == nil || task.id != operationID || task.failed || task.detached || task.timedOut {
+		return "", fmt.Errorf("workspace %s: %w", workspaceID, ErrSyncBusy)
 	}
-	if holder, locked := c.activeDirs[dirKey]; locked {
-		return "", fmt.Errorf("目录锁忙：workspace %s 与 workspace %s 指向同一目录 %s",
-			workspaceID, holder, localPath)
+	if holder, locked := c.activeDirs[dirKey]; locked && holder != task.id {
+		holderID := ""
+		for id, candidate := range c.tasks {
+			if candidate.id == holder {
+				holderID = id
+				break
+			}
+		}
+		return "", fmt.Errorf("目录锁忙：workspace %s 与 workspace %s 指向同一目录 %s: %w",
+			workspaceID, holderID, localPath, ErrSyncBusy)
 	}
-	c.active[workspaceID] = struct{}{}
-	c.activeDirs[dirKey] = workspaceID
+	if task.dirKey != "" && task.dirKey != dirKey {
+		return "", fmt.Errorf("workspace %s 的活动目录发生变化: %w", workspaceID, ErrSyncBusy)
+	}
+	task.dirKey = dirKey
+	c.activeDirs[dirKey] = task.id
 	return dirKey, nil
 }
 
 func (c *Client) releaseTarget(workspaceID, dirKey string) {
+	task := c.taskFor(workspaceID)
+	if task != nil {
+		c.releaseOperationTarget(workspaceID, dirKey, task.id)
+	}
+}
+
+func (c *Client) releaseOperationTarget(workspaceID, dirKey string, operationID uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.active, workspaceID)
-	if dirKey != "" && c.activeDirs[dirKey] == workspaceID {
+	task := c.tasks[workspaceID]
+	if task != nil && task.id == operationID && dirKey != "" && c.activeDirs[dirKey] == task.id {
 		delete(c.activeDirs, dirKey)
 	}
 }

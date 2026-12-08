@@ -12,7 +12,16 @@ import (
 
 // IdentitySnapshot 描述系统凭据库中的公开设备摘要（严禁包含 RefreshToken）。
 type IdentitySnapshot struct {
-	Paired             bool   `json:"paired"`
+	Paired bool `json:"paired"`
+	// PairedKnown=false 表示「暂时无法确认」：还没成功读过凭据库。
+	// 此时 Paired=false 不代表未配对。
+	PairedKnown bool `json:"pairedKnown"`
+	// CredentialRefreshFailed 表示已确认配对，但最近一次刷新凭据失败。
+	CredentialRefreshFailed bool `json:"credentialRefreshFailed,omitempty"`
+	// NeverRead 表示从未成功读过凭据库（service 刚启动）。
+	// 它与 CredentialError 同时出现时优先表达「未知」：此时还不能断定
+	// 是未配对，也不该让页面给出「凭据库不可用」这种可操作错误。
+	NeverRead          bool   `json:"-"`
 	CredentialError    string `json:"credentialError,omitempty"`
 	CredentialLocation string `json:"credentialLocation,omitempty"`
 	DeviceID           string `json:"deviceId,omitempty"`
@@ -30,43 +39,54 @@ type BindingStatus struct {
 
 // SyncRecord 是内存保留的最近同步观测事件（非持久化第二事实源）。
 type SyncRecord struct {
-	WorkspaceID string    `json:"workspaceId"`
-	Files       int       `json:"files"`
-	PullingMS   int64     `json:"pullingMs"`
-	VerifyingMS int64     `json:"verifyingMs"`
-	ApplyingMS  int64     `json:"applyingMs"`
-	JournalMS   int64     `json:"journalMs"`
-	TotalMS     int64     `json:"totalMs"`
-	Error       string    `json:"error,omitempty"`
-	RecordedAt  time.Time `json:"recordedAt"`
+	WorkspaceID  string    `json:"workspaceId"`
+	OperationID  uint64    `json:"operationId,omitempty"`
+	State        string    `json:"state,omitempty"`
+	Page         int       `json:"page,omitempty"`
+	Cursor       int64     `json:"cursor,omitempty"`
+	Files        int       `json:"files"`
+	AppliedFiles int       `json:"appliedFiles"`
+	PullingMS    int64     `json:"pullingMs"`
+	VerifyingMS  int64     `json:"verifyingMs"`
+	ApplyingMS   int64     `json:"applyingMs"`
+	JournalMS    int64     `json:"journalMs"`
+	TotalMS      int64     `json:"totalMs"`
+	Error        string    `json:"error,omitempty"`
+	ErrorKind    string    `json:"errorKind,omitempty"`
+	RecordedAt   time.Time `json:"recordedAt"`
 }
 
 // Snapshot 是托盘菜单与本地只读 UI 共用的脱敏状态视图。
 type Snapshot struct {
-	DaemonVersion      string          `json:"daemonVersion"`
-	OS                 string          `json:"os"`
-	Arch               string          `json:"arch"`
-	StateDir           string          `json:"stateDir,omitempty"`
-	ConfigPath         string          `json:"configPath,omitempty"`
-	CredentialLocation string          `json:"credentialLocation,omitempty"`
-	Paired             bool            `json:"paired"`
-	CredentialError    string          `json:"credentialError,omitempty"`
-	DeviceID           string          `json:"deviceId,omitempty"`
-	DeviceName         string          `json:"deviceName,omitempty"`
-	ServerURL          string          `json:"serverUrl,omitempty"`
-	ConnectionState    string          `json:"connectionState"`
-	ConnectionLabel    string          `json:"connectionLabel"`
-	ConnectionDetail   string          `json:"connectionDetail,omitempty"`
-	LastStateAt        time.Time       `json:"lastStateAt,omitempty"`
-	PendingCount       int             `json:"pendingCount"`
-	PendingWorkspaces  []string        `json:"pendingWorkspaces,omitempty"`
-	Syncing            bool            `json:"syncing"`
-	LastSyncMessage    string          `json:"lastSyncMessage,omitempty"`
-	Capabilities       map[string]bool `json:"capabilities"`
-	TraySupported      bool            `json:"traySupported"`
-	DashboardURL       string          `json:"dashboardUrl,omitempty"`
-	Bindings           []BindingStatus `json:"bindings"`
-	RecentSyncs        []SyncRecord    `json:"recentSyncs"`
+	DaemonVersion      string `json:"daemonVersion"`
+	OS                 string `json:"os"`
+	Arch               string `json:"arch"`
+	StateDir           string `json:"stateDir,omitempty"`
+	ConfigPath         string `json:"configPath,omitempty"`
+	CredentialLocation string `json:"credentialLocation,omitempty"`
+	Paired             bool   `json:"paired"`
+	// PairedKnown=false 表示配对状态暂时无法确认（不是未配对）。
+	PairedKnown bool `json:"pairedKnown"`
+	// CredentialRefreshFailed 表示已确认配对但最近一次刷新失败。
+	CredentialRefreshFailed bool            `json:"credentialRefreshFailed,omitempty"`
+	CredentialError         string          `json:"credentialError,omitempty"`
+	DeviceID                string          `json:"deviceId,omitempty"`
+	DeviceName              string          `json:"deviceName,omitempty"`
+	ServerURL               string          `json:"serverUrl,omitempty"`
+	ConnectionState         string          `json:"connectionState"`
+	ConnectionLabel         string          `json:"connectionLabel"`
+	ConnectionDetail        string          `json:"connectionDetail,omitempty"`
+	LastStateAt             time.Time       `json:"lastStateAt,omitempty"`
+	PendingCount            int             `json:"pendingCount"`
+	PendingWorkspaces       []string        `json:"pendingWorkspaces,omitempty"`
+	Syncing                 bool            `json:"syncing"`
+	LastSyncMessage         string          `json:"lastSyncMessage,omitempty"`
+	Capabilities            map[string]bool `json:"capabilities"`
+	TraySupported           bool            `json:"traySupported"`
+	DashboardURL            string          `json:"dashboardUrl,omitempty"`
+	Bindings                []BindingStatus `json:"bindings"`
+	ActiveSyncs             []SyncActivity  `json:"activeSyncs"`
+	RecentSyncs             []SyncRecord    `json:"recentSyncs"`
 }
 
 // AuthoritativeSources 注入各类权威状态读取入口，防止 tray 包直接触碰底层存储文件。
@@ -88,6 +108,13 @@ type StateHub struct {
 	channelSeen bool
 	nextSubID   int
 	subscribers map[int]func(Snapshot)
+	// acceptingRequests 在 cleanup 开始后为 false：只读页面不再接受新请求。
+	acceptingRequests bool
+	// terminalLatched 在投影进入终态错误后为 true：后续刷新不得把它改回去。
+	terminalLatched   bool
+	activities        map[string]SyncActivity
+	latestOperation   map[string]uint64
+	terminalOperation map[string]uint64
 }
 
 // NewStateHub 创建只读状态投影中心。
@@ -107,13 +134,34 @@ func NewStateHub(sources AuthoritativeSources) *StateHub {
 			"ruleset": false,
 		},
 		Bindings:    []BindingStatus{},
+		ActiveSyncs: []SyncActivity{},
 		RecentSyncs: []SyncRecord{},
 	}
 	return &StateHub{
-		sources:     sources,
-		snapshot:    snap,
-		subscribers: make(map[int]func(Snapshot)),
+		sources:           sources,
+		snapshot:          snap,
+		subscribers:       make(map[int]func(Snapshot)),
+		activities:        make(map[string]SyncActivity),
+		latestOperation:   make(map[string]uint64),
+		terminalOperation: make(map[string]uint64),
+		acceptingRequests: true,
 	}
+}
+
+// SetAcceptingRequests 在 cleanup 开始时关闭对外只读服务的受理。
+//
+// 它不影响已连接调用方读取当前快照，只保证 cleanup 期间不再开始新的工作。
+func (h *StateHub) SetAcceptingRequests(accepting bool) {
+	h.mu.Lock()
+	h.acceptingRequests = accepting
+	h.mu.Unlock()
+}
+
+// AcceptingRequests 报告当前是否仍对外受理只读请求。
+func (h *StateHub) AcceptingRequests() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.acceptingRequests
 }
 
 // RefreshFromSources 从权威来源重新读取设备身份与绑定游标。
@@ -130,22 +178,44 @@ func (h *StateHub) RefreshFromSources() {
 
 	h.mu.Lock()
 	h.snapshot.Paired = id.Paired
+	// Paired=true 必然蕴含 PairedKnown=true：读到凭据本身就是已知事实。
+	// 带了 CredentialError 说明这次读取真的失败了，也是已知状态。
+	h.snapshot.PairedKnown = id.PairedKnown || id.Paired || id.CredentialError != ""
+	if id.NeverRead {
+		// 从未成功读过：未知优先于「这次读取失败」。
+		h.snapshot.PairedKnown = false
+	}
+	h.snapshot.CredentialRefreshFailed = id.CredentialRefreshFailed
 	h.snapshot.CredentialError = id.CredentialError
 	h.snapshot.CredentialLocation = id.CredentialLocation
 	h.snapshot.DeviceID = id.DeviceID
 	h.snapshot.DeviceName = id.DeviceName
 	h.snapshot.ServerURL = id.ServerURL
-	if id.CredentialError != "" {
+	switch {
+	case !h.snapshot.PairedKnown:
+		// 从未成功读过凭据库：未知，不是未配对，也不是「凭证库不可用」的
+		// 可操作错误——用户此时不该被提示重新配对。
+		h.snapshot.ConnectionState = ConnectionStateUnknown
+		h.snapshot.ConnectionLabel = ConnectionLabel(ConnectionStateUnknown)
+		if id.CredentialError != "" {
+			h.snapshot.ConnectionDetail = id.CredentialError
+		} else if h.snapshot.ConnectionDetail == "" {
+			h.snapshot.ConnectionDetail = "正在读取本机凭据状态"
+		}
+	case id.CredentialError != "":
 		h.snapshot.ConnectionState = ConnectionStateError
 		h.snapshot.ConnectionLabel = ConnectionLabel(ConnectionStateError)
 		h.snapshot.ConnectionDetail = id.CredentialError
-	} else if !id.Paired {
+	case !h.snapshot.Paired:
 		h.snapshot.ConnectionState = ConnectionStateUnpaired
 		h.snapshot.ConnectionLabel = ConnectionLabel(ConnectionStateUnpaired)
 		if h.snapshot.ConnectionDetail == "" {
 			h.snapshot.ConnectionDetail = "请使用 labex-daemon pair 配对"
 		}
-	} else if !h.channelSeen {
+	case h.terminalLatched:
+		// 已投影的终态（revoked / protocol / 初始化失败）不能被「凭据仍可读」
+		// 覆盖回旧状态：刷新只更新身份与绑定，不撤销已经发生的错误。
+	case !h.channelSeen:
 		h.snapshot.ConnectionState = ConnectionStateConnecting
 		h.snapshot.ConnectionLabel = ConnectionLabel(ConnectionStateConnecting)
 	}
@@ -176,6 +246,12 @@ func (h *StateHub) SetConnectionState(state, detail string, pendingCount int, pe
 	if state == device.StateRevoked {
 		h.snapshot.Paired = false
 	}
+	// 终态错误锁定：revoked/protocol 之后，凭据刷新不能把页面改回 connected。
+	if state == ConnectionStateError {
+		h.terminalLatched = true
+	} else {
+		h.terminalLatched = false
+	}
 	snap := cloneSnapshot(h.snapshot)
 	subs := h.copySubscribersLocked()
 	h.mu.Unlock()
@@ -194,61 +270,12 @@ func (h *StateHub) SetDashboardURL(rawURL string) {
 	notifySubscribers(subs, snap)
 }
 
-// SetSyncing 更新主动同步执行状态标志。
+// SetSyncing 只更新手动触发的说明；活动状态由 Client observer 唯一决定。
 func (h *StateHub) SetSyncing(active bool, message string) {
 	h.mu.Lock()
-	h.snapshot.Syncing = active
+	h.snapshot.Syncing = len(h.activities) != 0
 	if message != "" {
 		h.snapshot.LastSyncMessage = message
-	}
-	snap := cloneSnapshot(h.snapshot)
-	subs := h.copySubscribersLocked()
-	h.mu.Unlock()
-
-	notifySubscribers(subs, snap)
-}
-
-// RecordSyncTimings 记入一条同步耗时记录并重新读取绑定游标。
-func (h *StateHub) RecordSyncTimings(workspaceID string, files int, pulling, verifying, applying, journal, total time.Duration) {
-	rec := SyncRecord{
-		WorkspaceID: workspaceID,
-		Files:       files,
-		PullingMS:   pulling.Milliseconds(),
-		VerifyingMS: verifying.Milliseconds(),
-		ApplyingMS:  applying.Milliseconds(),
-		JournalMS:   journal.Milliseconds(),
-		TotalMS:     total.Milliseconds(),
-		RecordedAt:  time.Now(),
-	}
-	h.appendRecord(rec, "")
-	h.RefreshFromSources()
-}
-
-// RecordSyncFailure 记入一条同步失败记录。
-func (h *StateHub) RecordSyncFailure(workspaceID string, err error) {
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	rec := SyncRecord{
-		WorkspaceID: workspaceID,
-		Error:       msg,
-		RecordedAt:  time.Now(),
-	}
-	h.appendRecord(rec, msg)
-}
-
-func (h *StateHub) appendRecord(rec SyncRecord, msg string) {
-	h.mu.Lock()
-	records := append([]SyncRecord{rec}, h.snapshot.RecentSyncs...)
-	if len(records) > DefaultMaxRecentSyncRecords {
-		records = records[:DefaultMaxRecentSyncRecords]
-	}
-	h.snapshot.RecentSyncs = records
-	if msg != "" {
-		h.snapshot.LastSyncMessage = msg
-	} else if rec.WorkspaceID != "" {
-		h.snapshot.LastSyncMessage = "最近同步：project " + rec.WorkspaceID
 	}
 	snap := cloneSnapshot(h.snapshot)
 	subs := h.copySubscribersLocked()
@@ -305,6 +332,11 @@ func cloneSnapshot(s Snapshot) Snapshot {
 		cp.Bindings = append([]BindingStatus(nil), s.Bindings...)
 	} else {
 		cp.Bindings = []BindingStatus{}
+	}
+	if s.ActiveSyncs != nil {
+		cp.ActiveSyncs = append([]SyncActivity(nil), s.ActiveSyncs...)
+	} else {
+		cp.ActiveSyncs = []SyncActivity{}
 	}
 	if s.RecentSyncs != nil {
 		cp.RecentSyncs = append([]SyncRecord(nil), s.RecentSyncs...)

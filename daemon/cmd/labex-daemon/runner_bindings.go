@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	stdsync "sync"
 	"time"
 
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
@@ -33,22 +34,57 @@ func (s *stringSliceFlag) Set(value string) error {
 // 让 sync 包反向依赖 device 的接口会把两个包绑在一起，加一个 context 参数
 // 就足够解耦。
 type syncRunner struct {
+	mu      stdsync.Mutex
 	client  *sync.Client
 	sender  device.SyncSender
 	onError func(workspaceID string, err error)
+	// trackWork 在每条 sync.* 消息开始处理时登记，结束时释放。
+	// service 用它把「在途同步」纳入 shutdown 的等待范围。
+	trackWork func() (func(), bool)
+	// handleOverride 仅供包内确定性测试替换消息处理，生产路径恒为 nil。
+	handleOverride func(messageType string, payload json.RawMessage) error
 }
 
 func (s *syncRunner) Attach(sender device.SyncSender) {
+	s.mu.Lock()
 	s.sender = sender
+	s.mu.Unlock()
 	s.client.Attach(sender)
 }
 
 func (s *syncRunner) Detach() {
+	s.mu.Lock()
 	s.sender = nil
+	s.mu.Unlock()
 	s.client.Detach()
+	// Channel.Run 在停止读循环后调用 Detach；等待最后一个旧消息处理退出，
+	// 重连后的 Attach 与新 Pull 才可能开始。
+	_ = s.client.WaitIdle(context.Background(), "")
+}
+
+// hasSender 报告当前是否仍持有可发送的连接；Detach 之后必须为 false。
+func (s *syncRunner) hasSender() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sender != nil
 }
 
 func (s *syncRunner) Handle(messageType string, payload json.RawMessage) error {
+	// 每条 sync.* 消息都是一段「在途同步工作」：shutdown 必须等它结束
+	// 才能释放目录锁，否则另一个进程会在文件仍被写时拿到同一目录。
+	if s.trackWork != nil {
+		release, ok := s.trackWork()
+		if !ok {
+			// service 已在退出：拒绝新的同步工作，而不是默默继续写盘。
+			return errServiceStopping
+		}
+		defer release()
+	}
+
+	if override := s.handleOverride; override != nil {
+		return override(messageType, payload)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), sync.Timeout)
 	defer cancel()
 	err := s.client.HandleMessage(ctx, messageType, payload)
@@ -56,8 +92,11 @@ func (s *syncRunner) Handle(messageType string, payload json.RawMessage) error {
 		if s.onError != nil {
 			s.onError(extractWorkspaceID(payload), err)
 		}
-		if !errors.Is(err, transport.ErrPackageHashMismatch) && s.sender != nil {
-			reportSyncFailure(s.sender, payload, err)
+		s.mu.Lock()
+		sender := s.sender
+		s.mu.Unlock()
+		if !errors.Is(err, transport.ErrPackageHashMismatch) && sender != nil {
+			reportSyncFailure(sender, payload, err)
 		}
 	}
 	return err

@@ -11,13 +11,16 @@ import (
 	"strings"
 )
 
-// 连接阶段的三个可区分失败。launcher 必须区分它们：
-// 「无 service」才允许启动新的 desktop-service；「被拒绝」与「未响应」表示
-// 端点上已经有东西，绝不能再起第二个实例。
+// 连接阶段的四个可区分失败。launcher 必须区分它们：
+// 「无 service」才允许启动新的 desktop-service；「被拒绝」「未响应」以及
+// 任何无法归类的连接失败都表示不能确认端点上没有 service，绝不能再起第二个实例。
 var (
 	ErrServiceUnavailable   = &ProtocolError{Code: CodeServiceUnavailable, Message: "本机没有正在运行的 desktop-service"}
 	ErrServiceAccessDenied  = &ProtocolError{Code: CodeServiceAccessDenied, Message: "本机 IPC 端点拒绝当前用户访问"}
 	ErrServiceNotResponding = &ProtocolError{Code: CodeServiceNotResponding, Message: "本机 IPC 端点存在但未响应"}
+	// ErrConnectFailed 是无法归类的连接失败。它故意不等于 service_unavailable：
+	// 判不清端点状态时只能报错，不能让 launcher 另起一个 service。
+	ErrConnectFailed = &ProtocolError{Code: CodeConnectFailed, Message: "无法连接本机 IPC 端点"}
 )
 
 // Endpoint 返回 state directory 对应的本机 IPC 端点（Windows 为命名管道路径，

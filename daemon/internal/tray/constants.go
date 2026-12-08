@@ -36,6 +36,10 @@ const (
 	ConnectionStateUnpaired   = "unpaired"
 	ConnectionStateConnecting = "connecting"
 	ConnectionStateError      = "error"
+	// ConnectionStateUnknown 表示「暂时无法确认」。
+	// 典型场景：service 刚启动还没成功读过凭据库，或读凭据库暂时失败
+	// 且此前从未读到过。它不等于未配对，不能据此提示用户重新配对。
+	ConnectionStateUnknown = "unknown"
 )
 
 // ConnectionLabel 映射权威设备/连接状态到与 Web 端对齐的中文语义文案。
@@ -43,6 +47,8 @@ func ConnectionLabel(state string) string {
 	switch state {
 	case ConnectionStateUnpaired:
 		return "未配对"
+	case ConnectionStateUnknown:
+		return "状态未知"
 	case ConnectionStateError:
 		return "凭据库不可用"
 	case ConnectionStateConnecting:

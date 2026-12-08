@@ -55,6 +55,10 @@ type Channel struct {
 	pendingWorkspaceIDs []string
 	// beforeInstallConn 仅供包内确定性并发测试在 Dial 成功到安装 c.conn 之间注入同步点。
 	beforeInstallConn func()
+	// syncRunner 是接在同一通道上的同步消息处理器；由 WithSyncRunner 设置。
+	syncRunner SyncRunner
+	// runnerAttached 记录 syncRunner 当前是否处于 Attach 状态。
+	runnerAttached bool
 }
 
 // NewChannel 创建连接对象。不发起连接——连接由 Run 负责。
@@ -94,6 +98,17 @@ func (c *Channel) Stop() {
 	})
 }
 
+// DropConnection 关闭当前 socket，让既有读循环执行 Detach 并按原退避规则重连。
+// 它不改变 stopped 状态，也不创建新的连接循环。
+func (c *Channel) DropConnection() {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
 // SessionTicket 返回当前 session ticket（仅内存，断连后为空）。
 func (c *Channel) SessionTicket() string {
 	c.mu.Lock()
@@ -131,14 +146,14 @@ func (c *Channel) Send(messageType string, payload any) error {
 
 // Run 建立连接并保持，直到 Stop 或被服务端以不可恢复原因关闭。
 //
-// 返回的错误语义：
-//   - nil：正常停止；
-//   - ErrDeviceRevoked / ErrProtocolOutOfRange：**不应重连**，需要用户动作；
-//   - 其它：Run 内部已经做了退避重连，只有"需要用户干预"的情况才会返回。
+// 返回前一定 Detach 已 Attach 的 SyncRunner：Stop、上下文取消与不可恢复关闭
+// 都不会走到连接状态回调的断开分支，只靠回调会让 runner 永远保留 sender。
 func (c *Channel) Run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// 覆盖所有退出方式：任何一条 return 路径都先 Detach，再交还控制权。
+	defer c.detachRunner()
 	if c.isStopped() || ctx.Err() != nil {
 		return nil
 	}

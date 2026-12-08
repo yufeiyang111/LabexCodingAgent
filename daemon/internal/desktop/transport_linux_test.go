@@ -5,6 +5,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -51,19 +52,32 @@ func TestUnixSocketEndpointUsesXDG_RUNTIME_DIRWhenPresent(t *testing.T) {
 	}
 }
 
+// TestListenReclaimsStaleSocketLeftByCrashedService 验证崩溃遗留的 socket
+// 节点可被回收。
+//
+// 不能靠「正常 Close 后文件还在」来构造：Linux 的 net.UnixListener 在
+// Close 时会删除自己创建的 socket 文件，只有进程异常终止才会留下残留。
+// 这里手工创建一个无人监听的 socket 节点来模拟崩溃残留。
 func TestListenReclaimsStaleSocketLeftByCrashedService(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	endpoint := Endpoint(t.TempDir())
 
-	listener, err := Listen(endpoint)
-	if err != nil {
-		t.Fatalf("首次 Listen: %v", err)
+	if err := os.MkdirAll(filepath.Dir(endpoint), 0o700); err != nil {
+		t.Fatalf("创建 IPC 目录：%v", err)
 	}
-	if err := listener.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+	stale, err := net.Listen("unix", endpoint)
+	if err != nil {
+		t.Fatalf("创建残留 socket：%v", err)
+	}
+	// 用 UnixListener 的 SetUnlinkOnClose(false) 模拟「进程崩溃后文件留下」。
+	if ul, ok := stale.(*net.UnixListener); ok {
+		ul.SetUnlinkOnClose(false)
+	}
+	if err := stale.Close(); err != nil {
+		t.Fatalf("Close 残留 listener：%v", err)
 	}
 	if _, err := os.Stat(endpoint); err != nil {
-		t.Fatalf("正常关闭后 socket 文件应仍在（用于验证回收路径）：%v", err)
+		t.Fatalf("残留 socket 节点必须存在（用于验证回收路径）：%v", err)
 	}
 
 	reclaimed, err := Listen(endpoint)

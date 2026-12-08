@@ -125,7 +125,17 @@
     els.platformBadge.textContent = (snap.os || '-') + '/' + (snap.arch || '-') + (snap.traySupported ? ' · 原生托盘' : ' · 仅本地UI');
 
     els.deviceName.textContent = snap.deviceName || '-';
-    els.deviceId.textContent = snap.deviceId || '未配对';
+    // 空的 deviceId 不等于「未配对」：只有确认无凭据（pairedKnown &&
+    // !paired）才是未配对；从未读到过凭据库时是「状态未知」。
+    if (snap.deviceId) {
+      els.deviceId.textContent = snap.deviceId;
+    } else if (snap.pairedKnown === false) {
+      els.deviceId.textContent = '状态未知';
+    } else if (snap.paired === false) {
+      els.deviceId.textContent = '未配对';
+    } else {
+      els.deviceId.textContent = '-';
+    }
     els.serverUrl.textContent = snap.serverUrl || '-';
     els.credLocation.textContent = snap.credentialLocation || '-';
     els.stateDir.textContent = snap.stateDir || '-';
