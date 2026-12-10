@@ -24,9 +24,8 @@ func TestWindowsStructsMatchWin32ABILayout(t *testing.T) {
 
 func TestWindowsTrayIconCreationAndCleanup(t *testing.T) {
 	for _, state := range []string{"connected", "pending", "retry", "revoked", "unpaired"} {
-		dib := buildTrayIconDIB(state)
-		if len(dib) != 40+16*16*4+16*4 {
-			t.Fatalf("unexpected DIB byte length for %s: %d", state, len(dib))
+		if len(trayIconForState(state)) == 0 {
+			t.Fatalf("state %s has no embedded icon asset", state)
 		}
 		icon, owned := createTrayIconHandle(state)
 		if icon == 0 {

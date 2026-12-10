@@ -97,6 +97,7 @@ func runHost() error {
 		_ = sendEvent(desktop.HostMessage{Type: desktop.HostEventError, Code: "webview_init_failed", Message: msg})
 		return errors.New(msg)
 	}
+	applyWindowIcon(w.Window())
 
 	if err := sendEvent(desktop.HostMessage{Type: desktop.HostEventReady}); err != nil {
 		w.Dispatch(func() { w.Destroy() })

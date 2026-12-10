@@ -39,6 +39,7 @@ var (
 	procLoadIconW           = user32.NewProc("LoadIconW")
 	procCreateIconFromResEx = user32.NewProc("CreateIconFromResourceEx")
 	procDestroyIcon         = user32.NewProc("DestroyIcon")
+	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
 	procShellNotifyIconW    = shell32.NewProc("Shell_NotifyIconW")
 )
 

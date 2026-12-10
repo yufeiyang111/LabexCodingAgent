@@ -108,3 +108,5 @@ deploy/linux/archive-inputs.txt
 deploy/windows/desktop/*.exe
 deploy/windows/desktop/*.exe~
 deploy/windows/desktop/output/
+# 图标预览拼图是人工检查用的临时产物；图标本体与生成脚本要跟踪。
+deploy/windows/desktop/icon/_preview.png

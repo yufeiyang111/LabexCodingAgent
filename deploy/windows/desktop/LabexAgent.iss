@@ -16,7 +16,6 @@ AppName=LabexAgent
 AppVersion={#AppVersion}
 AppVerName=LabexAgent {#AppVersion}
 UninstallDisplayName=LabexAgent
-UninstallDisplayIcon={app}\labex-gui.exe
 DefaultDirName={localappdata}\Programs\LabexAgent
 DefaultGroupName=LabexAgent
 DisableDirPage=no
@@ -31,6 +30,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UsePreviousAppDir=yes
+; 安装程序自身的图标。图标文件由 scripts/build-desktop-icon.py 生成。
+SetupIconFile=icon\labex.ico
+UninstallDisplayIcon={app}\labex-gui.exe
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加选项："; Flags: checkedonce
