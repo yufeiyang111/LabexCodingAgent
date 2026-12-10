@@ -1,5 +1,5 @@
 // Package exec 实现 D3 本机执行层：进程启动、超时/取消、Windows 进程树清理、
-// stdout/stderr 采集与按协议需��的分片输出。
+// stdout/stderr 采集与按协议需要的分片输出。
 //
 // 唯一职责（limits.go）：集中定义执行层可调上限与协议分片常量，供其余文件共用。
 package exec
