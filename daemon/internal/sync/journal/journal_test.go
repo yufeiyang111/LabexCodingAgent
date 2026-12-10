@@ -202,3 +202,32 @@ func TestJournalStoreCursorTakesMax(t *testing.T) {
 		t.Fatalf("游标应取最大值 9，实际 %d", loaded.Cursor)
 	}
 }
+
+// journal 父路径被普通文件占位时，Load/SizeBytes 应与 Windows ERROR_PATH_NOT_FOUND 一致视为尚未创建，
+// Save 必须在尝试创建目录/临时文件时显式返回错误。
+func TestJournalStoreLoadAndSaveWhenParentOccupiedByFile(t *testing.T) {
+	dir := t.TempDir()
+	journalAsFile := filepath.Join(dir, "journal")
+	if err := os.WriteFile(journalAsFile, []byte("occupied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewJournalStore(filepath.Join(journalAsFile, "42.jsonl"))
+	loaded, err := store.Load()
+	if err != nil {
+		t.Fatalf("journal 父路径为普通文件时 Load 应视为空 journal（跨平台一致）：%v", err)
+	}
+	if loaded.Cursor != 0 || len(loaded.Entries) != 0 {
+		t.Fatalf("应返回空 journal，实际 cursor=%d entries=%d", loaded.Cursor, len(loaded.Entries))
+	}
+
+	size, err := store.SizeBytes()
+	if err != nil || size != 0 {
+		t.Fatalf("journal 父路径为普通文件时 SizeBytes 应返回 (0, nil)，实际 (%d, %v)", size, err)
+	}
+
+	loaded.Append(JournalEntry{ChangeSetID: 1, Path: "a.txt", Op: "write"})
+	if err := store.Save(loaded); err == nil {
+		t.Fatal("journal 目录被同名文件占用时 Save 必须显式报错")
+	}
+}

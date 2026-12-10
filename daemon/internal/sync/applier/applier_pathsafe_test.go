@@ -168,3 +168,43 @@ func TestCleanTempFiles(t *testing.T) {
 		t.Fatal("正常文件被误删")
 	}
 }
+
+// 本地祖先路径被普通文件占位时（Linux 返回 ENOTDIR，Windows 返回 ERROR_PATH_NOT_FOUND），
+// Read / Exists / Delete 必须跨平台统一判定为目标路径不存在；而目标自身为目录等真实不可读错误不得被吞掉。
+func TestReadExistsDeleteTreatNonDirAncestorAsAbsent(t *testing.T) {
+	root := t.TempDir()
+	a := &Applier{Root: root}
+	blockedDir := filepath.Join(root, "blocked")
+	if err := os.Mkdir(blockedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blockedDir, "file"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := filepath.Join("blocked", "file", "child")
+	content, exists, err := a.Read(rel)
+	if err != nil {
+		t.Fatalf("父路径被普通文件占位时 Read 应视为不存在而不是报错：%v", err)
+	}
+	if exists || content != nil {
+		t.Fatalf("父路径被普通文件占位时目标不应存在：exists=%v content=%q", exists, content)
+	}
+
+	ok, err := a.Exists(rel)
+	if err != nil {
+		t.Fatalf("父路径被普通文件占位时 Exists 应视为不存在：%v", err)
+	}
+	if ok {
+		t.Fatal("Exists 应返回 false")
+	}
+
+	if err := a.Delete(rel); err != nil {
+		t.Fatalf("父路径被普通文件占位时 Delete 应按幂等不存在成功：%v", err)
+	}
+
+	// 反向对照：目标路径本身已存在为目录时，Read 必须继续报错，不得误判为不存在。
+	if _, _, err := a.Read("blocked"); err == nil {
+		t.Fatal("目录本身不可当作普通文件读取，必须返回错误")
+	}
+}

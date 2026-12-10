@@ -8,6 +8,7 @@ package journal
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ func (s *JournalStore) Load() (*Journal, error) {
 func (s *JournalStore) loadLocked() (*Journal, error) {
 	raw, err := os.ReadFile(s.Path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isJournalAbsentError(s.Path, err) {
 			return NewJournal(), nil
 		}
 		return nil, fmt.Errorf("read journal %s: %w", s.Path, err)
@@ -168,12 +169,32 @@ func (s *JournalStore) AppendEntries(journal *Journal, entries []JournalEntry) e
 func (s *JournalStore) SizeBytes() (int64, error) {
 	info, err := os.Stat(s.Path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isJournalAbsentError(s.Path, err) {
 			return 0, nil
 		}
 		return 0, err
 	}
 	return info.Size(), nil
+}
+
+// isJournalAbsentError 统一识别 journal 文件尚未创建的错误（含父路径被普通文件占用的 ENOTDIR）。
+func isJournalAbsentError(journalFilePath string, err error) bool {
+	if errors.Is(err, os.ErrNotExist) || os.IsNotExist(err) {
+		return true
+	}
+	cur := filepath.Clean(filepath.Dir(journalFilePath))
+	for cur != "" && cur != "." {
+		info, statErr := os.Stat(cur)
+		if statErr == nil {
+			return !info.IsDir()
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return false
 }
 
 // splitLines 按 \n 切分，忽略 \r。

@@ -274,3 +274,67 @@ func TestChangeSetsAppliedInIdOrder(t *testing.T) {
 		t.Fatalf("应有 3 个完成集合，实际 %d", len(result.CompletedChangeSets))
 	}
 }
+
+// 本地父路径被普通文件占位时：
+// - create 写入必须在 Linux/Windows 一致进入 Write 并报出显式 ApplyFailure，不得在 Linux 静默卡在 probe-unknown；
+// - delete 必须在 Linux/Windows 一致判为 already-absent 并正常跳过推进游标。
+func TestApplyFileOccupiedParentMatchesAcrossPolicies(t *testing.T) {
+	for _, policy := range []string{PolicyStrict, PolicyOverwrite} {
+		t.Run("create_"+policy, func(t *testing.T) {
+			b, root := newTestBatch(t)
+			b.Policy = policy
+			blocked := filepath.Join(root, "blocked")
+			if err := os.Mkdir(blocked, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(blocked, "file"), []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			result := b.Apply([]ChangeSet{{
+				ChangeSetID: 1,
+				Files:       []ChangeFile{writeChange(filepath.Join("blocked", "file", "child"), "NEW")},
+			}})
+
+			if len(result.Failures) != 1 {
+				t.Fatalf("(%s) 父路径被文件占位写入必须报显式 ApplyFailure，实际 failures=%v conflicts=%v",
+					policy, result.Failures, result.Conflicts)
+			}
+			if len(result.Conflicts) != 0 {
+				t.Fatalf("(%s) 不得把可明确失败的目录占用静默报成冲突：%v", policy, result.Conflicts)
+			}
+			if result.Cursor != 0 || result.Applied != 0 {
+				t.Fatalf("(%s) 失败时不应写盘或推进游标：applied=%d cursor=%d", policy, result.Applied, result.Cursor)
+			}
+		})
+	}
+
+	t.Run("delete", func(t *testing.T) {
+		b, root := newTestBatch(t)
+		blocked := filepath.Join(root, "blocked")
+		if err := os.Mkdir(blocked, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(blocked, "file"), []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		result := b.Apply([]ChangeSet{{
+			ChangeSetID: 1,
+			Files: []ChangeFile{{
+				ChangeID: "d1", ChangeSetID: 1, Path: filepath.Join("blocked", "file", "child"),
+				ChangeType: "delete", BeforeExisted: true, BeforeContent: journal.StringPtr("OLD"),
+			}},
+		}})
+
+		if len(result.Failures) != 0 || len(result.Conflicts) != 0 {
+			t.Fatalf("删除不存在的占用子路径不应失败或冲突：failures=%v conflicts=%v", result.Failures, result.Conflicts)
+		}
+		if len(result.Skipped) != 1 || result.Skipped[0].Reason != string(SkipAlreadyAbsent) {
+			t.Fatalf("应判为 already-absent 跳过，实际 %+v", result.Skipped)
+		}
+		if result.Cursor != 1 {
+			t.Fatalf("全跳过后游标应推进到 1，实际 %d", result.Cursor)
+		}
+	})
+}

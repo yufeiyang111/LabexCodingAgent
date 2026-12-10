@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ErrFileTooLarge 表示单文件超过 MaxFileBytes。
@@ -90,7 +91,7 @@ func (a *Applier) Delete(relPath string) error {
 		return err
 	}
 	if err := os.Remove(target); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if isAbsentTargetError(a.Root, relPath, err) {
 			return nil
 		}
 		return fmt.Errorf("delete %s: %w", relPath, err)
@@ -114,7 +115,7 @@ func (a *Applier) Read(relPath string) ([]byte, bool, error) {
 	}
 	content, err := os.ReadFile(target)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if isAbsentTargetError(a.Root, relPath, err) {
 			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("read %s: %w", relPath, err)
@@ -137,10 +138,43 @@ func (a *Applier) Exists(relPath string) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	if isAbsentTargetError(a.Root, relPath, err) {
 		return false, nil
 	}
 	return false, fmt.Errorf("stat %s: %w", relPath, err)
+}
+
+// isAbsentTargetError 统一归类「目标路径确定不存在」的系统错误。
+//
+// Windows 对「父目录缺失」和「祖先路径段为普通文件」均返回 ERROR_PATH_NOT_FOUND
+// （已由标准库归类为 os.ErrNotExist），Linux 对祖先路径段为普通文件则返回 ENOTDIR。
+// 统一按目标不存在处理后：写入链路会继续走 Write/MkdirAll 并上报明确 ApplyFailure，
+// 删除链路会按幂等跳过，避免不同平台走入 probe-unknown 静默阻塞与 Write 失败两条岔路。
+func isAbsentTargetError(root, relPath string, err error) bool {
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	clean, safeErr := SafeRelPath(relPath)
+	if safeErr != nil {
+		return false
+	}
+	segments := strings.Split(clean, string(filepath.Separator))
+	if len(segments) <= 1 {
+		return false
+	}
+	current := root
+	for _, segment := range segments[:len(segments)-1] {
+		current = filepath.Join(current, segment)
+		info, statErr := os.Lstat(current)
+		if statErr != nil {
+			// 权限不足等真实探测错误保留原始报错，不能吞成不存在。
+			return false
+		}
+		if !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // CleanTempFiles 清理目录下残留的临时文件（FR-C-06 中断恢复）。
