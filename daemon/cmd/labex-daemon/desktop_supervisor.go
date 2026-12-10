@@ -59,6 +59,7 @@ type desktopService struct {
 	endpoint string
 	stateDir string
 	hub      *tray.StateHub
+	sessions *tray.UISessionManager
 	// openWindow 是窗口 host 打开动作；G2 仍为 nil。
 	openWindow func() error
 	// interval 是 supervisor 轮询间隔；测试可缩短。
@@ -74,6 +75,9 @@ type desktopService struct {
 	// beforeFatalHook 仅供包内确定性测试在 fatal 回调中途插入 barrier；
 	// 生产路径恒为 nil。
 	beforeFatalHook func()
+	// restartChannelHook 仅供包内确定性测试在超时触发 DropConnection 前插入 barrier；
+	// 生产路径恒为 nil。
+	restartChannelHook func(context.Context, *pairedRuntime)
 
 	mu      stdsync.Mutex
 	phase   servicePhase
@@ -111,6 +115,7 @@ func newDesktopService(store *device.CredentialStore, stateDir string, openWindo
 		store:         store,
 		endpoint:      desktop.Endpoint(stateDir),
 		stateDir:      stateDir,
+		sessions:      tray.NewUISessionManager(tray.UISessionConfig{}),
 		openWindow:    openWindow,
 		interval:      interval,
 		drainDone:     make(chan struct{}),
@@ -266,6 +271,10 @@ func (s *desktopService) applyCredentials(ctx context.Context, credentials devic
 	// 迟到的旧回调会被 onChannelFatal 识别为过期并丢弃。
 	var rt *pairedRuntime
 	var statusErr *serviceStatusError
+	s.mu.Lock()
+	restartHook := s.restartChannelHook
+	s.mu.Unlock()
+
 	rt, statusErr = materialize(ctx, materializeOptions{
 		store:       s.store,
 		credentials: credentials,
@@ -279,6 +288,7 @@ func (s *desktopService) applyCredentials(ctx context.Context, credentials devic
 		onChannelError: func(channelErr error) {
 			s.onChannelFatal(rt, channelErr)
 		},
+		restartChannel: restartHook,
 	})
 	if statusErr != nil {
 		s.setError(statusErr)
@@ -297,6 +307,7 @@ func (s *desktopService) applyCredentials(ctx context.Context, credentials devic
 	}
 	s.runtime = rt
 	s.phase = servicePhaseRunning
+	s.terminalIdentity = credentialIdentity{}
 	s.reloads = append(s.reloads, time.Now())
 	s.lastErrorCode = ""
 	s.status.Paired = true

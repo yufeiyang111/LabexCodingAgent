@@ -136,6 +136,10 @@ func (s *desktopService) dropToUnpaired() {
 		s.mu.Unlock()
 		return
 	}
+	if s.keepRevokedTerminalLocked() {
+		s.mu.Unlock()
+		return
+	}
 	alreadyUnpaired := s.phase == servicePhaseUnpaired && s.runtime == nil &&
 		s.status.ErrorCode == "" && s.status.PairedKnown && !s.status.Paired
 	s.mu.Unlock()
@@ -150,7 +154,12 @@ func (s *desktopService) dropToUnpaired() {
 		s.mu.Unlock()
 		return
 	}
+	if s.keepRevokedTerminalLocked() {
+		s.mu.Unlock()
+		return
+	}
 	s.phase = servicePhaseUnpaired
+	s.terminalIdentity = credentialIdentity{}
 	s.lastErrorCode = ""
 	s.status.Paired = false
 	// 这是明确读到「没有凭据」，所以配对状态是已知的。
@@ -167,6 +176,21 @@ func (s *desktopService) dropToUnpaired() {
 	}
 }
 
+// keepRevokedTerminalLocked 在被吊销凭据已由服务自动清除、尚未重配对新身份或
+// 重启时保持吊销终态提示，避免下一轮读到 ErrNoCredentials 时抹掉错误说明。
+// 调用方必须持有 s.mu。
+func (s *desktopService) keepRevokedTerminalLocked() bool {
+	if s.phase != servicePhaseTerminal ||
+		s.terminalIdentity == (credentialIdentity{}) ||
+		s.status.ErrorCode != desktop.StatusErrorRevoked {
+		return false
+	}
+	s.status.Paired = false
+	s.status.PairedKnown = true
+	s.status.CredentialRefreshFailed = false
+	return true
+}
+
 // setError 记录一个可恢复错误，保持 IPC 与状态可用。
 //
 // Paired 反映「凭据是否可读」，不能因为一次读取失败就抹掉已确认的事实：
@@ -181,6 +205,7 @@ func (s *desktopService) setError(statusErr *serviceStatusError) {
 	}
 	firstOccurrence := s.lastErrorCode != statusErr.code
 	s.phase = servicePhaseError
+	s.terminalIdentity = credentialIdentity{}
 	s.status.ErrorCode = statusErr.code
 	s.status.ErrorMessage = statusErr.userMessage()
 	s.status.ConnectionState = tray.ConnectionStateError
@@ -258,19 +283,31 @@ func (s *desktopService) releaseOrDeferRuntime(rt *pairedRuntime) {
 // 它不等待后台 goroutine、不关闭 HTTP/IPC、也不释放目录锁，因此可在写回
 // IPC Shutdown 响应前调用而不会截断连接。可安全重复调用。
 func (s *desktopService) stopAccepting() {
+	_ = s.tryStopAccepting()
+}
+
+func (s *desktopService) tryStopAccepting() bool {
 	s.mu.Lock()
 	first := !s.stopping
 	s.stopping = true
 	cancel := s.supervisorCancel
 	hub := s.hub
+	sessions := s.sessions
 	s.mu.Unlock()
-	if first && cancel != nil {
+	if !first {
+		return false
+	}
+	if cancel != nil {
 		cancel()
 	}
-	// 拒绝新的只读 UI 请求：cleanup 窗口内不再开始新的工作。
-	if first && hub != nil {
+	// 拒绝新的只读 UI 请求并立即撤销所有已颁发 bootstrap 与 session。
+	if hub != nil {
 		hub.SetAcceptingRequests(false)
 	}
+	if sessions != nil {
+		sessions.Close()
+	}
+	return true
 }
 
 // drain 按 §5.1 顺序排空运行时，但不释放目录锁：

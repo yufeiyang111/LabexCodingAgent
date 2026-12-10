@@ -66,8 +66,8 @@ func TestRevokedIsTerminalAndClearsOnlyRevokedCredentials(t *testing.T) {
 		t.Fatalf("revoked 后不得用同一份凭据再次握手，实际 %d 次", got)
 	}
 
-	// 清除发生在 fatal 回调里，随后 supervisor 会投影成 unpaired：
-	// 等它稳定下来再断言。
+	// 清除发生在 fatal 回调里：等待被吊销的旧凭据从存储中删除后再断言，
+	// 期间 service 仍保持 revoked 终态直到重新配对。
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		exists, err := h.store.Exists()
