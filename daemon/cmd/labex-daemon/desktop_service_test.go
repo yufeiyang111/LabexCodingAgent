@@ -12,7 +12,6 @@ import (
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/tray"
 )
 
-
 func TestDesktopServiceStartsUnpairedWithIPCAvailable(t *testing.T) {
 	h := startServiceHarness(t, desktopServiceOptions{})
 

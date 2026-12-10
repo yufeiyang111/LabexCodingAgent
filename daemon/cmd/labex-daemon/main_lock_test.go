@@ -169,7 +169,7 @@ func TestSyncRunnerReportsFailureViaSyncFailedWithTrigger(t *testing.T) {
 	runner.Attach(sender)
 
 	payload, _ := json.Marshal(map[string]any{
-		"workspace_id": "42",
+		"workspace_id":  "42",
 		"latest_cursor": 1,
 		"trigger":       "auto",
 	})
