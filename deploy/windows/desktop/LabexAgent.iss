@@ -46,13 +46,20 @@ Name: "{app}"
 Source: "labex-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "labex-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "MicrosoftEdgeWebview2Setup.exe"; DestDir: "{app}"; Flags: ignoreversion
+; 快捷方式与卸载项直接指向这个文件：labex-gui.exe 本身没有内嵌 PE 图标资源
+; （窗口图标是运行时用 WM_SETICON 设的，只影响运行中的窗口），
+; 所以桌面快捷方式和未运行时的任务栏固定项必须从独立 .ico 取图标。
+Source: "icon\labex.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; Setup appends ".lnk" itself; naming these "LabexAgent.lnk" produces "LabexAgent.lnk.lnk".
-Name: "{userdesktop}\LabexAgent"; Filename: "{app}\labex-gui.exe"; WorkingDir: "{app}"; Tasks: desktopicon
-Name: "{userprograms}\LabexAgent\LabexAgent"; Filename: "{app}\labex-gui.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\LabexAgent"; Filename: "{app}\labex-gui.exe"; WorkingDir: "{app}"; \
+    IconFilename: "{app}\labex.ico"; Tasks: desktopicon
+Name: "{userprograms}\LabexAgent\LabexAgent"; Filename: "{app}\labex-gui.exe"; WorkingDir: "{app}"; \
+    IconFilename: "{app}\labex.ico"
 ; 给用户一个正常的卸载入口，不必去双击 unins000.exe。
-Name: "{userprograms}\LabexAgent\卸载 LabexAgent"; Filename: "{uninstallexe}"
+Name: "{userprograms}\LabexAgent\卸载 LabexAgent"; Filename: "{uninstallexe}"; \
+    IconFilename: "{app}\labex.ico"
 
 [Registry]
 ; 开机自启用 HKCU Run，值为 labex-daemon desktop-service 而不是 GUI：
