@@ -104,7 +104,7 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 	if err != nil {
 		return err
 	}
-	stateDir, err := daemonStateDir()
+	stateDir, err := daemonStateDir("")
 	if err != nil {
 		return err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/jchv/go-webview2"
 	"github.com/jchv/go-webview2/webviewloader"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/desktop"
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/tray"
 )
 
@@ -146,6 +147,11 @@ func readHostCommands(ctrlIn io.Reader, w webview2.WebView, state *hostSessionSt
 }
 
 func defaultWebViewDataPath() string {
+	// ui-profile 跟着 state dir 走：安装器换存储位置后，WebView2 的缓存与
+	// 站点数据不该还留在旧的 %LOCALAPPDATA% 里。
+	if base := device.DefaultStateDir(); base != "" {
+		return filepath.Join(base, "ui-profile")
+	}
 	base := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
 	if base == "" {
 		base = os.TempDir()

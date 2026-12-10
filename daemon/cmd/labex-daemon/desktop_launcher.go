@@ -60,7 +60,7 @@ func (l *desktopLauncher) toShared(stateDir string) *desktop.Launcher {
 }
 
 func (l *desktopLauncher) run() error {
-	stateDir, err := daemonStateDir()
+	stateDir, err := daemonStateDir("")
 	if err != nil {
 		return err
 	}

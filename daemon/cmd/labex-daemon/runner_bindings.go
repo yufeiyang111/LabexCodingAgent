@@ -237,8 +237,14 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 }
 
 // daemonStateDir 是 journal 与下载缓存的根目录。
-func daemonStateDir() (string, error) {
-	base := device.DefaultStateDir()
+//
+// override 非空时直接采用它（安装器把用户选定的存储位置传给 desktop-service）；
+// 空串走默认位置。
+func daemonStateDir(override string) (string, error) {
+	base := strings.TrimSpace(override)
+	if base == "" {
+		base = device.DefaultStateDir()
+	}
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return "", fmt.Errorf("create state dir: %w", err)
 	}

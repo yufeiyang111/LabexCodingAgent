@@ -88,7 +88,7 @@ func TestRunDaemonRefusesToStartWhenRuntimeLockHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stateDir, err := daemonStateDir()
+	stateDir, err := daemonStateDir("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestRunTrayRefusesToStartWhenRuntimeLockHeld(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stateDir, err := daemonStateDir()
+	stateDir, err := daemonStateDir("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestPairStatusUnpairDoNotTakeRuntimeLock(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stateDir, err := daemonStateDir()
+	stateDir, err := daemonStateDir("")
 	if err != nil {
 		t.Fatal(err)
 	}

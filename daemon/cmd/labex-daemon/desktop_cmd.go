@@ -93,11 +93,12 @@ func runDesktopServiceWithContext(parentCtx context.Context, args []string) erro
 
 func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts desktopServiceOptions) (err error) {
 	flags := flag.NewFlagSet("desktop-service", flag.ContinueOnError)
+	stateDirFlag := flags.String("state-dir", "", "状态目录（config/journal/locks/ui-profile）；空则用默认位置")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 
-	stateDir, err := daemonStateDir()
+	stateDir, err := daemonStateDir(*stateDirFlag)
 	if err != nil {
 		return err
 	}

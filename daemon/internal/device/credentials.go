@@ -73,8 +73,23 @@ type CredentialStore struct {
 
 var credentialStoreMu sync.Mutex
 
+// StateDirEnv 是覆盖默认状态目录的环境变量。
+//
+// 它让安装器把 config、journal、locks 与 ui-profile 放到用户选定的位置，
+// 而不必把可执行文件挪走。凭据不受影响：它们存在系统凭据库的固定条目里，
+// 换目录不会迁移已配对的身份。
+const StateDirEnv = "LABEX_AGENT_STATE_DIR"
+
 // DefaultStateDir 返回 config、journal 与历史 device.json 的状态目录。
+//
+// 优先级：StateDirEnv > 安装器记录的注册表值 > 平台默认位置。
 func DefaultStateDir() string {
+	if override := strings.TrimSpace(os.Getenv(StateDirEnv)); override != "" {
+		return override
+	}
+	if override := installedStateDir(); override != "" {
+		return override
+	}
 	if local := os.Getenv("LOCALAPPDATA"); local != "" {
 		return filepath.Join(local, "LabexAgent")
 	}
@@ -169,7 +184,6 @@ func (s *CredentialStore) Save(credentials Credentials) error {
 	}
 	return s.removeLegacyLocked()
 }
-
 
 func (s *CredentialStore) saveVerifiedLocked(credentials Credentials) error {
 	if credentials.DeviceID == "" || credentials.RefreshToken == "" {

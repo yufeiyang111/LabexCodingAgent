@@ -49,8 +49,11 @@ func runLauncher() error {
 	}
 
 	launcher := &desktop.Launcher{
-		Executable:        daemonExe,
-		ServiceArgs:       []string{"desktop-service"},
+		Executable: daemonExe,
+		// 显式把状态目录传给 service：安装器可以让用户把数据放到别处，
+		// 这里解析出的路径必须和 launcher 自己用的完全一致，否则两边会各自
+		// 推导出不同的 IPC 管道名与 runtime 锁，表现为「开了第二个实例」。
+		ServiceArgs:       []string{"desktop-service", "--state-dir", stateDir},
 		StateDir:          stateDir,
 		OpenWindowTimeout: desktop.DefaultOpenWindowTimeout,
 	}
