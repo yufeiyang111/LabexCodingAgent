@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +118,170 @@ func TestUIServerServesReadOnlyThemeAndStatusAndBlocksUnsafeRequests(t *testing.
 	rebindingResp.Body.Close()
 	if rebindingResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("non-loopback Host status = %d, want 403", rebindingResp.StatusCode)
+	}
+}
+
+func TestUIServerMiddlewareRejectsAliasesEmptyHostCrossOriginAndOptions(t *testing.T) {
+	hub := NewStateHub(AuthoritativeSources{DaemonVersion: "v1.0.10-test"})
+	hub.RefreshFromSources()
+
+	srv, err := StartUIServer(hub)
+	if err != nil {
+		t.Fatalf("StartUIServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+
+	parsed, err := url.Parse(srv.URL())
+	if err != nil {
+		t.Fatalf("parse URL: %v", err)
+	}
+	port := parsed.Port()
+	exactHost := "127.0.0.1:" + port
+	exactOrigin := "http://" + exactHost
+
+	// GET 与 HEAD 静态资源/状态应保持可用，且不返回 CORS 授权头。
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, path := range []string{"", "theme.css", "app.js", "api/status"} {
+			req, _ := http.NewRequest(method, srv.URL()+path, nil)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s %s: %v", method, path, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s %s status = %d, want 200", method, path, resp.StatusCode)
+			}
+			if acao := resp.Header.Get("Access-Control-Allow-Origin"); acao != "" {
+				t.Fatalf("%s %s unexpectedly sent Access-Control-Allow-Origin=%q", method, path, acao)
+			}
+			if resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("%s %s missing security headers: %v", method, path, resp.Header)
+			}
+		}
+	}
+
+	// 同源 Origin 在 GET /api/status 上允许，其它别名/跨源必须拒绝。
+	sameOriginReq, _ := http.NewRequest(http.MethodGet, srv.URL()+"api/status", nil)
+	sameOriginReq.Header.Set("Origin", exactOrigin)
+	sameOriginResp, err := http.DefaultClient.Do(sameOriginReq)
+	if err != nil {
+		t.Fatalf("GET same-origin: %v", err)
+	}
+	sameOriginResp.Body.Close()
+	if sameOriginResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET same-origin status = %d, want 200", sameOriginResp.StatusCode)
+	}
+
+	// 拒绝 localhost 别名、无端口 Host、错误端口 Host、IPv6 Host。
+	badHosts := []string{
+		"localhost:" + port,
+		"127.0.0.1",
+		"127.0.0.1:1",
+		"[::1]:" + port,
+		"evil.example.com:" + port,
+	}
+	for _, host := range badHosts {
+		for _, target := range []string{"", "api/status"} {
+			req, _ := http.NewRequest(http.MethodGet, srv.URL()+target, nil)
+			req.Host = host
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("GET %q with Host %q: %v", target, host, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("GET %q with bad Host %q got %d, want 403", target, host, resp.StatusCode)
+			}
+		}
+	}
+
+	// 空 Host（直接通过 Handler 验证，防止绕过）。
+	emptyHostReq := httptest.NewRequest(http.MethodGet, exactOrigin+"/api/status", nil)
+	emptyHostReq.Host = ""
+	emptyHostRec := httptest.NewRecorder()
+	srv.server.Handler.ServeHTTP(emptyHostRec, emptyHostReq)
+	if emptyHostRec.Code != http.StatusForbidden {
+		t.Fatalf("empty Host got %d, want 403", emptyHostRec.Code)
+	}
+
+	// 拒绝跨源/别名 Origin 与跨站 Sec-Fetch-Site。
+	badOrigins := []string{
+		"https://evil.example.com",
+		"http://localhost:" + port,
+		"https://" + exactHost,
+		"http://127.0.0.1:1",
+		exactOrigin + "/",
+		"null",
+	}
+	for _, origin := range badOrigins {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL()+"api/status", nil)
+		req.Header.Set("Origin", origin)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET with Origin %q: %v", origin, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("GET /api/status with Origin %q got %d, want 403", origin, resp.StatusCode)
+		}
+		if acao := resp.Header.Get("Access-Control-Allow-Origin"); acao != "" {
+			t.Fatalf("rejected Origin %q must not emit ACAO=%q", origin, acao)
+		}
+	}
+
+	for _, sfs := range []string{"cross-site", "same-site"} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL()+"api/status", nil)
+		req.Header.Set("Sec-Fetch-Site", sfs)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET Sec-Fetch-Site %q: %v", sfs, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("GET Sec-Fetch-Site %q got %d, want 403", sfs, resp.StatusCode)
+		}
+	}
+
+	// 拒绝 OPTIONS 预检（不授予 CORS 也不回 200/204）。
+	for _, path := range []string{"", "api/status", "api/session", "api/sync", "api/shutdown"} {
+		req, _ := http.NewRequest(http.MethodOptions, srv.URL()+path, nil)
+		req.Header.Set("Origin", "https://evil.example.com")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("OPTIONS %q: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("OPTIONS %q got %d, want 403/405", path, resp.StatusCode)
+		}
+		if acao := resp.Header.Get("Access-Control-Allow-Origin"); acao != "" {
+			t.Fatalf("OPTIONS %q unexpectedly sent ACAO=%q", path, acao)
+		}
+		// 即使同源发 OPTIONS 也必须返回 405。
+		reqSame, _ := http.NewRequest(http.MethodOptions, srv.URL()+path, nil)
+		reqSame.Header.Set("Origin", exactOrigin)
+		respSame, err := http.DefaultClient.Do(reqSame)
+		if err != nil {
+			t.Fatalf("same-origin OPTIONS %q: %v", path, err)
+		}
+		respSame.Body.Close()
+		if respSame.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("same-origin OPTIONS %q got %d, want 405", path, respSame.StatusCode)
+		}
+	}
+
+	// 未知 /api 路径必须返回 404。
+	unknownResp, err := http.Get(srv.URL() + "api/unknown")
+	if err != nil {
+		t.Fatalf("GET /api/unknown: %v", err)
+	}
+	unknownResp.Body.Close()
+	if unknownResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /api/unknown got %d, want 404", unknownResp.StatusCode)
 	}
 }

@@ -1,7 +1,8 @@
-// 唯一职责：在 127.0.0.1 随机端口托管本地只读状态 UI 与 JSON 视图。
+// 唯一职责：在 127.0.0.1 随机端口托管本地状态 UI、只读 /api/status 与受保护动作接口。
 package tray
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -10,28 +11,58 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
+	"time"
 )
 
 //go:embed ui/theme.css ui/index.html ui/app.js
 var embeddedUI embed.FS
 
-// UIServer 托管内嵌静态界面和只读 /api/status。
+// ActionError 描述 HTTP 动作处理返回的稳定错误码与状态码。
+type ActionError struct {
+	StatusCode int
+	Code       string
+	Message    string
+}
+
+func (e *ActionError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
+// UIServerOptions 配置本地 UI HTTP 服务的会话管理器与动作回调。
+type UIServerOptions struct {
+	Sessions       *UISessionManager
+	OnSync         func(ctx context.Context) error
+	BeforeShutdown func() bool
+	OnShutdown     func()
+}
+
+// UIServer 托管内嵌静态界面、只读 /api/status 以及受会话保护的动作接口。
 //
-// 安全边界：仅绑定 127.0.0.1 随机端口，仅开放 GET/HEAD，校验 Host 防止 DNS Rebinding，
-// 且状态 JSON 绝对不包含 refreshToken 或 sessionTicket。
+// 安全边界：仅绑定 127.0.0.1 随机端口，严格校验精确 loopback Host 与 Origin，
+// 拒绝 localhost 别名与 OPTIONS，且任何状态视图和错误响应均不包含秘密或摘要。
 type UIServer struct {
 	listener     net.Listener
 	server       *http.Server
 	url          string
+	sessions     *UISessionManager
 	done         chan struct{}
 	shutdownOnce sync.Once
 	shutdownErr  error
 }
 
-// StartUIServer 启动本地只读 HTTP UI。
+// StartUIServer 启动仅暴露静态资源与只读 /api/status 的本地 HTTP UI。
 func StartUIServer(hub *StateHub) (*UIServer, error) {
+	return StartUIServerWithOptions(hub, UIServerOptions{})
+}
+
+// StartUIServerWithOptions 启动带会话与动作回调的本地 HTTP UI。
+func StartUIServerWithOptions(hub *StateHub, opts UIServerOptions) (*UIServer, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen local ui: %w", err)
@@ -44,21 +75,7 @@ func StartUIServer(hub *StateHub) (*UIServer, error) {
 	addr := listener.Addr().String()
 	baseURL := "http://" + addr + "/"
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
-		snap := hub.Snapshot()
-		encoded, encErr := json.Marshal(snap)
-		if encErr != nil {
-			http.Error(w, "encode status failed", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(encoded)
-	})
-	mux.Handle("/", http.FileServer(http.FS(subFS)))
-
-	handler := withSecurityMiddleware(addr, hub, mux)
+	handler := newUIServerHandler(addr, hub, subFS, opts)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: DefaultHTTPReadHeaderTimeout,
@@ -75,6 +92,7 @@ func StartUIServer(hub *StateHub) (*UIServer, error) {
 		listener: listener,
 		server:   srv,
 		url:      baseURL,
+		sessions: opts.Sessions,
 		done:     done,
 	}, nil
 }
@@ -82,6 +100,14 @@ func StartUIServer(hub *StateHub) (*UIServer, error) {
 // URL 返回本地状态 UI 根地址（形如 http://127.0.0.1:12345/）。
 func (s *UIServer) URL() string {
 	return s.url
+}
+
+// Sessions 返回当前服务绑定的内存会话管理器（只读配置路径下可能为 nil）。
+func (s *UIServer) Sessions() *UISessionManager {
+	if s == nil {
+		return nil
+	}
+	return s.sessions
 }
 
 // Shutdown 优雅关闭本地 HTTP 服务器，并等待 Serve 循环完全退出；可重复调用。
@@ -94,6 +120,9 @@ func (s *UIServer) Shutdown(ctx context.Context) error {
 		if err != nil {
 			_ = s.server.Close()
 		}
+		if s.sessions != nil {
+			s.sessions.Close()
+		}
 		if s.done != nil {
 			<-s.done
 		}
@@ -102,31 +131,188 @@ func (s *UIServer) Shutdown(ctx context.Context) error {
 	return s.shutdownErr
 }
 
-func withSecurityMiddleware(listenAddr string, hub *StateHub, next http.Handler) http.Handler {
+func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts UIServerOptions) http.Handler {
 	_, port, _ := net.SplitHostPort(listenAddr)
-	allowedHosts := map[string]struct{}{
-		"127.0.0.1:" + port: {},
-		"localhost:" + port: {},
-	}
+	expectedHost := "127.0.0.1:" + port
+	expectedOrigin := "http://" + expectedHost
+	fileServer := http.FileServer(http.FS(staticFS))
+	var shutdownOnce sync.Once
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		applySecurityHeaders(w)
+
+		if !validHostHeader(r, expectedHost) {
+			writeAPIError(w, http.StatusForbidden, "forbidden_host", "非法的 Host 请求头")
 			return
 		}
-		host := strings.ToLower(strings.TrimSpace(r.Host))
-		if host != "" {
-			if _, ok := allowedHosts[host]; !ok {
-				http.Error(w, "forbidden host", http.StatusForbidden)
+		hasOrigin, ok := validOptionalOriginAndFetchSite(r, expectedOrigin)
+		if !ok {
+			writeAPIError(w, http.StatusForbidden, "forbidden_origin", "拒绝非本机精确来源请求")
+			return
+		}
+		if r.Method == http.MethodOptions {
+			writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持 OPTIONS 预检请求")
+			return
+		}
+		if hub != nil && !hub.AcceptingRequests() {
+			writeAPIError(w, http.StatusServiceUnavailable, "service_stopping", "service is shutting down")
+			return
+		}
+
+		rawPath := r.URL.Path
+		cleanPath := path.Clean("/" + rawPath)
+		switch rawPath {
+		case "/api/status":
+			if !requireHTTPMethod(w, r, http.MethodGet, http.MethodHead) {
 				return
 			}
+			serveStatus(w, r, hub)
+		case "/api/session":
+			if !requirePostWithOrigin(w, r, hasOrigin) {
+				return
+			}
+			serveSessionExchange(w, r, opts.Sessions)
+		case "/api/sync":
+			if !requirePostWithOrigin(w, r, hasOrigin) {
+				return
+			}
+			serveSyncAction(w, r, opts)
+		case "/api/shutdown":
+			if !requirePostWithOrigin(w, r, hasOrigin) {
+				return
+			}
+			serveShutdownAction(w, r, hub, opts, &shutdownOnce)
+		default:
+			if strings.HasPrefix(rawPath, "/api") || strings.HasPrefix(cleanPath, "/api") {
+				writeAPIError(w, http.StatusNotFound, "not_found", "接口不存在")
+				return
+			}
+			if !requireHTTPMethod(w, r, http.MethodGet, http.MethodHead) {
+				return
+			}
+			fileServer.ServeHTTP(w, r)
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'")
-		if hub != nil && !hub.AcceptingRequests() {
-			http.Error(w, "service is shutting down", http.StatusServiceUnavailable)
+	})
+}
+
+func serveStatus(w http.ResponseWriter, r *http.Request, hub *StateHub) {
+	var snap Snapshot
+	if hub != nil {
+		snap = hub.Snapshot()
+	}
+	writeJSONResponse(w, http.StatusOK, snap, r.Method == http.MethodHead, false)
+}
+
+func serveSessionExchange(w http.ResponseWriter, r *http.Request, sessions *UISessionManager) {
+	bodyBytes, ok := readValidatedJSONPostBody(w, r)
+	if !ok {
+		return
+	}
+	var payload struct {
+		Bootstrap string `json:"bootstrap"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(bodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&payload); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "请求体必须是合法 JSON")
+		return
+	}
+	if hasTrailingJSONToken(dec) || !isWellFormedSecret(payload.Bootstrap) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "请求参数格式非法")
+		return
+	}
+	if sessions == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "session_unavailable", "当前运行模式未启用 UI 会话管理")
+		return
+	}
+
+	secret, info, err := sessions.ExchangeBootstrap(payload.Bootstrap)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrBootstrapExpired):
+			writeAPIError(w, http.StatusUnauthorized, "bootstrap_expired", ErrBootstrapExpired.Error())
+		case errors.Is(err, ErrSessionRevoked):
+			writeAPIError(w, http.StatusUnauthorized, "bootstrap_revoked", ErrSessionRevoked.Error())
+		default:
+			writeAPIError(w, http.StatusUnauthorized, "invalid_bootstrap", ErrInvalidBootstrap.Error())
+		}
+		return
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookieName,
+		Value:    secret,
+		Path:     "/api",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	writeJSONResponse(w, http.StatusOK, struct {
+		Authenticated bool                `json:"authenticated"`
+		Capabilities  []SessionCapability `json:"capabilities"`
+		ExpiresAt     time.Time           `json:"expiresAt"`
+	}{
+		Authenticated: true,
+		Capabilities:  info.Capabilities,
+		ExpiresAt:     info.ExpiresAt,
+	}, false, false)
+}
+
+func serveSyncAction(w http.ResponseWriter, r *http.Request, opts UIServerOptions) {
+	if !requireAuthorizedEmptyJSONAction(w, r, opts.Sessions, CapabilitySync) {
+		return
+	}
+	if opts.OnSync == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "sync_unavailable", "当前未启用本机同步入口")
+		return
+	}
+	if err := opts.OnSync(r.Context()); err != nil {
+		var actionErr *ActionError
+		if errors.As(err, &actionErr) {
+			writeAPIError(w, actionErr.StatusCode, actionErr.Code, actionErr.Message)
 			return
 		}
-		next.ServeHTTP(w, r)
-	})
+		writeAPIError(w, http.StatusInternalServerError, "sync_failed", err.Error())
+		return
+	}
+	writeJSONResponse(w, http.StatusAccepted, struct {
+		Accepted  bool   `json:"accepted"`
+		Completed bool   `json:"completed"`
+		Status    string `json:"status"`
+		Message   string `json:"message"`
+	}{
+		Accepted:  true,
+		Completed: false,
+		Status:    "accepted",
+		Message:   "同步请求已接受，正在向云端发起拉取；请通过状态视图查看完成或失败结果",
+	}, false, false)
+}
+
+func serveShutdownAction(w http.ResponseWriter, r *http.Request, hub *StateHub, opts UIServerOptions, shutdownOnce *sync.Once) {
+	if !requireAuthorizedEmptyJSONAction(w, r, opts.Sessions, CapabilityShutdown) {
+		return
+	}
+	if hub != nil && !hub.AcceptingRequests() {
+		writeAPIError(w, http.StatusServiceUnavailable, "service_stopping", "service is shutting down")
+		return
+	}
+	if opts.BeforeShutdown != nil && !opts.BeforeShutdown() {
+		writeAPIError(w, http.StatusServiceUnavailable, "service_stopping", "service is shutting down")
+		return
+	}
+
+	writeJSONResponse(w, http.StatusAccepted, struct {
+		Stopping bool   `json:"stopping"`
+		Status   string `json:"status"`
+		Message  string `json:"message"`
+	}{
+		Stopping: true,
+		Status:   "stopping",
+		Message:  "正在停止后台服务",
+	}, false, true)
+
+	if opts.OnShutdown != nil {
+		shutdownOnce.Do(func() {
+			go opts.OnShutdown()
+		})
+	}
 }

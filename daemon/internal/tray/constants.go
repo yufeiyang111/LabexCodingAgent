@@ -15,6 +15,18 @@ const (
 	// DefaultHTTPReadHeaderTimeout 本地 HTTP 服务器读请求头超时，防止慢连接占用句柄。
 	DefaultHTTPReadHeaderTimeout = 5 * time.Second
 
+	// DefaultBootstrapTTL 一次性 bootstrap capability 默认短有效期。
+	DefaultBootstrapTTL = 30 * time.Second
+
+	// DefaultUISessionTTL 本机 UI 内存 session 默认有效期。
+	DefaultUISessionTTL = 12 * time.Hour
+
+	// MaxUIActionBodyBytes 本机 HTTP POST 动作请求体大小上限。
+	MaxUIActionBodyBytes = 4 * 1024
+
+	// SessionCookieName 本机 UI 会话 cookie 名称（仅作协议常量，只定义一次）。
+	SessionCookieName = "labex_ui_session"
+
 	// ReleaseDownloadURL GitHub Releases 只读发布页地址（与 frontend/src/constants/device.js 对齐）。
 	ReleaseDownloadURL = "https://github.com/yufeiyang111/LabexCodingAgent/releases"
 

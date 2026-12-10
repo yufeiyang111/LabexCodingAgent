@@ -122,20 +122,22 @@ func ValidateExistingDir(dirPath string) (string, error) {
 
 // ControllerConfig 装配托盘控制器所需的权威状态、启动器、同步与退出入口。
 type ControllerConfig struct {
-	Hub      *StateHub
-	Launcher Launcher
-	RunCtx   context.Context
-	RunSync  func(ctx context.Context) error
-	OnQuit   func()
+	Hub           *StateHub
+	Launcher      Launcher
+	RunCtx        context.Context
+	RunSync       func(ctx context.Context) error
+	OpenDashboard func() error
+	OnQuit        func()
 }
 
 // Controller 处理用户从托盘触发的全部操作，严禁创建旁路状态。
 type Controller struct {
-	hub      *StateHub
-	launcher Launcher
-	runCtx   context.Context
-	runSync  func(ctx context.Context) error
-	onQuit   func()
+	hub           *StateHub
+	launcher      Launcher
+	runCtx        context.Context
+	runSync       func(ctx context.Context) error
+	openDashboard func() error
+	onQuit        func()
 
 	syncMu sync.Mutex
 	syncWg sync.WaitGroup
@@ -153,11 +155,12 @@ func NewController(cfg ControllerConfig) *Controller {
 		runCtx = context.Background()
 	}
 	return &Controller{
-		hub:      cfg.Hub,
-		launcher: launcher,
-		runCtx:   runCtx,
-		runSync:  cfg.RunSync,
-		onQuit:   cfg.OnQuit,
+		hub:           cfg.Hub,
+		launcher:      launcher,
+		runCtx:        runCtx,
+		runSync:       cfg.RunSync,
+		openDashboard: cfg.OpenDashboard,
+		onQuit:        cfg.OnQuit,
 	}
 }
 
@@ -169,6 +172,9 @@ func (c *Controller) HandleMenuAction(item MenuItem) error {
 	snap := c.hub.Snapshot()
 	switch item.Action {
 	case ActionOpenDashboard:
+		if c.openDashboard != nil {
+			return c.openDashboard()
+		}
 		target, err := ValidateHTTPURL(snap.DashboardURL)
 		if err != nil {
 			return err

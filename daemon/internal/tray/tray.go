@@ -15,6 +15,10 @@ type Host interface {
 // Runner 串联状态刷新、本地只读 UI 服务器与平台托盘宿主。
 type Runner struct {
 	Host Host
+	// UIOptions configures an embedded HTTP UI; nil preserves the read-only legacy mode.
+	UIOptions *UIServerOptions
+	// OnUIReady is called after the HTTP UI starts and receives its root URL.
+	OnUIReady func(string) error
 }
 
 // EnsurePlatformSupported 按规划 NG-08 与 NFR-COMP-01 检查当前平台支持范围（Windows / Linux）。
@@ -43,11 +47,21 @@ func (r *Runner) Run(ctx context.Context, hub *StateHub, ctrl *Controller) error
 	}
 
 	hub.RefreshFromSources()
-	server, err := StartUIServer(hub)
+	uiOptions := UIServerOptions{}
+	if r.UIOptions != nil {
+		uiOptions = *r.UIOptions
+	}
+	server, err := StartUIServerWithOptions(hub, uiOptions)
 	if err != nil {
 		return err
 	}
 	hub.SetDashboardURL(server.URL())
+	if r.OnUIReady != nil {
+		if err := r.OnUIReady(server.URL()); err != nil {
+			_ = server.Shutdown(context.Background())
+			return err
+		}
+	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), DefaultHTTPShutdownTimeout)
 		defer cancel()

@@ -147,7 +147,7 @@ func (h *windowsHost) Run(ctx context.Context, hub *StateHub, ctrl *Controller) 
 	}()
 
 	if h.openOnStart {
-		_ = ctrl.HandleMenuAction(MenuItem{Action: ActionOpenDashboard, Enabled: true})
+		h.openDashboardAsync()
 	}
 
 	var msg winMsg
@@ -281,6 +281,10 @@ func (h *windowsHost) showContextMenu() {
 	if !ok {
 		return
 	}
+	if item.Action == ActionOpenDashboard {
+		h.openDashboardAsync()
+		return
+	}
 	if err := h.ctrl.HandleMenuAction(item); err != nil {
 		fmt.Fprintf(os.Stderr, "[tray] 操作失败：%v\n", err)
 	}
@@ -336,7 +340,7 @@ func trayWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			case wmRButtonUp, wmContextMenu:
 				host.showContextMenu()
 			case wmLButtonUp, wmLButtonDblClk:
-				_ = host.ctrl.HandleMenuAction(MenuItem{Action: ActionOpenDashboard, Enabled: true})
+				host.openDashboardAsync()
 			}
 		}
 		return 0
