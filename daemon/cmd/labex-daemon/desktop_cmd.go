@@ -51,6 +51,14 @@ type desktopUIServer interface {
 type desktopServiceOptions struct {
 	// openWindow 是窗口 host 的打开动作；nil 表示当前没有可用 host。
 	openWindow func() error
+	// uiHostFactory 覆盖平台 UI 宿主子进程创建器，用于确定性单测或宿主接管。
+	uiHostFactory uiHostProcessFactory
+	// enablePlatformHost 允许在当前平台宿主二进制可用时自动启用 UI host。
+	enablePlatformHost bool
+	// trayHost 覆盖桌面服务的系统托盘宿主；nil 时在 enablePlatformTray 下使用平台托盘。
+	trayHost tray.Host
+	// enablePlatformTray 允许在支持的平台随 desktop-service 运行系统托盘。
+	enablePlatformTray bool
 	// store 是凭据库；nil 时用进程默认凭据库。
 	store *device.CredentialStore
 	// interval 是 supervisor 轮询间隔；0 表示用 credentialPollInterval。
@@ -61,17 +69,22 @@ type desktopServiceOptions struct {
 	onStatusHub func(*tray.StateHub, string)
 	// listenIPC 覆盖本机 IPC 服务端创建；nil 时用 desktop.NewServer。
 	listenIPC func(endpoint string, handlers desktop.Handlers) (*desktop.Server, error)
-	// startUI 覆盖只读状态页服务创建；nil 时用 tray.StartUIServer。
+	// startUI 覆盖只读状态页服务创建；nil 时用 tray.StartUIServerWithOptions。
 	startUI func(*tray.StateHub) (desktopUIServer, error)
+	// startUIWithOptions 覆盖带会话与动作选项的本地 UI 服务创建；供需要 barrier 的测试使用。
+	startUIWithOptions func(*tray.StateHub, tray.UIServerOptions) (desktopUIServer, error)
+	// uiSessions 覆盖默认的 UI 会话管理器，用于确定性时钟或撤销测试。
+	uiSessions *tray.UISessionManager
 	// onBeforeRuntimeUnlock 在释放目录锁之后、释放 runtime 锁之前调用。
 	onBeforeRuntimeUnlock func()
 }
 
-// runDesktopService 启动 desktop-service：runtime 锁 + 本机 IPC + 凭据 supervisor。
-//
-// 它不建立窗口 host、不提供 HTTP 写动作；这些归属后续阶段。
+// runDesktopService 启动 desktop-service：runtime 锁 + 本机 IPC + HTTP 动作接口 + 凭据 supervisor。
 func runDesktopService(args []string) error {
-	return runDesktopServiceWithContext(context.Background(), args)
+	return runDesktopServiceWithOptions(context.Background(), args, desktopServiceOptions{
+		enablePlatformHost: true,
+		enablePlatformTray: true,
+	})
 }
 
 func runDesktopServiceWithContext(parentCtx context.Context, args []string) error {
@@ -107,6 +120,9 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 		store = openCredentialStore()
 	}
 	service := newDesktopService(store, stateDir, opts.openWindow, opts.interval)
+	if opts.uiSessions != nil {
+		service.sessions = opts.uiSessions
+	}
 	shutdown := make(chan struct{})
 
 	// 只读状态投影：未配对也是真实状态，不伪造凭据或项目。
@@ -119,14 +135,8 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 		opts.onService(service)
 	}
 
-	var openWindowHandler func() error
-	if opts.openWindow != nil {
-		openWindowHandler = func() error {
-			if ctx.Err() != nil || !service.trackWorkAllowed() {
-				return desktop.ErrServiceStopping
-			}
-			return opts.openWindow()
-		}
+	openWindowHandler := func() error {
+		return service.handleOpenWindow(ctx)
 	}
 
 	var shutdownOnce stdsync.Once
@@ -151,13 +161,19 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 		return fmt.Errorf("无法启动本机 IPC 服务：%w", err)
 	}
 
+	uiOpts := service.uiServerOptions(func() {
+		shutdownOnce.Do(func() { close(shutdown) })
+	})
 	var uiServer desktopUIServer
 	var uiErr error
-	if opts.startUI != nil {
+	switch {
+	case opts.startUIWithOptions != nil:
+		uiServer, uiErr = opts.startUIWithOptions(hub, uiOpts)
+	case opts.startUI != nil:
 		uiServer, uiErr = opts.startUI(hub)
-	} else {
+	default:
 		var realUI *tray.UIServer
-		realUI, uiErr = tray.StartUIServer(hub)
+		realUI, uiErr = tray.StartUIServerWithOptions(hub, uiOpts)
 		if uiErr == nil {
 			uiServer = realUI
 		}
@@ -170,6 +186,55 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 	}
 	// cleanup 开始后只读页面不再接受新请求；它仍可读到当前快照。
 	hub.SetAcceptingRequests(true)
+
+	var hostManager *uiHostManager
+	if opts.openWindow != nil {
+		service.configureOpenWindow(opts.openWindow)
+	} else if uiServer != nil {
+		var factory uiHostProcessFactory
+		switch {
+		case opts.uiHostFactory != nil:
+			factory = opts.uiHostFactory
+		case opts.enablePlatformHost && uiHostBinaryAvailable():
+			factory = newPlatformUIHostProcessFactory()
+		}
+		if factory != nil {
+			hostManager = newUIHostManager(service.sessions, uiServer.URL(), factory)
+			service.configureOpenWindow(func() error {
+				openCtx, openCancel := context.WithTimeout(ctx, uiHostStartupTimeout+uiHostCommandTimeout)
+				defer openCancel()
+				return hostManager.Open(openCtx)
+			})
+		}
+	}
+
+	var trayCancel context.CancelFunc
+	var trayDone chan struct{}
+	activeTrayHost := opts.trayHost
+	if activeTrayHost == nil && opts.enablePlatformTray && tray.PlatformSupportsNativeTray() {
+		activeTrayHost = openTrayHost(false)
+	}
+	if activeTrayHost != nil {
+		trayCtx, tCancel := context.WithCancel(context.Background())
+		trayCancel = tCancel
+		trayDone = make(chan struct{})
+		trayCtrl := tray.NewController(tray.ControllerConfig{
+			Hub:           hub,
+			RunCtx:        ctx,
+			RunSync:       service.triggerSyncFromUI,
+			OpenDashboard: openWindowHandler,
+			OnQuit: func() {
+				service.stopAccepting()
+				shutdownOnce.Do(func() { close(shutdown) })
+			},
+		})
+		go func() {
+			defer close(trayDone)
+			if trayErr := activeTrayHost.Run(trayCtx, hub, trayCtrl); trayErr != nil && trayCtx.Err() == nil {
+				logStatusError("桌面托盘未运行", trayErr)
+			}
+		}()
+	}
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve() }()
@@ -195,6 +260,14 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 	// 5. 函数返回前由 defer 释放 daemon runtime 锁。
 	server.StopAccepting()
 	service.drain()
+
+	if hostManager != nil {
+		_ = hostManager.Close()
+	}
+	if trayCancel != nil {
+		trayCancel()
+		<-trayDone
+	}
 
 	if uiServer != nil {
 		_ = uiServer.Shutdown(newShutdownContext())

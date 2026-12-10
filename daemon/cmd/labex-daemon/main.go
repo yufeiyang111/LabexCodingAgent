@@ -59,6 +59,8 @@ func main() {
 		err = runDesktop(os.Args[2:])
 	case "desktop-service":
 		err = runDesktopService(os.Args[2:])
+	case "desktop-ui":
+		err = runDesktopUI(os.Args[2:])
 	case "status":
 		err = runStatus(os.Args[2:])
 	case "unpair":
@@ -90,10 +92,11 @@ func usage() {
              labex-daemon run [--server <URL>] [--tray]
   tray       启动托盘（Windows）与本地只读状态面板并保持连接
              labex-daemon tray [--server <URL>] [--open]
-  desktop    连接或启动本机 desktop-service 并请求打开窗口（当前版本尚无窗口宿主）
+  desktop    连接或启动本机 desktop-service 并请求打开桌面状态窗口
              labex-daemon desktop
-  desktop-service  以单实例后台服务方式提供本机 IPC（不含 WSS、HTTP UI 与窗口宿主）
+  desktop-service  以单实例后台服务方式提供本机 IPC、状态 UI 与窗口宿主管理
              labex-daemon desktop-service
+  desktop-ui Linux 内部子进程窗口宿主（仅由 desktop-service 监督启动）
   status     显示版本号、本机配对状态与配置文件位置
   unpair     删除本机凭据（服务端设备记录不会自动撤销）
   --version  显示当前构建版本号

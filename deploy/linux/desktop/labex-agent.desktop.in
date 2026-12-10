@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LabexAgent
+GenericName=Cloud Workspace Sync
+Comment=LabexAgent 桌面状态窗口与云端文件同步
+Exec=@EXEC_LINE@
+Icon=@ICON_VALUE@
+Terminal=false
+StartupNotify=true
+Categories=Development;Utility;

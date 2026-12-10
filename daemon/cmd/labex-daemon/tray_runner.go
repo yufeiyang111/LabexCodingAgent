@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	stdsync "sync"
 	"syscall"
 	"time"
 
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/desktop"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/sync"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/tray"
@@ -19,6 +21,9 @@ import (
 var openTrayHost = func(openOnStart bool) tray.Host {
 	return tray.NewDefaultHost(openOnStart)
 }
+
+// newTrayUIHostFactory 是 legacy tray / run --tray 的窗口宿主创建注入点。
+var newTrayUIHostFactory = newPlatformUIHostProcessFactory
 
 type daemonRunOptions struct {
 	serverURL   string
@@ -171,13 +176,47 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 
 func runChannelWithTray(ctx context.Context, cancel context.CancelFunc, channel *device.Channel,
 	hub *tray.StateHub, syncClient *sync.Client, bindings []sync.Binding, openOnStart bool) error {
+	sessions := tray.NewUISessionManager(tray.UISessionConfig{})
+	defer sessions.Close()
+
+	factory := newTrayUIHostFactory()
+	hostUnavailable := factory == nil
+
+	var hostMu stdsync.Mutex
+	var hostManager *uiHostManager
+	defer func() {
+		hostMu.Lock()
+		mgr := hostManager
+		hostManager = nil
+		hostMu.Unlock()
+		if mgr != nil {
+			_ = mgr.Close()
+		}
+	}()
+
+	var openDashboard func() error
+	if !hostUnavailable {
+		openDashboard = func() error {
+			hostMu.Lock()
+			mgr := hostManager
+			hostMu.Unlock()
+			if mgr == nil {
+				return desktop.ErrWindowHostUnavailable
+			}
+			openCtx, openCancel := context.WithTimeout(ctx, uiHostStartupTimeout+uiHostCommandTimeout)
+			defer openCancel()
+			return mgr.Open(openCtx)
+		}
+	}
+
 	ctrl := tray.NewController(tray.ControllerConfig{
 		Hub:    hub,
 		RunCtx: ctx,
 		RunSync: func(syncCtx context.Context) error {
 			return pullAllBindings(syncCtx, syncClient, bindings)
 		},
-		OnQuit: cancel,
+		OpenDashboard: openDashboard,
+		OnQuit:        cancel,
 	})
 
 	channelErrCh := make(chan error, 1)
@@ -192,8 +231,38 @@ func runChannelWithTray(ctx context.Context, cancel context.CancelFunc, channel 
 		channelErrCh <- err
 	}()
 
-	trayRunner := &tray.Runner{Host: openTrayHost(openOnStart)}
+	trayRunner := &tray.Runner{
+		Host: openTrayHost(openOnStart),
+		UIOptions: &tray.UIServerOptions{
+			Sessions: sessions,
+			OnSync: func(syncCtx context.Context) error {
+				callCtx, callCancel := context.WithTimeout(syncCtx, sync.Timeout)
+				defer callCancel()
+				if err := pullAllBindings(callCtx, syncClient, bindings); err != nil {
+					return mapPullError(err, desktop.ServiceStatus{ConnectionState: hub.Snapshot().ConnectionState})
+				}
+				return nil
+			},
+		},
+		OnUIReady: func(uiURL string) error {
+			if hostUnavailable {
+				return nil
+			}
+			hostMu.Lock()
+			hostManager = newUIHostManager(sessions, uiURL, factory, tray.CapabilitySync)
+			hostMu.Unlock()
+			return nil
+		},
+	}
 	trayErr := trayRunner.Run(ctx, hub, ctrl)
+	hostMu.Lock()
+	mgr := hostManager
+	hostManager = nil
+	hostMu.Unlock()
+	if mgr != nil {
+		_ = mgr.Close()
+	}
+	sessions.Close()
 	cancel()
 	ctrl.WaitSync()
 	channelErr := <-channelErrCh
@@ -242,7 +311,7 @@ func buildTrayStateHub(store *device.CredentialStore, creds device.Credentials,
 
 func pullAllBindings(ctx context.Context, client *sync.Client, bindings []sync.Binding) error {
 	if len(bindings) == 0 {
-		return errors.New("尚未绑定本地目录，无法同步")
+		return sync.ErrNoBindings
 	}
 	return client.PullAll(ctx)
 }
