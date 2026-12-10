@@ -42,8 +42,10 @@ func TestUIShowsUnknownInsteadOfUnpairedWhenNeverRead(t *testing.T) {
 		t.Fatal("unknown 必须有可读说明")
 	}
 
-	// 页面脚本必须依据 pairedKnown 区分「未知」与「未配对」。
-	script := string(mustReadEmbedded(t, "ui/app.js"))
+	// 页面代码必须依据 pairedKnown 区分「未知」与「未配对」。
+	// 产物由 Vite 压缩过，字符串字面量保留但变量名可能被改短，
+	// 所以断言文案而不是标识符。
+	script := string(mustReadBuiltAsset(t, ".js"))
 	if !strings.Contains(script, "pairedKnown") {
 		t.Fatal("只读页面必须使用 pairedKnown 区分未知与未配对")
 	}
@@ -52,9 +54,9 @@ func TestUIShowsUnknownInsteadOfUnpairedWhenNeverRead(t *testing.T) {
 	}
 
 	// unknown 必须有可用的状态色，不能落到未定义的 class。
-	css := string(mustReadEmbedded(t, "ui/theme.css"))
+	css := string(mustReadBuiltAsset(t, ".css"))
 	if !strings.Contains(css, ".status-pill.is-unknown") {
-		t.Fatal("theme.css 必须定义 is-unknown 状态样式")
+		t.Fatal("样式必须定义 is-unknown 状态")
 	}
 }
 
@@ -93,7 +95,12 @@ func TestStatusEndpointStopsAcceptingDuringCleanup(t *testing.T) {
 		_ = srv.Shutdown(ctx)
 	}()
 
-	paths := []string{"api/status", "", "theme.css"}
+	// 产物文件名带内容 hash，先解析 index.html 拿到实际的 css 路径。
+	cssPath := extractAssetPath(string(mustReadEmbedded(t, "ui/dist/index.html")), ".css")
+	if cssPath == "" {
+		t.Fatal("index.html 未引用任何样式文件")
+	}
+	paths := []string{"api/status", "", cssPath}
 	for _, p := range paths {
 		resp, err := http.Get(srv.URL() + p)
 		if err != nil {
@@ -126,4 +133,17 @@ func mustReadEmbedded(t *testing.T, name string) []byte {
 		t.Fatalf("读取内嵌资源 %s：%v", name, err)
 	}
 	return content
+}
+
+// mustReadBuiltAsset 读取 Vite 产物里指定扩展名的那个文件。
+//
+// 产物文件名带内容 hash，所以从 index.html 解析出实际路径再读。
+func mustReadBuiltAsset(t *testing.T, ext string) []byte {
+	t.Helper()
+	index := string(mustReadEmbedded(t, "ui/dist/index.html"))
+	path := extractAssetPath(index, ext)
+	if path == "" {
+		t.Fatalf("index.html 未引用 %s 产物：%s", ext, index)
+	}
+	return mustReadEmbedded(t, "ui/dist/"+path)
 }

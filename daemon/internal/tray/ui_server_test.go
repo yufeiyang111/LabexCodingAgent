@@ -7,10 +7,24 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+// assetRefPattern 匹配 index.html 里带内容 hash 的产物引用。
+var assetRefPattern = regexp.MustCompile(`(?:href|src)="\.?/?([^"]+\.(?:css|js))"`)
+
+// extractAssetPath 从 index.html 里取出指定扩展名的第一个产物路径。
+func extractAssetPath(html, ext string) string {
+	for _, m := range assetRefPattern.FindAllStringSubmatch(html, -1) {
+		if strings.HasSuffix(m[1], ext) {
+			return strings.TrimPrefix(m[1], "./")
+		}
+	}
+	return ""
+}
 
 func TestUIServerServesReadOnlyThemeAndStatusAndBlocksUnsafeRequests(t *testing.T) {
 	hub := NewStateHub(AuthoritativeSources{
@@ -47,22 +61,8 @@ func TestUIServerServesReadOnlyThemeAndStatusAndBlocksUnsafeRequests(t *testing.
 		t.Fatalf("UIServer must bind loopback IPv4, got %q", srv.URL())
 	}
 
-	// 1. 静态页面与 theme.css 必须沿用 Web 端 --theme-* 变量
-	themeResp, err := http.Get(srv.URL() + "theme.css")
-	if err != nil {
-		t.Fatalf("GET theme.css: %v", err)
-	}
-	themeBody, _ := io.ReadAll(themeResp.Body)
-	themeResp.Body.Close()
-	if themeResp.StatusCode != http.StatusOK {
-		t.Fatalf("theme.css status = %d", themeResp.StatusCode)
-	}
-	for _, token := range []string{"--theme-bg:", "--theme-surface:", "--theme-accent:", "--theme-radius:"} {
-		if !strings.Contains(string(themeBody), token) {
-			t.Fatalf("theme.css missing Web token %s", token)
-		}
-	}
-
+	// 1. 静态页面必须沿用 Web 端 --theme-* 变量。
+	// Vite 产物带内容 hash，样式文件名不固定，所以先取 index.html 再解析出实际路径。
 	indexResp, err := http.Get(srv.URL())
 	if err != nil {
 		t.Fatalf("GET /: %v", err)
@@ -74,6 +74,30 @@ func TestUIServerServesReadOnlyThemeAndStatusAndBlocksUnsafeRequests(t *testing.
 	}
 	if indexResp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("missing nosniff header")
+	}
+
+	cssPath := extractAssetPath(string(indexBody), ".css")
+	if cssPath == "" {
+		t.Fatalf("index.html 未引用任何样式文件：%s", indexBody)
+	}
+	themeResp, err := http.Get(srv.URL() + cssPath)
+	if err != nil {
+		t.Fatalf("GET %s: %v", cssPath, err)
+	}
+	themeBody, _ := io.ReadAll(themeResp.Body)
+	themeResp.Body.Close()
+	if themeResp.StatusCode != http.StatusOK {
+		t.Fatalf("%s status = %d", cssPath, themeResp.StatusCode)
+	}
+	for _, token := range []string{"--theme-bg:", "--theme-surface:", "--theme-accent:", "--theme-radius:"} {
+		if !strings.Contains(string(themeBody), token) {
+			t.Fatalf("样式文件缺少 Web 端变量 %s", token)
+		}
+	}
+
+	// 2. 产物里不能有内联脚本：CSP 是 default-src 'self'，内联脚本会被拒绝执行。
+	if strings.Contains(strings.ToLower(string(indexBody)), "<script>") {
+		t.Fatalf("index.html 含内联脚本，违反 default-src 'self' 的 CSP：%s", indexBody)
 	}
 
 	// 2. /api/status 只读返回权威投影，绝不含 refreshToken / sessionTicket
@@ -144,8 +168,21 @@ func TestUIServerMiddlewareRejectsAliasesEmptyHostCrossOriginAndOptions(t *testi
 	exactOrigin := "http://" + exactHost
 
 	// GET 与 HEAD 静态资源/状态应保持可用，且不返回 CORS 授权头。
+	// 产物文件名带内容 hash，先从 index.html 解析出实际的 css/js 路径。
+	indexResp, err := http.Get(srv.URL())
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	indexBody, _ := io.ReadAll(indexResp.Body)
+	indexResp.Body.Close()
+	cssPath := extractAssetPath(string(indexBody), ".css")
+	jsPath := extractAssetPath(string(indexBody), ".js")
+	if cssPath == "" || jsPath == "" {
+		t.Fatalf("index.html 未引用 css/js 产物：%s", indexBody)
+	}
+
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		for _, path := range []string{"", "theme.css", "app.js", "api/status"} {
+		for _, path := range []string{"", cssPath, jsPath, "api/status"} {
 			req, _ := http.NewRequest(method, srv.URL()+path, nil)
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {

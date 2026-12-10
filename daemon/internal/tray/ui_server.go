@@ -17,7 +17,10 @@ import (
 	"time"
 )
 
-//go:embed ui/theme.css ui/index.html ui/app.js
+// embeddedUI 是 Vite 构建产物。ui/src/ 下的 Vue 源码要先 npm run build
+// 才会生成 ui/dist/，缺失时 go build 会直接失败。
+//
+//go:embed all:ui/dist
 var embeddedUI embed.FS
 
 // ActionError 描述 HTTP 动作处理返回的稳定错误码与状态码。
@@ -67,7 +70,7 @@ func StartUIServerWithOptions(hub *StateHub, opts UIServerOptions) (*UIServer, e
 	if err != nil {
 		return nil, fmt.Errorf("listen local ui: %w", err)
 	}
-	subFS, err := fs.Sub(embeddedUI, "ui")
+	subFS, err := fs.Sub(embeddedUI, "ui/dist")
 	if err != nil {
 		_ = listener.Close()
 		return nil, fmt.Errorf("embed ui fs: %w", err)

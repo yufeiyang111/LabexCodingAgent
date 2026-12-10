@@ -250,7 +250,7 @@ protocol 终态保留凭据，`unpair` 清除后仍会正常回到 `unpaired`。
 
 ## 本地窗口 UI 状态页与动作交互（G5）
 
-嵌入式静态页面（`internal/tray/ui/`：`index.html`、`theme.css`、`app.js`）复用 127.0.0.1 状态接口提供实时状态展示与受保护操作，不包含独立构建链路，也不新增第二套状态源。
+内嵌页面（`internal/tray/ui/`）由 Vue 3 + Vite 构建：源码在 `ui/src/`，产物 `ui/dist/` 经 `//go:embed all:ui/dist` 打进二进制。改页面必须先 `npm run build` 再 `go build`。页面复用 127.0.0.1 状态接口提供实时状态展示与受保护操作，不新增第二套状态源。
 
 ### Bootstrap 注入约定（面向 G6 / G7）
 
