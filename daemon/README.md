@@ -295,6 +295,12 @@ window.__LABEX_UI_BOOTSTRAP__ = {
 ### Windows per-user 安装器（`deploy/windows/desktop/`）
 
 - `deploy/windows/desktop/LabexAgent.iss` 配置 Inno Setup `PrivilegesRequired=lowest`，安装至 `%LOCALAPPDATA%\Programs\LabexAgent` 并创建桌面与开始菜单快捷方式（仅普通用户权限）；卸载仅删除安装的应用可执行文件与快捷方式，保留 `%LOCALAPPDATA%\LabexAgent`（凭据定位、配置、journal、`ui-profile` 主题缓存）与本地 workspace 目录。
+- **可选配置**：向导提供「程序安装位置」、「数据存储位置」（config、journal、同步日志与 `ui-profile` 放哪里）、「创建桌面快捷方式」（默认勾选）与「开机时自动启动后台同步」（默认不勾）。自启项写 `HKCU\...\Run`，值为 `labex-daemon.exe desktop-service`——登录后只起后台同步，点快捷方式才开窗口。静默安装可用 `/DIR=` 与 `/DATADIR="<路径>"` 指定位置。
+- **卸载入口**：开始菜单 `LabexAgent` 组内含「卸载 LabexAgent」快捷方式（指向 `{uninstallexe}`），也可从「设置 → 应用」卸载；`unins000.exe` 是底层程序，不需要用户直接运行。
+- **存储位置的传递方式**：选定路径写入注册表 `HKCU\Software\LabexAgent\StateDir`，daemon 启动时读回（`internal/device/state_dir.go`），优先级为环境变量 `LABEX_AGENT_STATE_DIR` > 注册表 > 平台默认位置。该值卸载后保留，重装时沿用上次选择。
+- **为什么不用文件或环境变量**：Inno Setup 6 的 Pascal 脚本没有 UTF-8 写文件 API（`SaveStringToUTF8File` / `LoadStringFromUTF8File` 均不存在），`SaveStringToFile` 按 ANSI 代码页写、Go 按 UTF-8 读，中文路径会被写成乱码并在磁盘上创建出一个乱码目录（已实测复现）。环境变量则受 Explorer 对 `HKCU\Environment` 的缓存影响，装完立刻点快捷方式会读到旧值，导致 GUI 与终端里的 `pair` 落在两个状态目录。注册表是 Unicode，两项都避开。
+- **旧 sidecar 仍兼容**：早期版本写在安装目录的 `state-dir.txt` 仍会被读取；内容非法 UTF-8（旧安装器的中文路径）时忽略并回落到默认位置，不猜测原始编码。
+- **存储位置不影响配对**：设备凭据存在 Windows 凭据管理器的固定条目（`LabexAgent` / `device-credentials`），换目录不会迁移也不会丢失已配对身份；换目录后 journal 与 `ui-profile` 从空开始。
 
 ## Linux Chrome/Chromium UI 宿主与用户安装（G7）
 
