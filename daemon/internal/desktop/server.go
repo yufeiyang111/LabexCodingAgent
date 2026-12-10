@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -256,12 +257,16 @@ func (s *Server) processRequest(req Envelope) (Envelope, bool, bool) {
 			if errors.Is(err, ErrServiceStopping) {
 				return NewErrorResponse(req.ID, req.Command, ErrServiceStopping), false, false
 			}
-			if errors.Is(err, ErrWindowHostUnavailable) {
-				return NewErrorResponse(req.ID, req.Command, ErrWindowHostUnavailable), false, false
+			msg := strings.TrimSpace(err.Error())
+			if len(msg) > 2048 {
+				msg = strings.ToValidUTF8(msg[:2048], "") + "…"
+			}
+			if msg == "" {
+				msg = ErrWindowHostUnavailable.Message
 			}
 			return NewErrorResponse(req.ID, req.Command, &ProtocolError{
 				Code:    CodeWindowHostUnavailable,
-				Message: "窗口宿主启动失败",
+				Message: msg,
 			}), false, false
 		}
 		return NewOKResponse(req.ID, req.Command, nil), false, false

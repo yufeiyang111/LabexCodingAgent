@@ -102,3 +102,9 @@ deploy/linux/*.tar.gz
 deploy/linux/*.sql
 deploy/linux/release/
 deploy/linux/archive-inputs.txt
+
+# Windows per-user installer build inputs/outputs：二进制由本地交叉构建产生，
+# 不进仓库；LabexAgent.iss 与 README.md 是源文件，保留跟踪。
+deploy/windows/desktop/*.exe
+deploy/windows/desktop/*.exe~
+deploy/windows/desktop/output/

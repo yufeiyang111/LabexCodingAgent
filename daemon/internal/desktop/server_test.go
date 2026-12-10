@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -772,5 +773,40 @@ func TestServerShutdownWriteFailureDoesNotReportSuccessAndStillTriggersShutdown(
 				t.Fatalf("失效连接与所有连接必须被回收，残留 %d 条", got)
 			}
 		})
+	}
+}
+
+func TestClientOpenWindowPreservesHostDiagnosticMessage(t *testing.T) {
+	wantDetail := "未检测到受支持的系统浏览器（Chrome/Chromium），请运行 sudo apt install -y chromium"
+	_, endpoint := newTestServer(t, Handlers{
+		OpenWindow: func() error {
+			return fmt.Errorf("%w: %s", ErrWindowHostUnavailable, wantDetail)
+		},
+	})
+	waitServerReady(t, endpoint)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := NewClient(endpoint).OpenWindow(ctx)
+	if !errors.Is(err, ErrWindowHostUnavailable) {
+		t.Fatalf("expected ErrWindowHostUnavailable, got %v", err)
+	}
+	if !strings.Contains(err.Error(), wantDetail) {
+		t.Fatalf("OpenWindow error lost specific diagnostic message: got %q, want substring %q", err.Error(), wantDetail)
+	}
+
+	// Non-ProtocolError from OpenWindow must also keep actionable message and map to window_host_unavailable.
+	_, endpoint2 := newTestServer(t, Handlers{
+		OpenWindow: func() error {
+			return errors.New("browser_missing: no chromium in PATH")
+		},
+	})
+	waitServerReady(t, endpoint2)
+	err2 := NewClient(endpoint2).OpenWindow(ctx)
+	if !errors.Is(err2, ErrWindowHostUnavailable) {
+		t.Fatalf("expected wrapped OpenWindow error to map to ErrWindowHostUnavailable, got %v", err2)
+	}
+	if !strings.Contains(err2.Error(), "browser_missing: no chromium in PATH") {
+		t.Fatalf("OpenWindow swallowed host diagnostic detail: %q", err2.Error())
 	}
 }

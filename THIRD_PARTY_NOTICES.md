@@ -62,6 +62,15 @@
   - `frontend/src/components/ops/ui/OpsIconProvenance.test.mjs`（不得内联图形 + `~icons/lucide/*` 可解析 + 历史图标名契约）
   - `frontend/src/components/cloud/projects/ProjectStackIcon.test.mjs`（技术栈图标来源）
 
+## Windows 与 Linux 桌面宿主及安装包组件（G6 / G7 / G8）
+
+- **`github.com/jchv/go-webview2`（项目内 fork）**：源于上游 `github.com/jchv/go-webview2` `v0.0.0-20260205173254-56598839c808`（MIT License），源码保存在 `daemon/third_party/go-webview2/` 并保留上游 `LICENSE` 与全部版权声明；本地补丁范围记录于 [`daemon/third_party/go-webview2/PATCHES.md`](daemon/third_party/go-webview2/PATCHES.md)。
+- **`github.com/jchv/go-winloader`**：`v0.0.0-20250406163304-c1995be93bd1`（MIT License），作为 Go 模块间接依赖用于从内存加载随库嵌入的 `WebView2Loader.dll`；对应 Microsoft Edge WebView2 Loader SDK 许可文件保存在 `daemon/third_party/go-webview2/webviewloader/sdk/LICENSE.txt`。
+- **`MicrosoftEdgeWebview2Setup.exe`（Microsoft Evergreen WebView2 Bootstrapper）**：不包含于源码仓库；在 CI `windows-latest` 构建或手动打包 Windows 安装器时自微软官方固定链接 `https://go.microsoft.com/fwlink/p/?LinkId=2124703` 获取，并校验微软 Authenticode 签名。受微软 Edge WebView2 再分发条款约束：仅作为按需在线引导安装器随用户级安装包分发，不捆绑固定版本 WebView2 Runtime。
+- **Inno Setup 6（`ISCC.exe`）**：来源 `jrsoftware.org`（Inno Setup License）；仅作为 CI Windows runner / 打包环境的安装包编译器读取 [`deploy/windows/desktop/LabexAgent.iss`](deploy/windows/desktop/LabexAgent.iss) 生成用户级安装程序（`LabexAgent-Setup-x64.exe`），仓库不保存 Inno Setup 二进制。
+- **`github.com/Microsoft/go-winio`**：`v0.6.2`（MIT License），用于 Windows 当前用户 ACL 命名管道。
+- **Linux UI 宿主与浏览器边界（无新增 Go 第三方依赖）**：G7 仅复用 `daemon/go.mod` 既有依赖（`github.com/gorilla/websocket v1.5.3` MIT 与 `github.com/godbus/dbus/v5 v5.2.2` BSD-2-Clause）。Chrome / Chromium 仅作为用户系统已安装进程在运行时按 PATH 发现并通过 CDP 通信；仓库与 `.tar.gz` 安装包均不下载、不捆绑、不再分发任何浏览器二进制或运行库。
+
 ## 其他说明
 
 
