@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +78,10 @@ func runHost() error {
 		},
 	})
 
+	// 窗口尺寸按当前 DPI 换算成物理像素：CreateWindowExW 在 Per-Monitor 感知下
+	// 接收的是物理像素，而 960x700 是逻辑尺寸。150% 缩放时不换算，窗口会只有
+	// 960x700 物理像素，显示成 640x467。
+	scale := dpiScaleFactor()
 	w = webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:                 false,
 		AutoFocus:             true,
@@ -87,8 +92,8 @@ func runHost() error {
 		OnNavigationCompleted: state.onNavigationCompleted,
 		WindowOptions: webview2.WindowOptions{
 			Title:  "LabexAgent",
-			Width:  960,
-			Height: 700,
+			Width:  uint(math.Round(960 * scale)),
+			Height: uint(math.Round(700 * scale)),
 			Center: true,
 		},
 	})
