@@ -63,7 +63,7 @@ type materializeOptions struct {
 	bindings []sync.Binding
 	hub      *tray.StateHub
 	verbose  bool
-	// onTimings 覆盖同步耗时回调；nil 时只在有 hub 的情况下写入 hub。
+	// onTimings 额外接收每页耗时回调；hub 存在时四段耗时总会累加进 hub，供统计落库。
 	onTimings func(workspaceID string, timings sync.PhaseTimings, total time.Duration, files int)
 	// trackWork 让每条 sync.* 消息处理都计入 service 的在途工作，
 	// shutdown 会等它们全部结束才释放目录锁。
@@ -120,8 +120,19 @@ func materialize(ctx context.Context, opts materializeOptions) (*pairedRuntime, 
 	syncClient.Downloader = &transport.Downloader{DeviceID: opts.credentials.DeviceID}
 	rt.syncClient = syncClient
 
-	if opts.onTimings != nil {
-		syncClient.OnTimings = opts.onTimings
+	// OnTimings 每页回调一次：统计口径是「每次同步一行」，所以这里只累加到 hub，
+	// 由终态生命周期事件合并落库；调用方自己的 onTimings 照常收到每页耗时。
+	if opts.hub != nil || opts.onTimings != nil {
+		hub, onTimings := opts.hub, opts.onTimings
+		syncClient.OnTimings = func(workspaceID string, timings sync.PhaseTimings, total time.Duration, files int) {
+			if hub != nil {
+				hub.AccumulateSyncTimings(workspaceID, timings.Pulling, timings.Verifying,
+					timings.Applying, timings.Journal, total)
+			}
+			if onTimings != nil {
+				onTimings(workspaceID, timings, total, files)
+			}
+		}
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)

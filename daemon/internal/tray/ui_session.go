@@ -19,6 +19,8 @@ type SessionCapability string
 const (
 	CapabilitySync     SessionCapability = "sync"
 	CapabilityShutdown SessionCapability = "shutdown"
+	CapabilityPair     SessionCapability = "pair"
+	CapabilitySettings SessionCapability = "settings"
 )
 
 var (
@@ -325,7 +327,7 @@ func normalizeSessionCapabilities(capabilities []SessionCapability) ([]SessionCa
 	out := make([]SessionCapability, 0, len(capabilities))
 	for _, capName := range capabilities {
 		switch capName {
-		case CapabilitySync, CapabilityShutdown:
+		case CapabilitySync, CapabilityShutdown, CapabilityPair, CapabilitySettings:
 		default:
 			return nil, fmt.Errorf("不支持的会话权限：%q", capName)
 		}

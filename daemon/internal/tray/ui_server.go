@@ -43,6 +43,36 @@ type UIServerOptions struct {
 	OnSync         func(ctx context.Context) error
 	BeforeShutdown func() bool
 	OnShutdown     func()
+	// Stats 是累计统计的只读数据源；nil 时 /api/stats 返回 stats_unavailable。
+	Stats *StatsStore
+	// 设置页接口（批次一）：nil 时对应接口返回 503，不伪造成功。
+	OnPair          func(ctx context.Context, req PairRequest) (PairResult, *ActionError)
+	OnUnpair        func(ctx context.Context) (UnpairResult, *ActionError)
+	OnReadSettings  func(ctx context.Context) (SettingsSnapshot, *ActionError)
+	OnWriteSettings func(ctx context.Context, update SettingsUpdate) (SettingsUpdateResult, *ActionError)
+	OnCleanStorage  func(ctx context.Context, req StorageCleanRequest) (StorageCleanResult, *ActionError)
+}
+
+// PairRequest 是 POST /api/pair 的请求体。
+//
+// 配对码原样透传给 device.PairingClient.Pair：去连字符、转大写与 8 位校验都在那里，
+// UI 与 handler 都不要再实现一遍。
+type PairRequest struct {
+	ServerURL string `json:"serverUrl"`
+	Code      string `json:"code"`
+}
+
+// PairResult 是配对成功的脱敏结果（绝不含 refreshToken）。
+type PairResult struct {
+	Paired     bool   `json:"paired"`
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
+	ServerURL  string `json:"serverUrl,omitempty"`
+}
+
+// UnpairResult 是解除配对的结果。
+type UnpairResult struct {
+	Paired bool `json:"paired"`
 }
 
 // UIServer 托管内嵌静态界面、只读 /api/status 以及受会话保护的动作接口。
@@ -170,6 +200,11 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 				return
 			}
 			serveStatus(w, r, hub)
+		case "/api/stats":
+			if !requireHTTPMethod(w, r, http.MethodGet, http.MethodHead) {
+				return
+			}
+			serveStats(w, r, opts.Stats)
 		case "/api/session":
 			if !requirePostWithOrigin(w, r, hasOrigin) {
 				return
@@ -185,6 +220,34 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 				return
 			}
 			serveShutdownAction(w, r, hub, opts, &shutdownOnce)
+		case "/api/pair":
+			if !requirePostWithOrigin(w, r, hasOrigin) {
+				return
+			}
+			servePairAction(w, r, opts)
+		case "/api/unpair":
+			if !requirePostWithOrigin(w, r, hasOrigin) {
+				return
+			}
+			serveUnpairAction(w, r, opts)
+		case "/api/settings":
+			switch r.Method {
+			case http.MethodGet:
+				serveSettingsRead(w, r, opts)
+			case http.MethodPost:
+				if !hasOrigin {
+					writeAPIError(w, http.StatusForbidden, "forbidden_origin", "状态变更请求必须携带精确的本机 Origin")
+					return
+				}
+				serveSettingsUpdate(w, r, opts)
+			default:
+				writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			}
+		case "/api/storage/clean":
+			if !requirePostWithOrigin(w, r, hasOrigin) {
+				return
+			}
+			serveStorageClean(w, r, opts)
 		default:
 			if strings.HasPrefix(rawPath, "/api") || strings.HasPrefix(cleanPath, "/api") {
 				writeAPIError(w, http.StatusNotFound, "not_found", "接口不存在")

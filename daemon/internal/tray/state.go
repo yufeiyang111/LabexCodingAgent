@@ -115,6 +115,10 @@ type StateHub struct {
 	activities        map[string]SyncActivity
 	latestOperation   map[string]uint64
 	terminalOperation map[string]uint64
+	// stats 是可选的统计落库出口；nil 表示不落库。
+	stats *StatsStore
+	// runTimings 累计每个 workspace 当前同步（可能多页）的四段耗时。
+	runTimings map[string]*syncRunTimings
 }
 
 // NewStateHub 创建只读状态投影中心。
@@ -144,6 +148,7 @@ func NewStateHub(sources AuthoritativeSources) *StateHub {
 		activities:        make(map[string]SyncActivity),
 		latestOperation:   make(map[string]uint64),
 		terminalOperation: make(map[string]uint64),
+		runTimings:        make(map[string]*syncRunTimings),
 		acceptingRequests: true,
 	}
 }

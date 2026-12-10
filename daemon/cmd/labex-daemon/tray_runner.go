@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	stdsync "sync"
 	"syscall"
 	"time"
@@ -124,8 +125,17 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 	defer cancel()
 
 	var hub *tray.StateHub
+	var statsStore *tray.StatsStore
 	if opts.withTray {
 		hub = buildTrayStateHub(store, credentials, serverURL, stateDir, bindings)
+		// 统计是观测数据：打不开只提示，不阻断托盘与同步。
+		if opened, statsErr := tray.OpenStatsStore(filepath.Join(stateDir, tray.StatsDBFileName)); statsErr != nil {
+			fmt.Printf("打开同步统计库失败：%v\n", statsErr)
+		} else {
+			statsStore = opened
+			hub.AttachStats(statsStore)
+			defer func() { _ = statsStore.Close() }()
+		}
 	}
 
 	// 与 desktop-service 共用同一套装配：目录锁 → sync.Client → Channel。
@@ -164,7 +174,7 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 	if !opts.withTray {
 		runErr = channel.Run(ctx)
 	} else {
-		runErr = runChannelWithTray(ctx, cancel, channel, hub, syncClient, bindings, opts.openOnStart)
+		runErr = runChannelWithTray(ctx, cancel, channel, hub, statsStore, syncClient, bindings, opts.openOnStart)
 	}
 
 	// 先中止并等待兜底对账协程收尾，再让 defer runtime.close() 释放目录锁。
@@ -175,7 +185,7 @@ func executeDaemonRuntime(parentCtx context.Context, opts daemonRunOptions) erro
 }
 
 func runChannelWithTray(ctx context.Context, cancel context.CancelFunc, channel *device.Channel,
-	hub *tray.StateHub, syncClient *sync.Client, bindings []sync.Binding, openOnStart bool) error {
+	hub *tray.StateHub, stats *tray.StatsStore, syncClient *sync.Client, bindings []sync.Binding, openOnStart bool) error {
 	sessions := tray.NewUISessionManager(tray.UISessionConfig{})
 	defer sessions.Close()
 
@@ -235,6 +245,7 @@ func runChannelWithTray(ctx context.Context, cancel context.CancelFunc, channel 
 		Host: openTrayHost(openOnStart),
 		UIOptions: &tray.UIServerOptions{
 			Sessions: sessions,
+			Stats:    stats,
 			OnSync: func(syncCtx context.Context) error {
 				callCtx, callCancel := context.WithTimeout(syncCtx, sync.Timeout)
 				defer callCancel()

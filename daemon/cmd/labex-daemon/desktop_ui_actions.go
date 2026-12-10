@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/desktop"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
@@ -11,13 +12,33 @@ import (
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/tray"
 )
 
+// uiPairTimeout 与 CLI pair 保持一致：配对要过一次网络往返。
+const uiPairTimeout = 30 * time.Second
+
+// defaultUIHostCapabilities 是桌面窗口会话的默认权限集合（批次一：同步、退出、配对、设置）。
+var defaultUIHostCapabilities = []tray.SessionCapability{
+	tray.CapabilitySync,
+	tray.CapabilityShutdown,
+	tray.CapabilityPair,
+	tray.CapabilitySettings,
+}
+
 // uiServerOptions 返回绑定到 desktopService 单一状态/生命周期的本机 HTTP UI 配置。
 func (s *desktopService) uiServerOptions(onShutdown func()) tray.UIServerOptions {
+	s.mu.Lock()
+	stats := s.stats
+	s.mu.Unlock()
 	return tray.UIServerOptions{
-		Sessions:       s.sessions,
-		OnSync:         s.triggerSyncFromUI,
-		BeforeShutdown: s.tryStopAccepting,
-		OnShutdown:     onShutdown,
+		Sessions:        s.sessions,
+		OnSync:          s.triggerSyncFromUI,
+		BeforeShutdown:  s.tryStopAccepting,
+		OnShutdown:      onShutdown,
+		Stats:           stats,
+		OnPair:          s.uiPair,
+		OnUnpair:        s.uiUnpair,
+		OnReadSettings:  s.uiReadSettings,
+		OnWriteSettings: s.uiWriteSettings,
+		OnCleanStorage:  s.uiCleanStorage,
 	}
 }
 
@@ -31,7 +52,7 @@ func (s *desktopService) beginUIHostSession(capabilities ...tray.SessionCapabili
 		return tray.HostSessionGrant{}, desktop.ErrServiceStopping
 	}
 	if len(capabilities) == 0 {
-		capabilities = []tray.SessionCapability{tray.CapabilitySync, tray.CapabilityShutdown}
+		capabilities = defaultUIHostCapabilities
 	}
 	return s.sessions.IssueBootstrap("", capabilities...)
 }
@@ -183,5 +204,161 @@ func mapPullError(err error, status desktop.ServiceStatus) *tray.ActionError {
 		StatusCode: http.StatusConflict,
 		Code:       "sync_failed",
 		Message:    err.Error(),
+	}
+}
+
+// uiPair 处理 POST /api/pair：直接调 device.PairingClient.PairAndStore。
+//
+// 配对码规范化（去连字符与空格、转大写、校验 8 位）已在 Pair 里，这里与 UI 都不重复实现。
+func (s *desktopService) uiPair(ctx context.Context, req tray.PairRequest) (tray.PairResult, *tray.ActionError) {
+	if !s.trackWorkAllowed() {
+		return tray.PairResult{}, &tray.ActionError{
+			StatusCode: http.StatusServiceUnavailable,
+			Code:       string(desktop.CodeServiceStopping),
+			Message:    "desktop-service 正在退出，不再接受配对请求",
+		}
+	}
+	if _, err := s.store.Load(); err == nil {
+		return tray.PairResult{}, &tray.ActionError{
+			StatusCode: http.StatusConflict,
+			Code:       "already_paired",
+			Message:    "本机已配对，请先解除配对",
+		}
+	} else if !errors.Is(err, device.ErrNoCredentials) {
+		return tray.PairResult{}, &tray.ActionError{
+			StatusCode: http.StatusServiceUnavailable,
+			Code:       desktop.StatusErrorCredentialStore,
+			Message:    "系统凭据库不可用，无法配对",
+		}
+	}
+
+	client := &device.PairingClient{BaseURL: req.ServerURL}
+	pairCtx, cancel := context.WithTimeout(ctx, uiPairTimeout)
+	defer cancel()
+	credentials, err := client.PairAndStore(pairCtx, req.Code, s.store)
+	if err != nil {
+		switch {
+		case errors.Is(err, device.ErrPairCodeRejected):
+			return tray.PairResult{}, &tray.ActionError{
+				StatusCode: http.StatusBadRequest,
+				Code:       "pair_rejected",
+				Message:    err.Error(),
+			}
+		case errors.Is(err, device.ErrPairingUnavailable):
+			return tray.PairResult{}, &tray.ActionError{
+				StatusCode: http.StatusServiceUnavailable,
+				Code:       "pairing_unavailable",
+				Message:    "无法连接服务端完成配对，请稍后重试",
+			}
+		default:
+			logStatusError("界面配对失败", err)
+			return tray.PairResult{}, &tray.ActionError{
+				StatusCode: http.StatusInternalServerError,
+				Code:       "pair_failed",
+				Message:    "配对失败，请查看后台日志",
+			}
+		}
+	}
+
+	s.refreshHub()
+	return tray.PairResult{
+		Paired:     true,
+		DeviceID:   credentials.DeviceID,
+		DeviceName: credentials.DeviceName,
+		ServerURL:  credentials.ServerURL,
+	}, nil
+}
+
+// uiUnpair 处理 POST /api/unpair：只删本机凭据，不调用服务端吊销。
+//
+// 运行时收尾交给 supervisor 下一轮（读到无凭据即 dropToUnpaired）；
+// 这里只立刻刷新只读投影，让页面马上看到未配对。
+func (s *desktopService) uiUnpair(context.Context) (tray.UnpairResult, *tray.ActionError) {
+	if !s.trackWorkAllowed() {
+		return tray.UnpairResult{}, &tray.ActionError{
+			StatusCode: http.StatusServiceUnavailable,
+			Code:       string(desktop.CodeServiceStopping),
+			Message:    "desktop-service 正在退出，不再接受解除配对请求",
+		}
+	}
+	if _, err := s.store.Load(); err != nil {
+		if errors.Is(err, device.ErrNoCredentials) {
+			return tray.UnpairResult{}, &tray.ActionError{
+				StatusCode: http.StatusConflict,
+				Code:       "not_paired",
+				Message:    "本机尚未配对",
+			}
+		}
+		return tray.UnpairResult{}, &tray.ActionError{
+			StatusCode: http.StatusServiceUnavailable,
+			Code:       desktop.StatusErrorCredentialStore,
+			Message:    "系统凭据库不可用，无法解除配对",
+		}
+	}
+	if err := s.store.Clear(); err != nil {
+		logStatusError("界面解除配对失败", err)
+		return tray.UnpairResult{}, &tray.ActionError{
+			StatusCode: http.StatusServiceUnavailable,
+			Code:       desktop.StatusErrorCredentialStore,
+			Message:    "清除本机凭据失败，请检查系统凭据库",
+		}
+	}
+
+	s.refreshHub()
+	return tray.UnpairResult{Paired: false}, nil
+}
+
+// uiReadSettings 处理 GET /api/settings。
+func (s *desktopService) uiReadSettings(context.Context) (tray.SettingsSnapshot, *tray.ActionError) {
+	snapshot, err := tray.ReadSettings(s.stateDir)
+	if err != nil {
+		return tray.SettingsSnapshot{}, asUIActionError(err, "settings_failed", "读取设置失败")
+	}
+	return snapshot, nil
+}
+
+// uiWriteSettings 处理 POST /api/settings。
+func (s *desktopService) uiWriteSettings(_ context.Context, update tray.SettingsUpdate) (tray.SettingsUpdateResult, *tray.ActionError) {
+	result, err := tray.ApplySettings(s.stateDir, update)
+	if err != nil {
+		return tray.SettingsUpdateResult{}, asUIActionError(err, "settings_failed", "写入设置失败")
+	}
+	return result, nil
+}
+
+// uiCleanStorage 处理 POST /api/storage/clean。
+func (s *desktopService) uiCleanStorage(_ context.Context, req tray.StorageCleanRequest) (tray.StorageCleanResult, *tray.ActionError) {
+	s.mu.Lock()
+	stats := s.stats
+	s.mu.Unlock()
+
+	result, err := tray.CleanStorage(s.stateDir, stats, req)
+	if err != nil {
+		return tray.StorageCleanResult{}, asUIActionError(err, "clean_failed", "清理失败")
+	}
+	return result, nil
+}
+
+// refreshHub 立刻重读权威来源，让只读投影跟上配对状态变化。
+func (s *desktopService) refreshHub() {
+	s.mu.Lock()
+	hub := s.hub
+	s.mu.Unlock()
+	if hub != nil {
+		hub.RefreshFromSources()
+	}
+}
+
+// asUIActionError 把 tray 设置层错误映射成稳定动作错误；底层细节只进日志。
+func asUIActionError(err error, fallbackCode, fallbackMessage string) *tray.ActionError {
+	var actionErr *tray.ActionError
+	if errors.As(err, &actionErr) {
+		return actionErr
+	}
+	logStatusError("本机 UI 设置接口失败", err)
+	return &tray.ActionError{
+		StatusCode: http.StatusInternalServerError,
+		Code:       fallbackCode,
+		Message:    fallbackMessage,
 	}
 }

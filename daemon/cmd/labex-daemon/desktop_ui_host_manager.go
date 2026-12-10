@@ -60,7 +60,7 @@ type uiHostManager struct {
 
 func newUIHostManager(sessions *tray.UISessionManager, uiURL string, factory uiHostProcessFactory, caps ...tray.SessionCapability) *uiHostManager {
 	if len(caps) == 0 {
-		caps = []tray.SessionCapability{tray.CapabilitySync, tray.CapabilityShutdown}
+		caps = defaultUIHostCapabilities
 	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	manager := &uiHostManager{

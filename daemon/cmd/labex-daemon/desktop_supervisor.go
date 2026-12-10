@@ -60,6 +60,8 @@ type desktopService struct {
 	stateDir string
 	hub      *tray.StateHub
 	sessions *tray.UISessionManager
+	// stats 是累计统计库；nil 表示统计不可用。
+	stats *tray.StatsStore
 	// openWindow 是窗口 host 打开动作；G2 仍为 nil。
 	openWindow func() error
 	// interval 是 supervisor 轮询间隔；测试可缩短。
@@ -137,6 +139,13 @@ func newDesktopService(store *device.CredentialStore, stateDir string, openWindo
 func (s *desktopService) setHub(hub *tray.StateHub) {
 	s.mu.Lock()
 	s.hub = hub
+	s.mu.Unlock()
+}
+
+// setStats 挂上累计统计库；nil 表示统计不可用（/api/stats 返回 stats_unavailable）。
+func (s *desktopService) setStats(stats *tray.StatsStore) {
+	s.mu.Lock()
+	s.stats = stats
 	s.mu.Unlock()
 }
 

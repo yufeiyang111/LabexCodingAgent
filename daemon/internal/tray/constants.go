@@ -22,7 +22,18 @@ const (
 	DefaultUISessionTTL = 12 * time.Hour
 
 	// MaxUIActionBodyBytes 本机 HTTP POST 动作请求体大小上限。
-	MaxUIActionBodyBytes = 4 * 1024
+	//
+	// 批次一放宽到 1 MB（配对与设置请求都很小）；批次二写文件时再提到 8 MB。
+	MaxUIActionBodyBytes = 1 << 20
+
+	// StatsDBFileName 统计库文件名，位于状态目录内（换存储位置后统计从空开始）。
+	StatsDBFileName = "stats.db"
+
+	// MaxStatsRows 统计表保留的最大行数；写入后超限即按 started_at 倒序裁剪最旧的行。
+	MaxStatsRows = 50000
+
+	// DefaultStatsBusyTimeout 统计库遇到写锁时的等待上限，避免并发读写报 database is locked。
+	DefaultStatsBusyTimeout = 5 * time.Second
 
 	// SessionCookieName 本机 UI 会话 cookie 名称（仅作协议常量，只定义一次）。
 	SessionCookieName = "labex_ui_session"

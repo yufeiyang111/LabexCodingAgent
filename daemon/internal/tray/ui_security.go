@@ -93,6 +93,38 @@ func requireAuthorizedEmptyJSONAction(w http.ResponseWriter, r *http.Request, se
 			return false
 		}
 	}
+	return authorizeSessionRequest(w, r, sessions, capability)
+}
+
+// requireAuthorizedJSONAction 先鉴权再解析请求体：未授权的请求体不进入业务解析。
+func requireAuthorizedJSONAction(w http.ResponseWriter, r *http.Request, sessions *UISessionManager, capability SessionCapability, payload any) bool {
+	if !authorizeSessionRequest(w, r, sessions, capability) {
+		return false
+	}
+	bodyBytes, ok := readValidatedJSONPostBody(w, r)
+	if !ok {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(bodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(payload); err != nil || hasTrailingJSONToken(dec) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "请求体必须是合法 JSON")
+		return false
+	}
+	return true
+}
+
+// requireAuthorizedRead 校验只读接口的会话与权限；不接受 URL 查询参数。
+func requireAuthorizedRead(w http.ResponseWriter, r *http.Request, sessions *UISessionManager, capability SessionCapability) bool {
+	if r.URL.RawQuery != "" {
+		writeAPIError(w, http.StatusBadRequest, "unexpected_query", "该接口不接受 URL 查询参数")
+		return false
+	}
+	return authorizeSessionRequest(w, r, sessions, capability)
+}
+
+// authorizeSessionRequest 校验 session cookie 与所需权限；失败时写出稳定错误码。
+func authorizeSessionRequest(w http.ResponseWriter, r *http.Request, sessions *UISessionManager, capability SessionCapability) bool {
 	if sessions == nil {
 		writeAPIError(w, http.StatusUnauthorized, "unauthorized", ErrSessionUnauthorized.Error())
 		return false

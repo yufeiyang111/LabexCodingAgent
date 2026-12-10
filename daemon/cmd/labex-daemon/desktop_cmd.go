@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	stdsync "sync"
 	"syscall"
 	"time"
@@ -129,6 +130,14 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 	// 只读状态投影：未配对也是真实状态，不伪造凭据或项目。
 	hub := buildServiceStateHub(store, stateDir)
 	service.setHub(hub)
+	// 统计是观测数据：打不开只记日志，不阻断后台服务与同步。
+	if statsStore, statsErr := tray.OpenStatsStore(filepath.Join(stateDir, tray.StatsDBFileName)); statsErr != nil {
+		logStatusError("打开同步统计库失败", statsErr)
+	} else {
+		hub.AttachStats(statsStore)
+		service.setStats(statsStore)
+		defer func() { _ = statsStore.Close() }()
+	}
 	if opts.onStatusHub != nil {
 		opts.onStatusHub(hub, "")
 	}

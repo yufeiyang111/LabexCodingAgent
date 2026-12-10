@@ -42,6 +42,8 @@ func (h *StateHub) OnSyncEvent(event daemonsync.LifecycleEvent) {
 		h.mu.Unlock()
 		return
 	}
+	// 统计行必须在活动槽位被清掉之前取走（started_at 来自活动槽位）。
+	statsRow, hasStatsRow := h.takeStatsRowLocked(event, now)
 	switch event.Phase {
 	case daemonsync.PhaseCompleted:
 		delete(h.activities, event.WorkspaceID)
@@ -81,6 +83,9 @@ func (h *StateHub) OnSyncEvent(event daemonsync.LifecycleEvent) {
 	subs := h.copySubscribersLocked()
 	h.mu.Unlock()
 	notifySubscribers(subs, snap)
+	if hasStatsRow {
+		h.writeStatsRow(statsRow)
+	}
 	if event.Phase == daemonsync.PhaseCompleted || event.Phase == daemonsync.PhaseFailed ||
 		event.Phase == daemonsync.PhaseTimedOut {
 		h.RefreshFromSources()
