@@ -265,7 +265,7 @@ func (c *Client) pullWithTrigger(_ context.Context, workspaceID, trigger, source
 	sender := c.sender
 	c.mu.Unlock()
 	if sender == nil {
-		return wrapLifecycleError(ErrorTransport, fmt.Errorf("设备连接已断开，无法拉取"))
+		return wrapLifecycleError(ErrorTransport, ErrSyncNotConnected)
 	}
 	if _, lockErr := c.reserveTarget(workspaceID, binding.LocalPath); lockErr != nil {
 		return lockErr

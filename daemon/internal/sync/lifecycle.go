@@ -19,6 +19,12 @@ var ErrSyncTimedOut = errors.New("同步响应超时")
 // ErrSyncDetached 表示同步过程中设备连接已断开。
 var ErrSyncDetached = errors.New("设备连接已断开")
 
+// ErrSyncNotConnected 表示发送同步请求时设备尚未连接或已断开。
+var ErrSyncNotConnected = errors.New("设备连接已断开，无法拉取")
+
+// ErrNoBindings 表示本机尚未绑定任何 workspace 目录，无法同步。
+var ErrNoBindings = errors.New("尚未绑定本地目录，无法同步")
+
 type timer interface {
 	Stop() bool
 }
@@ -331,7 +337,7 @@ func (c *Client) armDeadline(workspaceID string, operationID uint64) {
 // PullAll 先原子预留全部 workspace 的触发权，任一 busy 时不启动任何一项。
 func (c *Client) PullAll(ctx context.Context) error {
 	if len(c.Bindings) == 0 {
-		return errors.New("尚未绑定本地目录，无法同步")
+		return ErrNoBindings
 	}
 	reserved := make([]*syncTask, 0, len(c.Bindings))
 	c.mu.Lock()
