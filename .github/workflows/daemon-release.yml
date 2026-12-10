@@ -15,28 +15,11 @@ permissions:
   contents: read
 
 jobs:
-  build-and-smoke:
+  prepare:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: daemon/go.mod
-          cache-dependency-path: daemon/go.sum
-
-      - name: Run Daemon Vet & Tests
-        run: |
-          cd daemon
-          go vet ./...
-          go test ./... -count=1
-
       - name: Resolve Release Tag
         id: meta
         env:
@@ -55,75 +38,105 @@ jobs:
           fi
           printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
 
+  build-and-smoke-linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+
+      - name: Run Daemon Vet & Tests (Linux + Cross Vet)
+        run: |
+          cd daemon
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=linux GOARCH=arm64 go vet ./...
+          (cd third_party/go-webview2 && go test ./internal/routing -count=1)
+          go test ./... -count=1
+
       # 只构建产品入口 cmd/labex-daemon；压测与联调辅助命令位于 tools/。
-      - name: Cross-Compile labex-daemon Binaries
+      - name: Build & Package Linux Desktop Artifacts (amd64 / arm64)
         env:
           CGO_ENABLED: "0"
-          RELEASE_VERSION: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
         run: |
           cd daemon
           mkdir -p dist
 
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-windows-amd64.exe ./cmd/labex-daemon
-          GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-linux-amd64       ./cmd/labex-daemon
-          GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-linux-arm64       ./cmd/labex-daemon
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-linux-amd64 ./cmd/labex-daemon
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${RELEASE_VERSION}" -o dist/labex-daemon-linux-arm64 ./cmd/labex-daemon
 
           chmod +x dist/labex-daemon-linux-amd64 dist/labex-daemon-linux-arm64
-          ./dist/labex-daemon-linux-amd64 --version
+          actual="$(./dist/labex-daemon-linux-amd64 --version)"
+          expected="labex-daemon ${RELEASE_VERSION}"
+          printf '%s\n' "$actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Linux amd64 --version mismatch: got [$actual], want [$expected]"
+            exit 1
+          fi
 
-          cd dist
-          for f in labex-daemon-windows-amd64.exe labex-daemon-linux-amd64 labex-daemon-linux-arm64; do
+          cd ..
+          bash deploy/linux/desktop/package.sh amd64 daemon/dist/labex-daemon-linux-amd64 daemon/dist/labex-agent-desktop-linux-amd64.tar.gz "${RELEASE_VERSION}"
+          bash deploy/linux/desktop/package.sh arm64 daemon/dist/labex-daemon-linux-arm64 daemon/dist/labex-agent-desktop-linux-arm64.tar.gz "${RELEASE_VERSION}"
+
+          cd daemon/dist
+          for f in \
+            labex-daemon-linux-amd64 \
+            labex-daemon-linux-arm64 \
+            labex-agent-desktop-linux-amd64.tar.gz \
+            labex-agent-desktop-linux-arm64.tar.gz; do
             sha256sum "$f" > "${f}.sha256"
           done
           sha256sum -c *.sha256
           ls -lh
 
-      # 在上传 Release 资产前对 Linux ARM64 产物做执行级 smoke：
-      # 1. 注册仅面向 arm64 平台的 QEMU user-mode binfmt_misc 仿真；
-      # 2. 复核要执行的二进制就是本 job 产出的 daemon/dist/labex-daemon-linux-arm64
-      #    （ELF64 AArch64 头 + 与 .sha256 一致的哈希），不重新编译；
-      # 3. 在隔离的 arm64 Alpine 用户态容器中通过临时 HOME/XDG 目录运行 --version，
-      #    覆盖无网络、无凭据库（Secret Service / keyring）依赖的最小启动路径。
-      #
-      # 边界说明：QEMU user-mode smoke 仅证明编译产物可在 AArch64 指令集与 Linux 用户态正常拉起
-      # 并打印注入版本号，不能替代原生 ARM64 主机验证、真实文件系统锁、systemd 服务或完整同步 E2E。
-      # 若后续集成 Linux keyring（NFR-SEC-04），`status` 在无 Secret Service 的极简容器里按设计应失败，
-      # 因此本 smoke 仅走无 keyring 依赖的 `--version` 路径，也不为测试引入 keyring 降级逻辑。
+      - name: Verify Linux Installer Shell Syntax & Simulation (amd64)
+        run: |
+          for f in deploy/linux/desktop/*.sh; do
+            bash -n "$f"
+          done
+          bash deploy/linux/desktop/install_test.sh "${GITHUB_WORKSPACE}/daemon/dist/labex-daemon-linux-amd64"
+
+      # 在上传 Release 资产前对 Linux ARM64 产物与 desktop tar.gz 做 QEMU user-mode 执行与安装模拟 smoke：
+      # 边界说明：QEMU user-mode smoke 仅证明 ELF64 AArch64 二进制与打包脚本可在 ARM64 Linux 用户态正常运行，
+      # 不能替代原生 ARM64 桌面与真实 Chrome/Chromium 前台窗口验证。
       - name: Set up QEMU for Linux ARM64
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
 
-      - name: Smoke Test Linux ARM64 Artifact
+      - name: Smoke Test Linux ARM64 Binary & Desktop Package
         env:
-          RELEASE_VERSION: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-
-          if [ -z "$RELEASE_VERSION" ]; then
-            echo "::error::RELEASE_VERSION 为空，无法校验 ARM64 产物注入版本号。"
-            exit 1
-          fi
-
           ARM64_BIN="${GITHUB_WORKSPACE}/daemon/dist/labex-daemon-linux-arm64"
           ARM64_SHA="${GITHUB_WORKSPACE}/daemon/dist/labex-daemon-linux-arm64.sha256"
+          ARM64_TGZ="${GITHUB_WORKSPACE}/daemon/dist/labex-agent-desktop-linux-arm64.tar.gz"
           test -x "$ARM64_BIN"
           test -f "$ARM64_SHA"
+          test -f "$ARM64_TGZ"
 
-          # 宿主机先确认产物架构为 ELF64 AArch64，并复核将要上传的 artifact SHA-256。
           file "$ARM64_BIN"
           elf_header="$(LC_ALL=C readelf -h "$ARM64_BIN")"
           printf '%s\n' "$elf_header"
           printf '%s\n' "$elf_header" | grep -Eq '^[[:space:]]*Class:[[:space:]]*ELF64$'
           printf '%s\n' "$elf_header" | grep -Eq '^[[:space:]]*Machine:[[:space:]]*AArch64$'
-          (cd "${GITHUB_WORKSPACE}/daemon/dist" && sha256sum -c labex-daemon-linux-arm64.sha256)
+          (cd "${GITHUB_WORKSPACE}/daemon/dist" && sha256sum -c labex-daemon-linux-arm64.sha256 labex-agent-desktop-linux-arm64.tar.gz.sha256)
 
-          # 只读挂载同一产物目录到 arm64 Linux 容器，并使用容器内临时 HOME/XDG 目录，
-          # 确保既不重新编译也不读取 runner 上任何用户凭据或配置。
           docker run --rm -i --network none --platform linux/arm64 \
             -e RELEASE_VERSION \
             -v "${GITHUB_WORKSPACE}/daemon/dist:/dist:ro" \
-            alpine:3.24 sh -eu -s <<'EOF'
+            -v "${GITHUB_WORKSPACE}/deploy/linux/desktop:/desk:ro" \
+            ubuntu:24.04 bash -eu -s <<'EOF'
           arch="$(uname -m)"
           if [ "$arch" != "aarch64" ]; then
             echo "::error::容器用户态架构不是 aarch64，实际为: $arch" >&2
@@ -131,7 +144,7 @@ jobs:
           fi
 
           cd /dist
-          sha256sum -c labex-daemon-linux-arm64.sha256
+          sha256sum -c labex-daemon-linux-arm64.sha256 labex-agent-desktop-linux-arm64.tar.gz.sha256
 
           SMOKE_HOME="$(mktemp -d)"
           trap 'rm -rf "$SMOKE_HOME"' EXIT
@@ -142,7 +155,6 @@ jobs:
           export XDG_CACHE_HOME="$SMOKE_HOME/xdg-cache"
           mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 
-          # cmd/labex-daemon --version 固定输出 "labex-daemon <RELEASE_VERSION>"。
           expected="labex-daemon ${RELEASE_VERSION}"
           actual="$(/dist/labex-daemon-linux-arm64 --version)"
           printf '%s\n' "$actual"
@@ -150,26 +162,219 @@ jobs:
             echo "::error::ARM64 --version 输出不匹配: got [$actual], want [$expected]" >&2
             exit 1
           fi
+
+          bash /desk/install_test.sh /dist/labex-daemon-linux-arm64
           EOF
 
-      - name: Upload Verified Release Assets
+      - name: Upload Verified Linux Release Assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: daemon-release-assets
-          path: daemon/dist/*
+          name: daemon-release-linux-assets
+          path: |
+            daemon/dist/labex-daemon-linux-amd64
+            daemon/dist/labex-daemon-linux-amd64.sha256
+            daemon/dist/labex-daemon-linux-arm64
+            daemon/dist/labex-daemon-linux-arm64.sha256
+            daemon/dist/labex-agent-desktop-linux-amd64.tar.gz
+            daemon/dist/labex-agent-desktop-linux-amd64.tar.gz.sha256
+            daemon/dist/labex-agent-desktop-linux-arm64.tar.gz
+            daemon/dist/labex-agent-desktop-linux-arm64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  build-and-smoke-windows:
+    needs: prepare
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+
+      - name: Run Windows Go Vet & Tests
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          Push-Location daemon
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location third_party\go-webview2
+          go test ./internal/routing -count=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          go test ./internal/... ./cmd/labex-daemon ./cmd/labex-gui -count=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Build Windows Daemon & GUI Subsystem Binaries
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+          RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path daemon\dist | Out-Null
+          Push-Location daemon
+          go build -trimpath -ldflags "-s -w -X main.version=${env:RELEASE_VERSION}" -o dist\labex-daemon-windows-amd64.exe .\cmd\labex-daemon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -ldflags "-H=windowsgui -s -w" -o ..\deploy\windows\desktop\labex-gui.exe .\cmd\labex-gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Copy-Item -Force daemon\dist\labex-daemon-windows-amd64.exe deploy\windows\desktop\labex-daemon.exe
+
+          # 验证 CLI --version 与 GUI PE Subsystem=2 (IMAGE_SUBSYSTEM_WINDOWS_GUI)
+          $actual = & .\daemon\dist\labex-daemon-windows-amd64.exe --version
+          $expected = "labex-daemon $($env:RELEASE_VERSION)"
+          if ($actual -ne $expected) {
+            throw "Windows daemon --version mismatch: got [$actual], want [$expected]"
+          }
+          $fs = [System.IO.File]::OpenRead((Resolve-Path deploy\windows\desktop\labex-gui.exe))
+          try {
+            $br = New-Object System.IO.BinaryReader($fs)
+            if ($br.ReadUInt16() -ne 0x5A4D) { throw "Invalid MZ header in labex-gui.exe" }
+            $fs.Position = 0x3C
+            $peOffset = $br.ReadInt32()
+            $fs.Position = $peOffset
+            if ($br.ReadUInt32() -ne 0x00004550) { throw "Invalid PE signature in labex-gui.exe" }
+            # COFF Header (20) + OptionalHeader offset 68 = Subsystem (UINT16)
+            $fs.Position = $peOffset + 4 + 20 + 68
+            $subsystem = $br.ReadUInt16()
+            if ($subsystem -ne 2) {
+              throw "labex-gui.exe Subsystem=$subsystem, want 2 (Windows GUI)"
+            }
+          } finally {
+            $fs.Dispose()
+          }
+
+      - name: Download & Verify Microsoft Evergreen WebView2 Bootstrapper
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $target = "deploy\windows\desktop\MicrosoftEdgeWebview2Setup.exe"
+          $url = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+          Invoke-WebRequest -Uri $url -OutFile $target -MaximumRedirection 5 -UseBasicParsing
+          if ((Get-Item $target).Length -lt 500000) {
+            throw "Downloaded Bootstrapper unexpectedly small"
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $target
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') {
+            throw "Bootstrapper Authenticode signature check failed: status=$($sig.Status) subject=$($sig.SignerCertificate.Subject)"
+          }
+
+      - name: Build Inno Setup Per-User Installer & Run Install/Uninstall Smoke
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($null -eq $cmd) { throw "Inno Setup 6 (ISCC.exe) is missing on runner" }
+            $iscc = $cmd.Source
+          }
+          $cleanVer = ($env:RELEASE_VERSION -replace '^v', '')
+          & $iscc "/DAppVersion=$cleanVer" "deploy\windows\desktop\LabexAgent.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setupExe = "deploy\windows\desktop\output\LabexAgent-Setup-x64.exe"
+          if (-not (Test-Path $setupExe)) { throw "Missing $setupExe after ISCC" }
+          Copy-Item -Force $setupExe "daemon\dist\LabexAgent-Setup-x64.exe"
+
+          # 静默 per-user 安装与卸载 smoke：确认应用目录、快捷方式及用户数据目录保留语义
+          $installArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER"
+          $p = Start-Process -FilePath (Resolve-Path $setupExe) -ArgumentList $installArgs -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent installer exited with $($p.ExitCode)" }
+
+          $appDir = Join-Path $env:LOCALAPPDATA "Programs\LabexAgent"
+          $installedDaemon = Join-Path $appDir "labex-daemon.exe"
+          $installedGUI = Join-Path $appDir "labex-gui.exe"
+          $installedBoot = Join-Path $appDir "MicrosoftEdgeWebview2Setup.exe"
+          $uninstaller = Join-Path $appDir "unins000.exe"
+          $desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "LabexAgent.lnk"
+          $startMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) "LabexAgent\LabexAgent.lnk"
+          foreach ($f in @($installedDaemon, $installedGUI, $installedBoot, $uninstaller, $desktopLnk, $startMenuLnk)) {
+            if (-not (Test-Path $f)) { throw "Expected installed artifact missing: $f" }
+          }
+          $installedVer = & $installedDaemon --version
+          if ($installedVer -ne "labex-daemon $($env:RELEASE_VERSION)") {
+            throw "Installed daemon version mismatch: $installedVer"
+          }
+
+          $stateDir = Join-Path $env:LOCALAPPDATA "LabexAgent"
+          New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+          $sentinel = Join-Path $stateDir "ci-preserve-sentinel.txt"
+          Set-Content -Path $sentinel -Value "keep-me" -NoNewline
+
+          $u = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Silent uninstaller exited with $($u.ExitCode)" }
+
+          $deadline = (Get-Date).AddSeconds(20)
+          while ((Get-Date) -lt $deadline) {
+            if (-not (Test-Path $installedGUI) -and -not (Test-Path $desktopLnk)) { break }
+            Start-Sleep -Milliseconds 200
+          }
+          foreach ($f in @($installedDaemon, $installedGUI, $installedBoot, $desktopLnk, $startMenuLnk)) {
+            if (Test-Path $f) { throw "Uninstall left behind $f" }
+          }
+          if (-not (Test-Path $sentinel) -or (Get-Content -Raw $sentinel) -ne "keep-me") {
+            throw "Uninstall must preserve user state directory %LOCALAPPDATA%\LabexAgent"
+          }
+          Remove-Item -Force $sentinel -ErrorAction SilentlyContinue
+
+      - name: Generate Windows SHA-256 Checksums
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          Push-Location daemon\dist
+          foreach ($f in @("labex-daemon-windows-amd64.exe", "LabexAgent-Setup-x64.exe")) {
+            $hash = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant()
+            [System.IO.File]::WriteAllText("$PWD\$f.sha256", "$hash  $f`n", (New-Object System.Text.UTF8Encoding($false)))
+          }
+          Get-ChildItem
+          Pop-Location
+
+      - name: Upload Verified Windows Release Assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daemon-release-windows-assets
+          path: |
+            daemon/dist/labex-daemon-windows-amd64.exe
+            daemon/dist/labex-daemon-windows-amd64.exe.sha256
+            daemon/dist/LabexAgent-Setup-x64.exe
+            daemon/dist/LabexAgent-Setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 1
 
   publish-release:
-    needs: build-and-smoke
+    needs: [prepare, build-and-smoke-linux, build-and-smoke-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download Verified Release Assets
+      - name: Download Verified Linux Release Assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: daemon-release-assets
+          name: daemon-release-linux-assets
+          path: daemon/dist
+
+      - name: Download Verified Windows Release Assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: daemon-release-windows-assets
           path: daemon/dist
 
       - name: Recheck Release Asset Checksums
@@ -183,13 +388,19 @@ jobs:
       - name: Publish GitHub Release Assets
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          tag_name: ${{ needs.build-and-smoke.outputs.tag }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
           prerelease: ${{ github.event_name == 'workflow_dispatch' }}
           generate_release_notes: true
           files: |
             daemon/dist/labex-daemon-windows-amd64.exe
             daemon/dist/labex-daemon-windows-amd64.exe.sha256
+            daemon/dist/LabexAgent-Setup-x64.exe
+            daemon/dist/LabexAgent-Setup-x64.exe.sha256
             daemon/dist/labex-daemon-linux-amd64
             daemon/dist/labex-daemon-linux-amd64.sha256
             daemon/dist/labex-daemon-linux-arm64
             daemon/dist/labex-daemon-linux-arm64.sha256
+            daemon/dist/labex-agent-desktop-linux-amd64.tar.gz
+            daemon/dist/labex-agent-desktop-linux-amd64.tar.gz.sha256
+            daemon/dist/labex-agent-desktop-linux-arm64.tar.gz
+            daemon/dist/labex-agent-desktop-linux-arm64.tar.gz.sha256

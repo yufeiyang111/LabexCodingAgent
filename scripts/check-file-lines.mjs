@@ -37,7 +37,11 @@ const DEFAULT_TARGETS = [
   // I5/I7 托盘与本地 UI（D5）：菜单、状态投影与平台托盘宿主同样受约束。
   'daemon/internal/tray',
   // I7 桌面端 CLI 入口（D6）：版本注入与子命令入口同样受约束。
-  'daemon/cmd/labex-daemon'
+  'daemon/cmd/labex-daemon',
+  // G6 Windows WebView2 GUI 宿主与启动器：保持单文件可控体积。
+  'daemon/cmd/labex-gui',
+  // G7 Linux Chrome/Chromium app-mode 宿主、CDP 与环境预检：保持单文件可控体积。
+  'daemon/internal/linuxui'
 ]
 const SOURCE_EXTENSIONS = ['.js', '.mjs', '.vue', '.ts', '.go', '.java']
 const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git'])
