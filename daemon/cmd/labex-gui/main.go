@@ -30,6 +30,9 @@ func parseGUIMode(args []string) (guiMode, error) {
 }
 
 func main() {
+	// 必须在创建任何窗口之前声明 DPI 感知，否则整窗被系统位图放大。
+	enableDPIAwareness()
+
 	mode, err := parseGUIMode(os.Args[1:])
 	if err != nil {
 		reportFatalStartupError(err)
