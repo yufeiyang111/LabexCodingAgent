@@ -1,32 +1,20 @@
 <script setup>
-// 文件类型图标渲染器：16x16，stroke 用 currentColor，颜色由 fileIcons.js 按扩展名给。
+// 文件类型图标：Seti 字体字形 + 主题色（与 VS Code 默认图标主题一致）。
 //
-// 与 AppIcon.vue 的差别只有两点：路径来自 fileIcons.js，颜色写进 style.color。
+// 字形来自 assets/seti/seti.woff 的私有区码点；颜色取 setiGlyphs.js 里的深色 / 浅色
+// 两套值，由 useIconTheme 决定用哪一套。字形本身不带颜色，颜色走 style.color。
 import { computed } from 'vue'
-import { fileIconFor } from './fileIcons.js'
+import { setiIconFor } from './setiIcon.js'
+import { useIconTheme } from '../../composables/useIconTheme.js'
 
 const props = defineProps({
   path: { type: String, default: '' },
 })
 
-const icon = computed(() => fileIconFor(props.path))
+const isDark = useIconTheme()
+const icon = computed(() => setiIconFor(props.path, isDark.value))
 </script>
 
 <template>
-  <svg
-    class="vsc-icon"
-    width="16"
-    height="16"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    :style="{ color: icon.color }"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <path v-for="(d, index) in icon.shape" :key="index" :d="d" />
-  </svg>
+  <span class="seti-glyph" :style="{ color: icon.color }" aria-hidden="true">{{ icon.glyph }}</span>
 </template>

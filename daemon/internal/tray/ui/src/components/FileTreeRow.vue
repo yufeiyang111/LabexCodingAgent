@@ -3,8 +3,8 @@
 //
 // 从 FileTree.vue 拆出来：单行渲染的类名与属性一多，FileTree 就要超 400 行。
 // 行本身不加 tabindex：焦点模型是「容器 tabindex=0 + aria-activedescendant」。
-import AppIcon from './icons/AppIcon.vue'
 import FileIcon from './icons/FileIcon.vue'
+import FolderIcon from './icons/FolderIcon.vue'
 import SpinnerIcon from './icons/SpinnerIcon.vue'
 import { formatBytes } from '../composables/labels.js'
 
@@ -21,11 +21,29 @@ const props = defineProps({
   indent: { type: Number, required: true },
 })
 
-const emit = defineEmits(['select', 'contextmenu'])
+const emit = defineEmits(['select', 'contextmenu', 'more'])
 </script>
 
 <template>
+  <!-- 「加载更多」行：整行按钮，点它等于对该目录续拉下一页。 -->
+  <button
+    v-if="props.row.kind === 'more'"
+    :id="props.domId"
+    type="button"
+    class="wb-tree-row wb-tree-more"
+    :class="{ 'is-focused': props.focused }"
+    :data-row-index="props.rowIndex"
+    :style="{
+      height: `${props.rowHeight}px`,
+      paddingLeft: `${props.basePadding + props.row.depth * props.indent}px`,
+    }"
+    :title="props.row.path"
+    @click="emit('more', props.row.path)"
+  >
+    {{ props.row.name }}
+  </button>
   <div
+    v-else
     :id="props.domId"
     class="wb-tree-row"
     :class="{
@@ -48,7 +66,7 @@ const emit = defineEmits(['select', 'contextmenu'])
     @contextmenu="emit('contextmenu', $event, props.row)"
   >
     <span class="wb-tree-twisty" aria-hidden="true">{{ props.row.isDir ? '▸' : '' }}</span>
-    <AppIcon v-if="props.row.isDir" :name="props.row.expanded ? 'folderOpen' : 'folder'" />
+    <FolderIcon v-if="props.row.isDir" :open="Boolean(props.row.expanded)" />
     <FileIcon v-else :path="props.row.path" />
     <span class="wb-tree-name">{{ props.row.name }}</span>
     <!-- 该目录的子项正在拉取：行右侧转圈，位置与大小列一致。 -->

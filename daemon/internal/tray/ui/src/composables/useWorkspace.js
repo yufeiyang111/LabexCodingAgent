@@ -184,6 +184,14 @@ export function selectProject(projectId) {
   return loadDir('')
 }
 
+// clearWorkspace 清空当前工作区（「文件 → 关闭文件夹」）：不留任何已加载的目录与展开态。
+export function clearWorkspace() {
+  state.projectId = null
+  state.nodes = {}
+  state.expanded = {}
+  state.error = ''
+}
+
 export function toggleDir(path) {
   if (state.expanded[path]) {
     const next = { ...state.expanded }
@@ -282,6 +290,13 @@ export const visibleRows = computed(() => {
         loading: Boolean(child && child.loading),
       })
       if (entry.isDir && expanded) walk(entry.path, depth + 1)
+    }
+    // 该目录还有下一页：在自己的子项末尾放一行「加载更多」。
+    //
+    // 必须做成行而不是滚动区底部的按钮：底部按钮只能表达「末行所属的目录」，
+    // 根目录（path 是空串）与后面还有别的目录的大目录都拿不到它。
+    if (node.hasMore) {
+      rows.push({ kind: 'more', path, depth: depth + 1, name: '加载更多' })
     }
   }
   walk('', 0)

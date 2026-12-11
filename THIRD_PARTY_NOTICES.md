@@ -31,6 +31,8 @@
 | 文件类型图标 | vscode-icons（经 unplugin-icons 按需引入） | `@iconify-json/vscode-icons` 1.2.x | MIT | `frontend/src/components/icons/fileIcons.js` |
 | 通用 UI 图标 | Element Plus Icons | 2.3.x | MIT | 经 `@element-plus/icons-vue` 按需引入 |
 | 源码内联通用图标图形 | Feather（主）/ Lucide / Heroicons / Material Symbols | 4.29.2 族 / 0.3xx 族 / 1.0.6 / 24px 族 | MIT / ISC / MIT / Apache-2.0 | 43 个 `.vue` 组件内联，逐项归属见下方审计结论 |
+| Seti 文件图标字体 | [seti-ui](https://github.com/jesseweed/seti-ui)（经 VS Code `theme-seti` 分发） | VS Code 1.149.0 内置 | MIT | `daemon/internal/tray/ui/src/assets/seti/` |
+| 桌面端文件夹图形 × 4 | VS Code `theme-defaults` 扩展（`fileicons/images/`） | VS Code 1.149.0 内置 | MIT | `daemon/internal/tray/ui/src/assets/seti/` |
 | 项目自有品牌标识 | 本项目自绘 | — | 项目自有 | `frontend/src/components/Logo.vue`（非第三方素材） |
 
 ### 引入方式与合规边界

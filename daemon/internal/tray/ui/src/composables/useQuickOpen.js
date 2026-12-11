@@ -38,7 +38,8 @@ export function useQuickOpen({ getRows, onPick }) {
 
   const results = computed(() => {
     const query = state.query.trim()
-    const candidates = (getRows() || []).filter((row) => !row.isDir)
+    // 只列文件：目录行与「加载更多」行都不是可打开的文件。
+    const candidates = (getRows() || []).filter((row) => !row.isDir && row.kind !== 'more')
     if (query === '') return candidates.slice(0, QUICK_OPEN_MAX)
     return candidates
       .map((row) => ({ row, score: scorePath(row.path, query) }))

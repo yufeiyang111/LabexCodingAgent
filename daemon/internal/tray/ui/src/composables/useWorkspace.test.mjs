@@ -121,6 +121,30 @@ test('visibleRows 按展开状态展平并带 depth', async () => {
   assert.equal(m.visibleRows.value[0].expanded, true)
 })
 
+test('有下一页的目录在自己的子项末尾插入「加载更多」行', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read'])
+  installTree({
+    '': { entries: [entry('src', true), entry('README.md')], nextOffset: 2, hasMore: true },
+    src: { entries: [entry('src/a.txt'), entry('src/b.txt')], nextOffset: 2, hasMore: true },
+  })
+
+  await m.selectProject(42)
+  // 根目录（path 是空串）也必须有：旧实现只在末行父目录非空时才渲染。
+  const rootRows = m.visibleRows.value
+  assert.deepEqual(rootRows.map((r) => `${r.depth}:${r.path}`), ['0:src', '0:README.md', '1:'])
+  const rootMore = rootRows[rootRows.length - 1]
+  assert.equal(rootMore.kind, 'more')
+  assert.equal(rootMore.name, '加载更多')
+
+  // 夹在树中间的大目录也有自己的那一行，而不是只有末行才看得到。
+  await m.toggleDir('src')
+  assert.deepEqual(
+    m.visibleRows.value.map((r) => `${r.depth}:${r.path}:${r.kind || 'row'}`),
+    ['0:src:row', '1:src/a.txt:row', '1:src/b.txt:row', '2:src:more', '0:README.md:row', '1::more'],
+  )
+})
+
 test('项目切换必须重置树与展开集合', async () => {
   const m = await freshModule()
   setSessionState('ready', ['workspace-read'])

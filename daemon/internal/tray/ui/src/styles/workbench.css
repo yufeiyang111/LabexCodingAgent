@@ -107,16 +107,17 @@
   font-size: 12px;
 }
 
+/* 「加载更多」行：与树行同高同缩进，整行可点，不参与 active 态。 */
 .wb-tree-more {
   width: 100%;
   height: var(--vsc-tree-row-height);
   padding: 0;
   border: 0;
-  border-top: 1px solid var(--vsc-border);
   background: transparent;
   color: var(--vsc-sidebar-fg);
   font: inherit;
   font-size: var(--vsc-tree-font-size);
+  text-align: left;
   cursor: pointer;
 }
 

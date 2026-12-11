@@ -134,22 +134,14 @@ test('标签溢出时有左右滚动按钮，激活标签始终滚到可见', as
   assert.match(tabs, /el\.scrollLeft = right - el\.clientWidth/)
 })
 
-test('文件类型图标按扩展名给形状与颜色，不引入图标字体', async () => {
-  const icons = await read('components/icons/fileIcons.js')
+test('文件类型图标的判据从「不引入图标字体」换成「Seti 同源字体、不是 codicon」', async () => {
+  // 原断言是「按扩展名给形状与颜色，不引入图标字体」，前提是手画 SVG 更划算。
+  // 第三轮换成官方 Seti 字体后，这条契约整体搬到 file-icons.test.mjs（覆盖清单、
+  // 深浅两套色值、@font-face 同源、FileIcon 不再内联 path）。这里只留一句指针，
+  // 免得下一个人以为它被删了。
   const renderer = await read('components/icons/FileIcon.vue')
-
-  assert.match(icons, /export const FILE_SHAPES/)
-  assert.match(icons, /export const fileIconFor/)
-  for (const ext of ['go', 'js', 'mjs', 'ts', 'json', 'md', 'css', 'scss', 'html', 'py', 'java', 'yml']) {
-    assert.match(icons, new RegExp(`\\b${ext}:`), `fileIcons.js 必须给 .${ext} 配色`)
-  }
-  assert.match(renderer, /viewBox="0 0 16 16"/)
-  assert.match(renderer, /stroke="currentColor"/)
-  assert.equal(
-    /@font-face|\.ttf|\.woff|codicon|seti/i.test(stripComments(icons) + stripComments(renderer)),
-    false,
-    '不得引入图标字体或 seti 主题包',
-  )
+  assert.equal(/<path\s+d=/.test(renderer), false, '不得再手画 SVG 路径')
+  assert.match(renderer, /seti-glyph/)
 })
 
 test('深色主题下滚动条是深色的：thumb 走主题变量', async () => {

@@ -1,0 +1,25 @@
+/* Seti 图标字体与 VS Code 文件夹图形。
+
+   字体是 vendored 资产：Vite 把 url() 改写成带哈希的同源资源，
+   CSP 的 default-src 'self' 覆盖 font-src，不需要额外放行。 */
+
+@font-face {
+  font-family: 'seti';
+  src: url('../assets/seti/seti.woff') format('woff');
+  font-weight: normal;
+  font-style: normal;
+}
+
+.seti-glyph {
+  flex: none;
+  font-family: 'seti';
+  font-size: 16px;
+  line-height: 1;
+  /* Seti 的字形基线偏高，下移对齐 22px 行高。 */
+  transform: translateY(1px);
+}
+
+.vsc-folder-icon {
+  flex: none;
+  display: block;
+}

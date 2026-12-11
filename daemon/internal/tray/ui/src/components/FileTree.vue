@@ -2,7 +2,8 @@
 // 文件资源管理器：懒加载 + 分页 + 虚拟滚动 + 键盘导航。
 //
 // 虚拟滚动手写：固定行高 + 可视区行数 + overscan，不引入第三方虚拟列表——
-// 桌面端行数就那么多，一个组件百来行足够。续拉按钮放在滚动区末尾，不参与虚拟化。
+// 桌面端行数就那么多，一个组件百来行足够。「加载更多」也是树里的一行
+// （useWorkspace.visibleRows 按目录插入），所以照常参与虚拟化。
 //
 // 视口高度由 ResizeObserver 动态读取：布局铺满之后写死高度会直接错位。
 //
@@ -46,30 +47,25 @@ const endIndex = computed(() =>
 const windowRows = computed(() => rows.value.slice(startIndex.value, endIndex.value))
 const offsetY = computed(() => startIndex.value * ROW_HEIGHT)
 
-const parentPathOf = (path) => {
-  const cut = String(path || '').lastIndexOf('/')
-  return cut < 0 ? '' : path.slice(0, cut)
-}
-
-// 末行的父目录还有下一页时，在滚动区末尾渲染「加载更多」。
-const morePath = computed(() => {
-  const list = rows.value
-  if (list.length === 0) return ''
-  const parent = parentPathOf(list[list.length - 1].path)
-  const node = uiWorkspace.nodes[parent]
-  return node && node.hasMore ? parent : ''
-})
-
 const onScroll = (event) => {
   scrollTop.value = event.target.scrollTop
+}
+
+// 键盘 Enter 与鼠标点击走同一套：more 行续拉该目录，其余行交给页面层。
+const activateRow = (row) => {
+  if (row.kind === 'more') {
+    loadMore(row.path)
+    return
+  }
+  emit('select', row)
 }
 
 const { focusIndex, focusTo, onKeydown } = useTreeKeyboard({
   getRows: () => rows.value,
   rowHeight: ROW_HEIGHT,
   getViewportEl: () => viewport.value,
-  onToggle: (row) => emit('select', row),
-  onOpen: (row) => emit('select', row),
+  onToggle: activateRow,
+  onOpen: activateRow,
 })
 
 const rowDomId = (index) => `wb-tree-row-${index}`
@@ -175,18 +171,11 @@ defineExpose({ focusTree, revealPath })
             :base-padding="BASE_PADDING"
             :indent="INDENT"
             @select="emit('select', $event)"
+            @more="loadMore"
             @contextmenu="onRowContextMenu"
           />
         </div>
       </div>
-      <button
-        v-if="morePath"
-        type="button"
-        class="wb-tree-more"
-        @click="loadMore(morePath)"
-      >
-        加载更多
-      </button>
     </div>
   </div>
 </template>
