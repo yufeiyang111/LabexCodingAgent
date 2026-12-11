@@ -1,0 +1,309 @@
+/* Side Bar 头部项目按钮与下拉面板（C）。
+
+   与外壳一致：无圆角、1px 边框、无阴影。
+   面板相对于 .vsc-sidebar-header 绝对定位，z-index 30（高于右键菜单 20，低于对话框 50）。 */
+
+.vsc-proj-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--vsc-sidebar-fg);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vsc-proj-btn:hover {
+  border-color: var(--vsc-border);
+  background: var(--vsc-list-hover);
+}
+
+.vsc-proj-btn.is-open {
+  border-color: var(--vsc-accent);
+  background: var(--vsc-list-hover);
+}
+
+.vsc-proj-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.vsc-proj-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vsc-proj-caret {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.vsc-proj-btn.is-open .vsc-proj-caret {
+  transform: rotate(180deg);
+}
+
+/* ===== 下拉面板 ===== */
+
+.vsc-picker {
+  position: absolute;
+  top: var(--vsc-tab-height);
+  left: 8px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 330px;
+  max-height: 420px;
+  border: 1px solid var(--vsc-overlay-border);
+  background: var(--vsc-overlay-bg);
+  color: var(--vsc-editor-fg);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.vsc-picker-search {
+  flex: none;
+  padding: 8px;
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.vsc-picker-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-sidebar-bg);
+  color: var(--vsc-editor-fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.vsc-picker-input:focus {
+  outline: 1px solid var(--vsc-accent);
+  outline-offset: -1px;
+}
+
+.vsc-picker-list {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.vsc-picker-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.vsc-picker-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.vsc-picker-list::-webkit-scrollbar-thumb {
+  background: var(--vsc-list-hover);
+}
+
+.vsc-picker-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 6px;
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.vsc-picker-sec-title {
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.vsc-picker-count {
+  padding: 0 5px;
+  border: 1px solid var(--vsc-border);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.vsc-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vsc-pick-row:hover {
+  background: var(--vsc-list-hover);
+}
+
+.vsc-pick-row.is-current {
+  background: var(--vsc-list-active);
+}
+
+.vsc-pick-row.is-current .vsc-pick-name {
+  font-weight: 600;
+  color: var(--vsc-tab-active-fg);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme='light']) .vsc-pick-row.is-current .vsc-pick-path {
+    color: #c8d6e5;
+  }
+}
+
+html[data-theme='dark'] .vsc-pick-row.is-current .vsc-pick-path {
+  color: #c8d6e5;
+}
+
+.vsc-pick-row.is-focused {
+  outline: 1px solid var(--vsc-accent);
+  outline-offset: -1px;
+}
+
+.vsc-pick-row.is-disabled {
+  cursor: default;
+}
+
+.vsc-pick-row.is-disabled:hover {
+  background: transparent;
+}
+
+.vsc-pick-row.is-disabled .vsc-pick-name {
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.vsc-pick-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.vsc-pick-icon.is-cloud {
+  color: #0969da;
+}
+
+.vsc-pick-icon.is-local {
+  color: #b68437;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme='light']) .vsc-pick-icon.is-cloud {
+    color: #6cb6ff;
+  }
+
+  html:not([data-theme='light']) .vsc-pick-icon.is-local {
+    color: #dcb67a;
+  }
+}
+
+html[data-theme='dark'] .vsc-pick-icon.is-cloud {
+  color: #6cb6ff;
+}
+
+html[data-theme='dark'] .vsc-pick-icon.is-local {
+  color: #dcb67a;
+}
+
+.vsc-pick-row.is-disabled .vsc-pick-icon {
+  color: #5a5a5a;
+}
+
+.vsc-pick-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vsc-pick-path {
+  margin-left: auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vsc-pick-warn {
+  margin-left: auto;
+  color: var(--vsc-warn-fg);
+  font-size: 11px;
+}
+
+.vsc-picker-empty {
+  padding: 16px 12px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 12px;
+  text-align: center;
+}
+
+.vsc-picker-foot {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--vsc-border);
+}
+
+.vsc-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--vsc-editor-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vsc-picker-btn:hover {
+  background: var(--vsc-list-hover);
+}
+
+.vsc-picker-btn-primary {
+  flex: 1;
+  border-color: var(--vsc-accent);
+  background: var(--vsc-accent);
+  color: var(--vsc-accent-fg);
+}
+
+.vsc-picker-btn-primary:hover {
+  border-color: var(--vsc-accent-hover);
+  background: var(--vsc-accent-hover);
+}

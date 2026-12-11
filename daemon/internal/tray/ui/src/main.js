@@ -8,6 +8,7 @@ import './styles/vscode-editor.css'
 import './styles/vscode-motion.css'
 import './styles/vscode-menu.css'
 import './styles/vscode-menubar.css'
+import './styles/vscode-picker.css'
 import './styles/vscode-dialog.css'
 import './styles/vscode-icons.css'
 

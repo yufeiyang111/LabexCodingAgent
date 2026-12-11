@@ -229,61 +229,14 @@
 }
 
 .vsc-sidebar-header {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
   height: var(--vsc-tab-height);
   min-width: 0;
-  padding: 0 12px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--vsc-border);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.vsc-sidebar-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.vsc-sidebar-project {
-  width: 100%;
-  min-width: 0;
-  padding: 2px 4px;
-  border: 1px solid var(--vsc-border);
-  border-radius: 0;
-  background: var(--vsc-sidebar-bg);
-  color: var(--vsc-sidebar-fg);
-  font: inherit;
-  font-size: 12px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-/* Side Bar 头部的「打开」按钮：与文件树同高的一行文字按钮。 */
-.vsc-sidebar-open {
-  flex: none;
-  margin-left: auto;
-  height: 20px;
-  padding: 0 8px;
-  border: 1px solid var(--vsc-border);
-  border-radius: 0;
-  background: transparent;
-  color: var(--vsc-sidebar-fg);
-  font: inherit;
-  font-size: 11px;
-  letter-spacing: 0;
-  text-transform: none;
-  cursor: pointer;
-}
-
-.vsc-sidebar-open:hover {
-  background: var(--vsc-list-hover);
 }
 
 /* 拖拽右边缘调宽：命中区比 1px 边框宽，跨在边框两侧。 */

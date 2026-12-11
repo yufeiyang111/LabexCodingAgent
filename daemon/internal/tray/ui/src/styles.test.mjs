@@ -20,6 +20,7 @@ const CSS_FILES = [
   'styles/vscode-motion.css',
   'styles/vscode-menu.css',
   'styles/vscode-menubar.css',
+  'styles/vscode-picker.css',
   'styles/vscode-dialog.css',
   'styles/vscode-icons.css',
 ]
@@ -45,6 +46,19 @@ const COLOR_VARS = [
   '--vsc-list-hover',
   '--vsc-list-active',
   '--vsc-list-inactive',
+  '--vsc-overlay-bg',
+  '--vsc-overlay-border',
+  '--vsc-overlay-backdrop',
+  '--vsc-accent',
+  '--vsc-accent-hover',
+  '--vsc-accent-fg',
+  '--vsc-warn-fg',
+  '--vsc-warn-bg',
+  '--vsc-warn-border',
+  '--vsc-ok-fg',
+  '--vsc-ok-bg',
+  '--vsc-ok-border',
+  '--vsc-row-current-bg',
 ]
 
 // 关键尺寸（来源见设计 §3 的 VS Code 常量表）。
