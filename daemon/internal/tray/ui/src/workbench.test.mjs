@@ -19,18 +19,24 @@ const WORKBENCH_FILES = [
   'components/EditorTabs.vue',
   'components/MonacoHost.vue',
   'components/EditorStatusBar.vue',
+  'components/icons/icons.js',
+  'components/icons/AppIcon.vue',
   'composables/useWorkspace.js',
   'composables/useEditor.js',
   'composables/monacoSetup.js',
   'composables/languages.js',
+  'composables/useSidebarWidth.js',
+  'composables/statusSlot.js',
   'styles/workbench.css',
+  'styles/vscode-tokens.css',
+  'styles/vscode-layout.css',
 ]
 
 test('侧边栏在看板与设置之间加入工作台，hash 路由接受 #workbench', async () => {
   const app = await read('App.vue')
-  const order = [...app.matchAll(/\{\s*id:\s*'([a-z]+)',\s*label:\s*'([^']+)'\s*\}/g)].map(
-    (m) => m[1],
-  )
+  const order = [
+    ...app.matchAll(/\{\s*id:\s*'([a-z]+)',\s*label:\s*'([^']+)'(?:,\s*icon:\s*'([a-zA-Z]+)')?\s*\}/g),
+  ].map((m) => m[1])
   assert.deepEqual(order, ['dashboard', 'workbench', 'settings'])
   assert.match(app, /import WorkbenchView from '\.\/views\/WorkbenchView\.vue'/)
   assert.match(app, /current === 'workbench'/)
@@ -139,7 +145,7 @@ test('文件树虚拟滚动手写，不引入第三方虚拟列表', async () =>
 
 test('工作台样式文件存在并由入口引入', async () => {
   const css = await read('styles/workbench.css')
-  for (const cls of ['.wb-tree-row', '.wb-tab', '.wb-status', '.wb-editor', '.wb-body']) {
+  for (const cls of ['.wb-tree-row', '.wb-tab', '.wb-status', '.wb-editor', '.wb-main']) {
     assert.ok(css.includes(cls), `workbench.css 必须定义 ${cls}`)
   }
   const main = await read('main.js')
@@ -152,4 +158,77 @@ test('工作台新增文件均不超过 400 行', async () => {
     const lines = text.split('\n').length
     assert.ok(lines <= 400, `${rel} 行数 ${lines} 超过 400`)
   }
+})
+
+// ===== VS Code 视觉重构 =====
+
+test('Activity Bar 用三个内联 SVG 图标，不引入图标字体', async () => {
+  const app = await read('App.vue')
+  const icons = await read('components/icons/icons.js')
+  const renderer = await read('components/icons/AppIcon.vue')
+
+  for (const name of ['dashboard', 'workbench', 'settings', 'folder', 'folderOpen', 'file']) {
+    assert.match(icons, new RegExp(`\\b${name}:`), `icons.js 必须导出 ${name}`)
+  }
+  const pageIcons = [...app.matchAll(/icon:\s*'([a-zA-Z]+)'/g)].map((m) => m[1])
+  assert.deepEqual(pageIcons, ['dashboard', 'workbench', 'settings'])
+  assert.match(app, /AppIcon/)
+  assert.match(app, /vsc-activity-item/)
+  assert.match(app, /is-active/)
+
+  assert.match(renderer, /viewBox="0 0 16 16"/, '图标必须是 16x16')
+  assert.match(renderer, /stroke="currentColor"/, '图标颜色必须跟随文字颜色')
+  assert.equal(
+    /@font-face|\.ttf|\.woff|codicon/i.test(renderer + icons + app),
+    false,
+    '不得引入图标字体',
+  )
+})
+
+test('Side Bar 宽度可拖拽并持久化到 localStorage', async () => {
+  const view = await read('views/WorkbenchView.vue')
+  const width = await read('composables/useSidebarWidth.js')
+  assert.match(width, /labex-workbench-sidebar-width/)
+  assert.match(width, /\b170\b/)
+  assert.match(width, /\b600\b/)
+  assert.match(width, /\b300\b/)
+  assert.match(view, /useSidebarWidth/)
+  assert.match(view, /mousedown/)
+  assert.match(view, /mousemove/)
+  assert.match(view, /mouseup/)
+})
+
+test('文件树行高 22，视口高度由 ResizeObserver 动态读取', async () => {
+  const tree = await read('components/FileTree.vue')
+  assert.match(tree, /ROW_HEIGHT\s*=\s*22\b/)
+  assert.equal(/VIEWPORT_HEIGHT/.test(tree), false, '写死的视口高度必须删除')
+  assert.match(tree, /ResizeObserver/)
+  assert.match(tree, /clientHeight/)
+})
+
+test('Monaco 主题与外壳一致：defineTheme labex-dark / labex-light', async () => {
+  const setup = await read('composables/monacoSetup.js')
+  const host = await read('components/MonacoHost.vue')
+  assert.match(setup, /export const THEME_DARK = 'labex-dark'/)
+  assert.match(setup, /export const THEME_LIGHT = 'labex-light'/)
+  assert.match(setup, /monaco\.editor\.defineTheme\(THEME_DARK/)
+  assert.match(setup, /monaco\.editor\.defineTheme\(THEME_LIGHT/)
+  assert.match(setup, /'editor\.background'/)
+  assert.match(host, /THEME_DARK/)
+  assert.match(host, /THEME_LIGHT/)
+  assert.equal(/theme:\s*'vs(-dark)?'/.test(host), false, 'MonacoHost 不得再直接用内置主题')
+  assert.match(host, /fontFamily/)
+  assert.match(host, /Consolas/)
+  assert.match(host, /fontSize:\s*14/)
+})
+
+test('编辑器状态栏通过 Teleport 进入通栏状态栏', async () => {
+  const view = await read('views/WorkbenchView.vue')
+  const app = await read('App.vue')
+  const slot = await read('composables/statusSlot.js')
+  assert.match(view, /<Teleport/)
+  assert.match(view, /statusSlotEl/)
+  assert.match(slot, /statusSlotEl/)
+  assert.match(app, /vsc-statusbar/)
+  assert.match(app, /vsc-statusbar-slot/)
 })
