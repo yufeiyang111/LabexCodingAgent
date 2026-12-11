@@ -6,7 +6,7 @@ This file provides guidance to coding agents (OpenCode / Codex / Claude Code) wo
 
 ## Project at a glance
 
-Spring Boot 3 后端 + Vue 3 前端，提供 Agent 工作区、项目文件操作、终端、MCP 服务配置、流式对话、以及改动 diff 的 apply / reject / undo 流程；`daemon/` 是配套的桌面同步常驻进程（Go 1.24 独立 module）。鉴权靠 JWT，subject 是用户数字 ID（前端代码仍以 `studentId` 命名沿用历史逻辑）。
+Spring Boot 3 后端 + Vue 3 前端，提供 Agent 工作区、项目文件操作、终端、MCP 服务配置、流式对话、以及改动 diff 的 apply / reject / undo 流程；`daemon/` 是配套的桌面同步常驻进程（Go 1.25 独立 module）。鉴权靠 JWT，subject 是用户数字 ID（前端代码仍以 `studentId` 命名沿用历史逻辑）。
 
 三个独立构建单元：`backend/`（Maven）、`frontend/`（Vite）、`daemon/`（Go，不参与 Maven/npm 构建）；`shared/` 存放跨语言契约向量 JSON，被三端测试共同读取。
 
@@ -204,7 +204,7 @@ node --test src/composables/sync/syncVerdictVectors.test.mjs   # 跑单个测试
 
 前端测试大多是**读源码做正则断言**（`readFile` + `assert.match`），不挂载组件：改 `.vue` 的结构、props、import 语句会打破对应的 `.test.mjs`。`npm run build` 会检查 chunk 预算（`CloudWorkspace-` / `index-` / `TerminalPanel-` 各自恰好一个 chunk 且不超预算），改懒加载会同时踩"恰好一个"和体积上限两条。
 
-### Desktop daemon（Go 1.24，`daemon/`）
+### Desktop daemon（Go 1.25，`daemon/`）
 
 ```bash
 cd daemon
