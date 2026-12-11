@@ -16,6 +16,9 @@ const CSS_FILES = [
   'styles/vscode-tokens.css',
   'styles/vscode-layout.css',
   'styles/workbench.css',
+  'styles/vscode-editor.css',
+  'styles/vscode-motion.css',
+  'styles/vscode-menu.css',
 ]
 
 // 两套主题都必须定义的配色变量（Dark Modern / Light Modern）。
@@ -65,7 +68,7 @@ const valueOf = (block, name) => {
   return match ? match[1].trim() : ''
 }
 
-test('三份样式文件存在且都由入口引入', async () => {
+test('样式文件存在且都由入口引入', async () => {
   const main = await read('main.js')
   for (const rel of CSS_FILES) {
     const css = await read(rel)
@@ -177,7 +180,7 @@ test('Activity Bar / Side Bar / Status Bar 的骨架在 layout 文件里', async
   assert.match(app, /overflow:\s*hidden/)
 })
 
-test('三份样式文件都不超过 400 行', async () => {
+test('样式文件都不超过 400 行', async () => {
   for (const rel of CSS_FILES) {
     const text = await read(rel)
     const lines = text.split('\n').length

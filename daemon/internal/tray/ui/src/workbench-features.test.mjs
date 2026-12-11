@@ -203,3 +203,30 @@ test('快速打开只在已加载节点里匹配，不新增后端接口', async
   assert.match(view, /QuickOpenPanel/)
   assert.match(view, /useQuickOpen/)
 })
+
+test('看板与设置页不再有圆角和阴影，标题改成设置分组样式', async () => {
+  const layout = await read('styles/vscode-layout.css')
+  const cards = /\.vsc-page \.card,\s*\.vsc-page \.stat-card,[\s\S]*?\n\}/.exec(layout)
+  assert.ok(cards, '必须定义 .vsc-page 下的卡片扁平化规则')
+  assert.match(cards[0], /border:\s*1px solid var\(--vsc-border\)/)
+  assert.match(cards[0], /border-radius:\s*0/)
+  assert.match(cards[0], /background:\s*var\(--vsc-editor-bg\)/)
+
+  const page = /\.vsc-page\s*\{([^}]*)\}/.exec(layout)
+  assert.ok(page, '必须定义 .vsc-page')
+  assert.match(page[1], /background:\s*var\(--vsc-editor-bg\)/)
+  assert.equal(/--theme-bg/.test(page[1]), false, '页面底色不得再是 --theme-bg')
+
+  const head = /\.vsc-page \.card-head\s*\{([^}]*)\}/.exec(layout)
+  assert.ok(head, '必须定义 .vsc-page .card-head')
+  assert.match(head[1], /border-bottom:\s*1px solid var\(--vsc-border\)/)
+
+  const title = /\.vsc-page \.card-title\s*\{([^}]*)\}/.exec(layout)
+  assert.ok(title, '必须定义 .vsc-page .card-title')
+  assert.match(title[1], /font-size:\s*13px/)
+  assert.match(title[1], /color:\s*var\(--vsc-sidebar-fg\)/)
+
+  // theme.css 的 --theme-* 变量体系必须保留。
+  const main = await read('main.js')
+  assert.match(main, /styles\/theme\.css/)
+})

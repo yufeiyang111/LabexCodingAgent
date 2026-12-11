@@ -73,7 +73,8 @@
   overflow: hidden;
 }
 
-/* 看板与设置页：没有 Side Bar，内容直接铺在页面区里滚动。 */
+/* 看板与设置页：没有 Side Bar，内容直接铺在页面区里滚动。
+   底色跟编辑器一致，不用 --theme-bg 那个偏蓝的底色。 */
 .vsc-page {
   flex: 1;
   display: flex;
@@ -82,12 +83,132 @@
   min-width: 0;
   overflow-y: auto;
   padding: 22px 26px 48px;
-  background: var(--theme-bg);
+  background: var(--vsc-editor-bg);
+  color: var(--vsc-editor-fg);
 }
 
 .vsc-page .container {
   width: auto;
   margin: 0;
+}
+
+/* ===== 看板与设置页的扁平化 ===== */
+
+/* 卡片类：1px --vsc-border 边框，去圆角，背景跟编辑器一致。
+   theme.css 里的 --theme-* 变量不删（别处还在用），这里只是让这两页消费 --vsc-*。
+   阴影不用清：theme.css 的 --theme-shadow 只是定义了变量，没有任何卡片消费它。 */
+.vsc-page .card,
+.vsc-page .stat-card,
+.vsc-page .meta-item,
+.vsc-page .list-row,
+.vsc-page .alert,
+.vsc-page .feedback,
+.vsc-page .pairing-guide,
+.vsc-page .pairing-command,
+.vsc-page .confirm-panel {
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-editor-bg);
+}
+
+.vsc-page .meta-item,
+.vsc-page .list-row,
+.vsc-page .alert,
+.vsc-page .feedback,
+.vsc-page .pairing-guide,
+.vsc-page .pairing-command,
+.vsc-page .confirm-panel {
+  color: var(--vsc-editor-fg);
+}
+
+/* 区块标题：VS Code 设置分组样式——13px、侧栏前景色、下方 1px 分隔。 */
+.vsc-page .card-head {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.vsc-page .card-title {
+  color: var(--vsc-sidebar-fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vsc-page .section-subtitle {
+  color: var(--vsc-sidebar-fg);
+  font-size: 13px;
+}
+
+/* 扁平按钮：1px 边框、无圆角、hover 变列表 hover 色。 */
+.vsc-page .btn {
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--vsc-editor-fg);
+}
+
+.vsc-page .btn:hover {
+  border-color: var(--vsc-border);
+  background: var(--vsc-list-hover);
+  color: var(--vsc-editor-fg);
+}
+
+.vsc-page .btn.is-primary {
+  border-color: var(--vsc-tab-active-border-top);
+  background: transparent;
+  color: var(--vsc-tab-active-border-top);
+}
+
+.vsc-page .btn.is-primary:hover {
+  background: var(--vsc-list-hover);
+  color: var(--vsc-tab-active-border-top);
+}
+
+.vsc-page .btn.is-danger {
+  border-color: var(--theme-danger);
+  background: transparent;
+  color: var(--theme-danger);
+}
+
+.vsc-page .btn.is-danger:hover {
+  background: var(--vsc-list-hover);
+  color: var(--theme-danger);
+}
+
+.vsc-page .field-input {
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-editor-bg);
+  color: var(--vsc-editor-fg);
+}
+
+.vsc-page .field-input:focus {
+  outline: 1px solid var(--vsc-tab-active-border-top);
+  outline-offset: -1px;
+}
+
+.vsc-page .tag-pill {
+  border-color: var(--vsc-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.vsc-page .storage-table th,
+.vsc-page .storage-table td {
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.vsc-page .empty-note,
+.vsc-page .field-hint,
+.vsc-page .meta-label,
+.vsc-page .stat-label {
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.vsc-page .meta-value,
+.vsc-page .stat-value,
+.vsc-page .field-label {
+  color: var(--vsc-editor-fg);
 }
 
 /* ===== Side Bar ===== */
