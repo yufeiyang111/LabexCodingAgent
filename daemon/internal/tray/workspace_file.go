@@ -6,6 +6,7 @@ package tray
 
 import (
 	"bytes"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -99,7 +100,13 @@ func serveWorkspaceFile(w http.ResponseWriter, r *http.Request, hub *StateHub, o
 	}, false, false)
 }
 
-// serveWorkspaceFileWrite 处理 POST /api/workspace/file：直接覆盖磁盘。
+// serveWorkspaceFileWrite 处理 POST /api/workspace/file：保存直接覆盖磁盘。
+//
+// Create=true 是「新建」语义：目标已存在返回 409 file_exists，绝不静默覆盖。
+// 取舍：这里先 os.Lstat 再走 Applier.Write，而不是用 O_CREATE|O_EXCL 自己写盘。
+// 两者之间存在竞态窗口（检查后、写入前被别处创建），但本项目是单用户本机工具，
+// 工作台是唯一的并发写入方，代价换来的是保存与新建共用同一条原子写路径
+// （临时文件 → fsync → rename），不会出现「新建成功但写到一半」的半个文件。
 func serveWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, hub *StateHub, opts UIServerOptions) {
 	var req WorkspaceWriteRequest
 	if !requireAuthorizedJSONActionAs(w, r, opts.Sessions, CapabilityWorkspaceWrite, &req, func() {
@@ -120,6 +127,22 @@ func serveWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, hub *StateH
 	if safeErr != nil {
 		writeWorkspaceError(w, mapWorkspacePathError(safeErr))
 		return
+	}
+
+	if req.Create {
+		existing, resolveErr := applier.ResolveTarget(root, cleanRel)
+		if resolveErr != nil {
+			writeWorkspaceError(w, workspacePathActionError(resolveErr))
+			return
+		}
+		if _, statErr := os.Lstat(existing); statErr == nil {
+			writeAPIError(w, http.StatusConflict, "file_exists", "同名文件已存在")
+			return
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			log.Printf("[workspace] 新建前读取目标失败：%v", statErr)
+			writeAPIError(w, http.StatusInternalServerError, "write_failed", "读取目标路径失败")
+			return
+		}
 	}
 
 	writer := &applier.Applier{Root: root, MaxFileBytes: workspaceMaxFileBytes}

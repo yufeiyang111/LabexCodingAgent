@@ -46,10 +46,38 @@ type WorkspaceFile struct {
 }
 
 // WorkspaceWriteRequest 是保存请求体。
+//
+// Create=true 表示「新建」而不是「保存」：目标已存在时返回 409 file_exists，
+// 不静默覆盖。保存路径（Create=false）保持原有的直接覆盖语义。
 type WorkspaceWriteRequest struct {
 	ProjectID int    `json:"projectId"`
 	Path      string `json:"path"`
 	Content   string `json:"content"`
+	Create    bool   `json:"create"`
+}
+
+// WorkspaceMkdirRequest 是新建文件夹请求体。
+type WorkspaceMkdirRequest struct {
+	ProjectID int    `json:"projectId"`
+	Path      string `json:"path"`
+}
+
+// WorkspaceRenameRequest 是重命名请求体；两端都必须是绑定根内的相对路径。
+type WorkspaceRenameRequest struct {
+	ProjectID int    `json:"projectId"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+}
+
+// WorkspaceDeleteRequest 是删除请求体。
+type WorkspaceDeleteRequest struct {
+	ProjectID int    `json:"projectId"`
+	Path      string `json:"path"`
+}
+
+// WorkspacePathResult 是 mkdir / rename / delete 的成功响应：只回规范化后的相对路径。
+type WorkspacePathResult struct {
+	Path string `json:"path"`
 }
 
 // workspaceRoot 从状态快照的绑定列表里取 projectId 对应的本地目录。
@@ -96,7 +124,7 @@ func parseWorkspaceProjectID(raw string) (int, *ActionError) {
 	return projectID, nil
 }
 
-// routeWorkspace 分发 /api/workspace/tree 与 /api/workspace/file。
+// routeWorkspace 分发 /api/workspace/ 下的全部接口。
 //
 // 写接口仍然要求请求带精确的本机 Origin：hasOrigin 由 ui_server 的统一校验给出，
 // 这里不另开一条鉴权路径。
@@ -115,6 +143,14 @@ func routeWorkspace(w http.ResponseWriter, r *http.Request, hub *StateHub, opts 
 			return
 		}
 		serveWorkspaceFileWrite(w, r, hub, opts)
+	case r.URL.Path == "/api/workspace/mkdir",
+		r.URL.Path == "/api/workspace/rename",
+		r.URL.Path == "/api/workspace/delete":
+		if !hasOrigin {
+			writeAPIError(w, http.StatusForbidden, "forbidden_origin", "状态变更请求必须携带精确的本机 Origin")
+			return
+		}
+		routeWorkspaceManage(w, r, hub, opts)
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	}

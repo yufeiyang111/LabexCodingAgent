@@ -248,7 +248,8 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 				return
 			}
 			serveStorageClean(w, r, opts)
-		case "/api/workspace/tree", "/api/workspace/file":
+		case "/api/workspace/tree", "/api/workspace/file",
+			"/api/workspace/mkdir", "/api/workspace/rename", "/api/workspace/delete":
 			routeWorkspace(w, r, hub, opts, hasOrigin)
 		default:
 			if strings.HasPrefix(rawPath, "/api") || strings.HasPrefix(cleanPath, "/api") {
