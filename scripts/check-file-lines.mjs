@@ -44,9 +44,15 @@ const DEFAULT_TARGETS = [
   'daemon/internal/linuxui'
 ]
 const SOURCE_EXTENSIONS = ['.js', '.mjs', '.vue', '.ts', '.go', '.java']
-// dist 是 Vite 构建产物（由 //go:embed all:ui/dist 打进二进制），不是源码：
-// 压缩后的 worker 与主包按行数衡量没有意义，纳入检查只会让门禁随机红。
-const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'dist'])
+// 跳过依赖与版本库元数据：这些不是本仓库维护的源码。
+const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git'])
+// 构建产物按精确路径跳过，而不是「任何叫 dist 的目录」。
+//
+// dist 里的全部内容来自 node_modules 的第三方代码（Monaco 的 ts.worker 单个 6.7 万行、
+// html.worker 490 行），按行数衡量没有意义，也不是我们维护的东西。
+// 用精确路径是为了避免将来有人在受检目录里建一个同名源码目录被静默放过——
+// 「任何 dist 都跳过」那种规则会让门禁在那种情况下永远通过。
+const SKIPPED_PATHS = new Set(['daemon/internal/tray/ui/dist'])
 
 async function collectFiles(directory) {
   const absolute = path.resolve(repoRoot, directory)
@@ -61,6 +67,7 @@ async function collectFiles(directory) {
     const full = path.join(absolute, entry.name)
     if (entry.isDirectory()) {
       if (SKIPPED_DIRECTORIES.has(entry.name)) continue
+      if (SKIPPED_PATHS.has(path.relative(repoRoot, full).split(path.sep).join('/'))) continue
       files.push(...await collectFiles(full))
       continue
     }
