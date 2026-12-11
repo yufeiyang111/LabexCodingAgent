@@ -57,7 +57,7 @@ import { useWorkspaceSelection } from '../composables/useWorkspaceSelection.js'
 import { workbenchHost } from '../composables/workbenchBridge.js'
 
 // 工作区选择（候选列表、切换、关闭、恢复上次打开）在 useWorkspaceSelection.js。
-const { workspaceOptions, projectId, chooseProject, selectWorkspace, closeWorkspace, restoreWorkspace } =
+const { workspaceOptions, projectId, selectWorkspace, closeWorkspace, restoreWorkspace } =
   useWorkspaceSelection()
 const readReason = computed(() => sessionUnavailableReason('workspace-read'))
 const rootError = computed(() => {
@@ -248,8 +248,6 @@ const onInput = (value) => {
 
 const onCursor = (line, column) => setCursor(line, column)
 
-const onProjectChange = (id) => chooseProject(id)
-
 // ===== 与外壳的接线（菜单栏、打开文件夹对话框）=====
 
 const statusBarRef = ref(null)
@@ -299,7 +297,6 @@ onBeforeUnmount(() => {
       <WorkbenchSidebarHeader
         :options="workspaceOptions"
         :project-id="projectId"
-        @change="onProjectChange"
         @open="openFolderDialog"
       />
       <FileTree ref="treeRef" :active-path="activePath" @select="onSelect" @contextmenu="onRowContextMenu" />
