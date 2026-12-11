@@ -1,16 +1,24 @@
 <script setup>
-// Monaco 挂载与语言切换。
+// Monaco 挂载、语言切换与 model 生命周期。
 //
-// 编辑器实例只创建一次，标签切换靠 modelValue / language 驱动，不重建实例：
-// 重建会丢撤销栈与滚动位置。实例与 worker 都来自本地的 monacoSetup.js，
-// 不在这里再配一次环境或加载器。
+// 编辑器实例只创建一次；标签切换靠 tabId 驱动 editor.setModel——不重建实例，
+// 也不用 editor.setValue 切标签：setValue 会清空该 model 的撤销栈，
+// 「改 A → 切 B → 切回 A」之后 Ctrl+Z 就撤不回去了。
+//
+// 实例与 worker 都来自本地的 monacoSetup.js，不在这里再配一次环境或加载器。
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { monaco, THEME_DARK, THEME_LIGHT } from '../composables/monacoSetup.js'
+import { useMonacoModels } from '../composables/useMonacoModels.js'
 
 const props = defineProps({
+  // 标签的稳定身份（useEditor.js 的 tab.uid），不是路径：重命名后 model 要留着。
+  tabId: { type: String, default: '' },
   modelValue: { type: String, default: '' },
   language: { type: String, default: 'plaintext' },
   readOnly: { type: Boolean, default: false },
+  openTabIds: { type: Array, default: () => [] },
+  tabSize: { type: Number, default: 2 },
+  insertSpaces: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['update:modelValue', 'cursor', 'save', 'blur'])
@@ -19,6 +27,18 @@ const host = ref(null)
 let editor = null
 let applyingExternal = false
 let themeObserver = null
+let currentTabId = ''
+
+const {
+  models,
+  modelFor,
+  syncContent,
+  syncLanguage,
+  saveViewState,
+  restoreViewState,
+  disposeExcept,
+  disposeAll,
+} = useMonacoModels()
 
 // 主题跟随页面的 data-theme / 系统偏好：侧边栏切换主题写的是 <html data-theme>，
 // 这里只读它，不另开一条主题通道。主题名来自 monacoSetup.js 的 defineTheme，
@@ -44,9 +64,9 @@ const onKeydown = (event) => {
 }
 
 onMounted(() => {
+  currentTabId = props.tabId
   editor = monaco.editor.create(host.value, {
-    value: props.modelValue,
-    language: props.language,
+    model: modelFor(props.tabId, props.modelValue, props.language),
     readOnly: props.readOnly,
     theme: currentTheme(),
     automaticLayout: true,
@@ -56,7 +76,8 @@ onMounted(() => {
     fontSize: 14,
     // Monaco 的 lineHeight 单位是像素：14px 字号配 1.5 倍行高。
     lineHeight: 21,
-    tabSize: 2,
+    tabSize: props.tabSize,
+    insertSpaces: props.insertSpaces,
   })
 
   editor.onDidChangeModelContent(() => {
@@ -77,18 +98,31 @@ onMounted(() => {
   })
 })
 
+// 切标签：存好上一个标签的 view state，换 model，再把新标签的 view state 还原。
+// 撤销栈在 model 上，光标与滚动位置在 view state 里，两边都要跟着标签走。
+watch(
+  () => props.tabId,
+  (tabId) => {
+    if (!editor || tabId === currentTabId) return
+    saveViewState(currentTabId, editor)
+    currentTabId = tabId
+    editor.setModel(modelFor(tabId, props.modelValue, props.language))
+    restoreViewState(tabId, editor)
+    // 新标签没有 view state 时 setModel 不一定触发 onDidChangeCursorPosition，
+    // 状态栏的光标行列会停在上一个标签上，这里显式同步一次。
+    const position = editor.getPosition()
+    if (position) emit('cursor', position.lineNumber, position.column)
+  },
+)
+
+// 外部内容变化（轮询刷新）：只在内容真的变了时替换。
 watch(
   () => props.modelValue,
   (value) => {
-    if (!editor || editor.getValue() === value) return
-    // 外部替换内容（切标签、轮询刷新）时保留光标与滚动位置。
+    if (!editor) return
     applyingExternal = true
     try {
-      const position = editor.getPosition()
-      const scrollTop = editor.getScrollTop()
-      editor.setValue(value)
-      if (position) editor.setPosition(position)
-      editor.setScrollTop(scrollTop)
+      syncContent(props.tabId, value)
     } finally {
       applyingExternal = false
     }
@@ -98,8 +132,7 @@ watch(
 watch(
   () => props.language,
   (language) => {
-    const model = editor ? editor.getModel() : null
-    if (model) monaco.editor.setModelLanguage(model, language)
+    syncLanguage(props.tabId, language)
   },
 )
 
@@ -110,15 +143,57 @@ watch(
   },
 )
 
+watch(
+  () => [props.tabSize, props.insertSpaces],
+  ([tabSize, insertSpaces]) => {
+    if (editor) editor.updateOptions({ tabSize, insertSpaces })
+  },
+)
+
+// 关掉的标签必须 dispose model，否则泄漏。
+watch(
+  () => props.openTabIds.join('\u0000'),
+  () => {
+    if (!editor) return
+    const open = new Set(props.openTabIds)
+    const attached = editor.getModel()
+    // 正挂在编辑器上的 model 即将被释放时先摘下来，避免继续操作已释放的 model。
+    for (const tabId of [...models.keys()]) {
+      if (!open.has(tabId) && models.get(tabId) === attached) {
+        editor.setModel(null)
+        break
+      }
+    }
+    disposeExcept(props.openTabIds)
+  },
+)
+
+// revealLine 供状态栏「跳转到行」用。
+const revealLine = (line) => {
+  if (!editor) return
+  const model = editor.getModel()
+  if (!model) return
+  const target = Math.min(Math.max(1, Math.floor(Number(line) || 1)), model.getLineCount())
+  editor.setPosition({ lineNumber: target, column: 1 })
+  editor.revealLineInCenter(target)
+  editor.focus()
+}
+
+const focusEditor = () => {
+  if (editor) editor.focus()
+}
+
+defineExpose({ revealLine, focusEditor })
+
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   if (themeObserver) themeObserver.disconnect()
   themeObserver = null
   if (editor) {
-    const model = editor.getModel()
+    editor.setModel(null)
     editor.dispose()
-    if (model) model.dispose()
   }
+  disposeAll()
   editor = null
 })
 </script>

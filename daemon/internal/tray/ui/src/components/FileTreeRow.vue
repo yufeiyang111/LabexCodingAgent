@@ -1,0 +1,58 @@
+<script setup>
+// 文件树单行：twisty / 类型图标 / 名称 / 大小或加载指示器 / 焦点态。
+//
+// 从 FileTree.vue 拆出来：单行渲染的类名与属性一多，FileTree 就要超 400 行。
+// 行本身不加 tabindex：焦点模型是「容器 tabindex=0 + aria-activedescendant」。
+import AppIcon from './icons/AppIcon.vue'
+import FileIcon from './icons/FileIcon.vue'
+import SpinnerIcon from './icons/SpinnerIcon.vue'
+import { formatBytes } from '../composables/labels.js'
+
+const props = defineProps({
+  row: { type: Object, required: true },
+  rowIndex: { type: Number, required: true },
+  domId: { type: String, required: true },
+  active: { type: Boolean, default: false },
+  focused: { type: Boolean, default: false },
+  blurred: { type: Boolean, default: false },
+  fresh: { type: Boolean, default: false },
+  rowHeight: { type: Number, required: true },
+  basePadding: { type: Number, required: true },
+  indent: { type: Number, required: true },
+})
+
+const emit = defineEmits(['select', 'contextmenu'])
+</script>
+
+<template>
+  <div
+    :id="props.domId"
+    class="wb-tree-row"
+    :class="{
+      'is-active': props.active,
+      'is-focused': props.focused,
+      'is-blurred': props.blurred,
+      'is-expanded': props.row.isDir && props.row.expanded,
+      'is-fresh': props.fresh,
+    }"
+    role="treeitem"
+    :aria-selected="props.focused ? 'true' : 'false'"
+    :aria-expanded="props.row.isDir ? (props.row.expanded ? 'true' : 'false') : undefined"
+    :data-row-index="props.rowIndex"
+    :style="{
+      height: `${props.rowHeight}px`,
+      paddingLeft: `${props.basePadding + props.row.depth * props.indent}px`,
+    }"
+    :title="props.row.path"
+    @click="emit('select', props.row)"
+    @contextmenu="emit('contextmenu', $event, props.row)"
+  >
+    <span class="wb-tree-twisty" aria-hidden="true">{{ props.row.isDir ? '▸' : '' }}</span>
+    <AppIcon v-if="props.row.isDir" :name="props.row.expanded ? 'folderOpen' : 'folder'" />
+    <FileIcon v-else :path="props.row.path" />
+    <span class="wb-tree-name">{{ props.row.name }}</span>
+    <!-- 该目录的子项正在拉取：行右侧转圈，位置与大小列一致。 -->
+    <SpinnerIcon v-if="props.row.loading" />
+    <span v-else-if="!props.row.isDir" class="wb-tree-size mono">{{ formatBytes(props.row.size) }}</span>
+  </div>
+</template>

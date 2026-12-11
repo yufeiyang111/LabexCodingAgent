@@ -52,13 +52,12 @@
   color: var(--vsc-activitybar-fg);
 }
 
-/* 激活指示条：左侧 2px。 */
+/* 激活指示条：左侧 2px。高度由 vscode-motion.css 给（0 → 100% 过渡）。 */
 .vsc-activity-item.is-active::before {
   content: '';
   position: absolute;
   left: 0;
   top: 0;
-  bottom: 0;
   width: 2px;
   background: var(--vsc-activitybar-active-border);
 }

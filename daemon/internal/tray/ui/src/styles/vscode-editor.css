@@ -1,0 +1,96 @@
+/* 编辑器区容器、面包屑与空态。
+
+   高度全部由 flex 撑满，不写死像素；无圆角、无阴影。
+   编辑器状态项与滚动条在 workbench.css，标签条也在那里。 */
+
+/* ===== 编辑器区容器 ===== */
+
+.wb-editor-area {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 打开文件期间盖在编辑器区上，不留空白让人以为卡死。 */
+.wb-editor-loading {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--vsc-editor-bg);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 13px;
+}
+
+/* ===== 面包屑 ===== */
+
+.wb-breadcrumbs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  background: var(--vsc-editor-bg);
+  border-bottom: 1px solid var(--vsc-border);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.wb-breadcrumb {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--vsc-tab-inactive-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-breadcrumb:hover {
+  background: var(--vsc-list-hover);
+  color: var(--vsc-editor-fg);
+}
+
+.wb-breadcrumb.is-last {
+  color: var(--vsc-editor-fg);
+}
+
+.wb-breadcrumb-sep {
+  flex: none;
+  padding: 0 2px;
+  color: var(--vsc-tab-inactive-fg);
+}
+
+/* ===== 空态 ===== */
+
+.wb-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 0 24px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 13px;
+  text-align: center;
+}
+
+.wb-empty-title {
+  color: var(--vsc-editor-fg);
+  font-size: 14px;
+}
+
+.wb-empty-hint {
+  font-size: 12px;
+}

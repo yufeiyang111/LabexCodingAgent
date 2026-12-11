@@ -1,0 +1,103 @@
+/* 动效：全部写进 CSS，不用 JS 驱动。
+ *
+   幅度小、时长短、只做位移与透明度：VS Code 自己的过渡基本在 80~150ms。
+   不弹跳、不缩放、不超过 200ms，否则会显得廉价。
+   每一条都必须在 prefers-reduced-motion 下归零。 */
+
+/* 树行 hover 背景 */
+.wb-tree-row {
+  transition: background-color 100ms ease;
+}
+
+/* 树行 active 切换 */
+.wb-tree-row.is-active {
+  transition: background-color 100ms ease;
+}
+
+/* 文件夹 chevron：收起 0°，展开 90°。 */
+.wb-tree-twisty {
+  transform: rotate(0deg);
+  transition: transform 120ms ease;
+}
+
+.wb-tree-row.is-expanded .wb-tree-twisty {
+  transform: rotate(90deg);
+}
+
+/* 子项展开只做淡入，不做高度动画：虚拟滚动下高度动画会抖。
+   is-fresh 只由 FileTree 在「刚展开某个目录」时加，过一会儿就摘掉，
+   所以滚动时新进入视口的行不会反复淡入。 */
+@keyframes wb-row-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.wb-tree-row.is-fresh {
+  animation: wb-row-fade-in 120ms ease both;
+}
+
+/* 标签 hover / 激活 */
+.wb-tab {
+  transition:
+    background-color 100ms ease,
+    color 100ms ease;
+}
+
+/* Activity Bar 图标颜色；激活指示条高度 0 → 100%。 */
+.vsc-activity-item {
+  transition: color 120ms ease;
+}
+
+.vsc-activity-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2px;
+  height: 0;
+  background: var(--vsc-activitybar-active-border);
+  transition: height 120ms ease;
+}
+
+.vsc-activity-item.is-active::before {
+  height: 100%;
+}
+
+/* 状态栏项 hover */
+.vsc-status-item {
+  transition: background-color 80ms ease;
+}
+
+/* 加载指示器：纯 CSS 旋转，不引 SVG 动画库。形状在 icons/SpinnerIcon.vue。 */
+@keyframes wb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wb-spinner {
+  flex: none;
+  color: var(--vsc-tab-inactive-fg);
+  animation: wb-spin 800ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-tree-row,
+  .wb-tree-row.is-active,
+  .wb-tree-twisty,
+  .wb-tree-row.is-fresh,
+  .wb-tab,
+  .vsc-activity-item,
+  .vsc-activity-item::before,
+  .vsc-status-item,
+  .wb-spinner {
+    transition-duration: 0ms;
+    animation-duration: 0ms;
+    animation-delay: 0ms;
+  }
+}

@@ -3,17 +3,28 @@
 // 保存策略（设计 §5.3）：Ctrl+S 立即存、停止输入 1.5 秒自动存、切换/关闭标签立即存。
 // 保存失败只在标签上标红点并写状态栏，**不重试**：自动重试可能覆盖磁盘上更新的内容。
 // 轮询（设计 §5.4）：有未保存改动时不拉当前文件，否则会冲掉编辑。
+//
+// 网络请求在 useEditorIO.js；这里只管状态与策略。
 
 import { computed, reactive, readonly } from 'vue'
 import { SESSION_REASONS } from './labels.js'
 import { isLargeFile, languageForPath } from './languages.js'
-import { readJSONResponse, sessionUnavailableReason, setSessionState, startJSONPost } from './useSession.js'
+import { sessionUnavailableReason, setSessionState } from './useSession.js'
+import { fetchFile, isUnauthenticated, pollTabFile, writeFile } from './useEditorIO.js'
 
 export const AUTOSAVE_IDLE_MS = 1500
 export const EDITOR_POLL_MS = 2000
 
+// 缩进模式：按标签记忆，状态栏点击时在这三档之间循环。
+export const INDENT_MODES = [
+  { tabSize: 2, insertSpaces: true, label: '空格: 2' },
+  { tabSize: 4, insertSpaces: true, label: '空格: 4' },
+  { tabSize: 4, insertSpaces: false, label: 'Tab' },
+]
+
 const state = reactive({
-  // { id, projectId, path, language, content, savedContent, dirty, saving, saveError, saveMessage, mtime, size }
+  // { id, uid, projectId, path, language, content, savedContent, dirty, saving,
+  //   saveError, saveMessage, mtime, size, largeFile, tabSize, insertSpaces }
   tabs: [],
   activeId: '',
   statusMessage: '',
@@ -26,11 +37,10 @@ const autosaveTimers = new Map()
 
 export const tabIdOf = (projectId, path) => `${projectId}:${path}`
 
-const isUnauthenticated = (resp, code) =>
-  resp.status === 401 ||
-  code === 'session_expired' ||
-  code === 'session_revoked' ||
-  code === 'unauthorized'
+// uid 是标签的稳定身份：id 跟着路径走，重命名会变；uid 不变，
+// Monaco 的 model 才能在重命名后继续持有撤销栈与光标。
+let tabSeq = 0
+const nextUid = () => `tab-${++tabSeq}`
 
 const findTab = (id) => state.tabs.find((tab) => tab.id === id) || null
 
@@ -51,18 +61,6 @@ const scheduleAutosave = (id) => {
       saveTab(id)
     }, AUTOSAVE_IDLE_MS),
   )
-}
-
-async function fetchFile(projectId, path, mtime) {
-  const query = new URLSearchParams({ projectId: String(projectId), path })
-  if (mtime) query.set('mtime', String(mtime))
-  const resp = await fetch(`/api/workspace/file?${query.toString()}`, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-  })
-  if (resp.status === 304) return { notModified: true, resp, data: null }
-  const data = await resp.json().catch(() => null)
-  return { notModified: false, resp, data }
 }
 
 // openFile 打开（或切到）一个文件；切换前先把当前脏标签存掉。
@@ -92,15 +90,17 @@ export async function openFile({ projectId, path }) {
     const current = findTab(state.activeId)
     if (current && current.dirty) await saveTab(current.id)
 
+    const content = data.content || ''
     state.tabs = [
       ...state.tabs,
       {
         id,
+        uid: nextUid(),
         projectId,
         path: data.path || path,
         language: languageForPath(data.path || path),
-        content: data.content || '',
-        savedContent: data.content || '',
+        content,
+        savedContent: content,
         dirty: false,
         saving: false,
         saveError: false,
@@ -109,7 +109,9 @@ export async function openFile({ projectId, path }) {
         size: data.size || 0,
         // Monaco 对超过 20 MB 或 30 万行的 model 永久关闭语法着色与折叠。
         // 这里只记录事实，由状态栏向用户解释，不改编辑器行为。
-        largeFile: isLargeFile(data.content || ''),
+        largeFile: isLargeFile(content),
+        tabSize: INDENT_MODES[0].tabSize,
+        insertSpaces: INDENT_MODES[0].insertSpaces,
       },
     ]
     state.activeId = id
@@ -179,17 +181,12 @@ export async function saveTab(id, { unload = false } = {}) {
   const contentToSave = tab.content
   tab.saving = true
   try {
-    const { resp, data, code, message } = await readJSONResponse(
-      startJSONPost(
-        '/api/workspace/file',
-        {
-          projectId: tab.projectId,
-          path: tab.path,
-          content: contentToSave,
-        },
-        { keepalive: unload },
-      ),
-    )
+    const { resp, data, code, message } = await writeFile({
+      projectId: tab.projectId,
+      path: tab.path,
+      content: contentToSave,
+      keepalive: unload,
+    })
     if (resp.ok) {
       tab.savedContent = contentToSave
       tab.dirty = tab.content !== tab.savedContent
@@ -231,13 +228,8 @@ export async function pollActiveFile() {
   if (!tab || tab.dirty || tab.saving) return
   if (sessionUnavailableReason('workspace-read')) return
   try {
-    const { notModified, resp, data } = await fetchFile(tab.projectId, tab.path, tab.mtime)
-    if (notModified) return
-    const code = data && data.code ? String(data.code) : ''
-    if (!resp.ok || !data) {
-      if (isUnauthenticated(resp, code)) setSessionState('revoked', [], SESSION_REASONS.revoked)
-      return
-    }
+    const data = await pollTabFile(tab)
+    if (!data) return
     // 轮询期间用户可能已经开始编辑：内容只在仍然干净时替换。
     if (tab.dirty) return
     tab.content = data.content || ''
@@ -250,8 +242,61 @@ export async function pollActiveFile() {
   }
 }
 
+// retargetTabs 把 from 及其子目录下已打开的标签改到 to。
+//
+// 重命名目录时必须一起改，否则这些标签保存时会写到旧路径。uid 不变，
+// Monaco 的 model 跟着标签走，撤销栈与光标不会丢。
+export function retargetTabs(from, to) {
+  if (!from || from === to) return
+  const prefix = `${from}/`
+  const remap = new Map()
+  for (const tab of state.tabs) {
+    let nextPath = ''
+    if (tab.path === from) nextPath = to
+    else if (tab.path.startsWith(prefix)) nextPath = `${to}${tab.path.slice(from.length)}`
+    else continue
+    remap.set(tab.id, tabIdOf(tab.projectId, nextPath))
+    tab.path = nextPath
+    tab.id = tabIdOf(tab.projectId, nextPath)
+    tab.language = languageForPath(nextPath)
+  }
+  if (remap.has(state.activeId)) state.activeId = remap.get(state.activeId)
+}
+
+// closeTabsUnder 关掉 path 及其子目录下已打开的标签（删除文件/目录后调用）。
+export function closeTabsUnder(path) {
+  if (!path) return
+  const prefix = `${path}/`
+  const gone = state.tabs.filter((tab) => tab.path === path || tab.path.startsWith(prefix))
+  if (gone.length === 0) return
+  const goneIds = new Set(gone.map((tab) => tab.id))
+  for (const tab of gone) clearAutosave(tab.id)
+  state.tabs = state.tabs.filter((tab) => !goneIds.has(tab.id))
+  if (goneIds.has(state.activeId)) {
+    const fallback = state.tabs[state.tabs.length - 1]
+    state.activeId = fallback ? fallback.id : ''
+  }
+}
+
+// cycleIndent 在 空格2 / 空格4 / Tab 之间循环；缩进按标签记忆。
+export function cycleIndent(id) {
+  const tab = findTab(id)
+  if (!tab) return
+  const index = INDENT_MODES.findIndex(
+    (mode) => mode.tabSize === tab.tabSize && mode.insertSpaces === tab.insertSpaces,
+  )
+  const next = INDENT_MODES[(index + 1) % INDENT_MODES.length]
+  tab.tabSize = next.tabSize
+  tab.insertSpaces = next.insertSpaces
+}
+
 export function setCursor(line, column) {
   state.cursor = { line, column }
+}
+
+// setStatusMessage 供视图层写一次性提示（跳转行号、复制路径等）。
+export function setStatusMessage(message) {
+  state.statusMessage = message
 }
 
 export const activeTab = computed(() => findTab(state.activeId))

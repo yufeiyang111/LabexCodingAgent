@@ -305,3 +305,77 @@ test('缺少 workspace-write 权限时保存不写盘并标红', async () => {
   assert.equal(m.activeTab.value.saveError, true)
   assert.match(m.activeTab.value.saveMessage, /workspace-write/)
 })
+
+test('每个标签有稳定 uid，重命名目录后标签路径与语言一起改，uid 不变', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read', 'workspace-write'])
+  installEditor({
+    get: getByPath({
+      'src/a.js': filePayload('src/a.js', 'a\n'),
+      'src/deep/b.ts': filePayload('src/deep/b.ts', 'b\n'),
+      'other.txt': filePayload('other.txt', 'o\n'),
+    }),
+  })
+
+  await m.openFile({ projectId: 42, path: 'src/a.js' })
+  await m.openFile({ projectId: 42, path: 'src/deep/b.ts' })
+  await m.openFile({ projectId: 42, path: 'other.txt' })
+  const uidBefore = m.uiEditor.tabs.map((tab) => tab.uid)
+
+  m.retargetTabs('src', 'lib')
+
+  const paths = m.uiEditor.tabs.map((tab) => tab.path)
+  assert.deepEqual(paths, ['lib/a.js', 'lib/deep/b.ts', 'other.txt'])
+  assert.deepEqual(
+    m.uiEditor.tabs.map((tab) => tab.uid),
+    uidBefore,
+    'uid 不变：Monaco 的 model 才能在重命名后继续持有撤销栈',
+  )
+  assert.deepEqual(
+    m.uiEditor.tabs.map((tab) => tab.id),
+    ['42:lib/a.js', '42:lib/deep/b.ts', '42:other.txt'],
+  )
+  // 重命名后按新路径保存，不能写到旧路径。
+  await m.saveActive()
+})
+
+test('删除目录后关掉它与子目录下的标签', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read', 'workspace-write'])
+  installEditor({
+    get: getByPath({
+      'src/a.js': filePayload('src/a.js', 'a\n'),
+      'src/deep/b.ts': filePayload('src/deep/b.ts', 'b\n'),
+      'other.txt': filePayload('other.txt', 'o\n'),
+    }),
+  })
+
+  await m.openFile({ projectId: 42, path: 'src/a.js' })
+  await m.openFile({ projectId: 42, path: 'src/deep/b.ts' })
+  await m.openFile({ projectId: 42, path: 'other.txt' })
+
+  m.closeTabsUnder('src')
+  assert.deepEqual(m.uiEditor.tabs.map((tab) => tab.path), ['other.txt'])
+  assert.equal(m.activeTab.value.path, 'other.txt')
+})
+
+test('缩进按标签记忆，在 空格2 / 空格4 / Tab 之间循环', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read', 'workspace-write'])
+  installEditor({ get: getByPath({ 'a.txt': filePayload('a.txt', 'a\n') }) })
+
+  await m.openFile({ projectId: 42, path: 'a.txt' })
+  assert.equal(m.activeTab.value.tabSize, 2)
+  assert.equal(m.activeTab.value.insertSpaces, true)
+
+  m.cycleIndent(m.activeTab.value.id)
+  assert.equal(m.activeTab.value.tabSize, 4)
+  assert.equal(m.activeTab.value.insertSpaces, true)
+
+  m.cycleIndent(m.activeTab.value.id)
+  assert.equal(m.activeTab.value.insertSpaces, false)
+
+  m.cycleIndent(m.activeTab.value.id)
+  assert.equal(m.activeTab.value.tabSize, 2)
+  assert.equal(m.activeTab.value.insertSpaces, true)
+})

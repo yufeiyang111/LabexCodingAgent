@@ -138,6 +138,75 @@ test('项目切换必须重置树与展开集合', async () => {
   assert.equal(m.uiWorkspace.nodes.src, undefined)
 })
 
+test('轮询按已加载条数重新拉，不会把「加载更多」打回第一页', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read'])
+  const TOTAL = 600
+  const page = (offset) => {
+    const end = Math.min(offset + 200, TOTAL)
+    const entries = []
+    for (let i = offset; i < end; i += 1) entries.push(entry(`f${String(i).padStart(4, '0')}.txt`))
+    return { entries, nextOffset: end, hasMore: end < TOTAL }
+  }
+  const { calls } = installTree({ '': page })
+
+  await m.selectProject(42)
+  assert.equal(m.uiWorkspace.nodes[''].entries.length, 200)
+  await m.loadMore('')
+  await m.loadMore('')
+  assert.equal(m.uiWorkspace.nodes[''].entries.length, 600, '两次续拉到 600 项')
+
+  const before = calls.length
+  await m.refreshExpanded()
+  assert.equal(m.uiWorkspace.nodes[''].entries.length, 600, '轮询不得让条数缩水')
+  assert.equal(calls.length - before, 3, '600 条要分 3 页重拉')
+  assert.equal(m.uiWorkspace.nodes[''].hasMore, false)
+})
+
+test('轮询期间外部新增的文件能出现在已加载的前 N 项里', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read'])
+  let files = ['a.txt', 'b.txt']
+  const page = (offset) => {
+    const entries = files.slice(offset, offset + 200).map((name) => entry(name))
+    return { entries, nextOffset: offset + entries.length, hasMore: false }
+  }
+  installTree({ '': page })
+
+  await m.selectProject(42)
+  assert.deepEqual(m.uiWorkspace.nodes[''].entries.map((e) => e.name), ['a.txt', 'b.txt'])
+
+  files = ['0-new.txt', 'a.txt', 'b.txt']
+  await m.refreshExpanded()
+  assert.deepEqual(
+    m.uiWorkspace.nodes[''].entries.map((e) => e.name),
+    ['0-new.txt', 'a.txt', 'b.txt'],
+    '轮询不得跳过已分页目录：外部新增必须看得见',
+  )
+})
+
+test('重命名与删除会同步改掉缓存与展开态的键', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read'])
+  installTree({
+    '': { entries: [entry('docs', true)], nextOffset: 1, hasMore: false },
+    docs: { entries: [entry('docs/readme.md')], nextOffset: 1, hasMore: false },
+  })
+
+  await m.selectProject(42)
+  await m.toggleDir('docs')
+  assert.equal(m.uiWorkspace.expanded.docs, true)
+
+  m.renameNode('docs', 'docs2')
+  assert.equal(m.uiWorkspace.expanded.docs, undefined)
+  assert.equal(m.uiWorkspace.expanded.docs2, true)
+  assert.equal(m.uiWorkspace.nodes.docs2.loaded, true)
+
+  m.dropNode('docs2')
+  assert.equal(m.uiWorkspace.expanded.docs2, undefined)
+  assert.equal(m.uiWorkspace.nodes.docs2, undefined)
+})
+
 test('目录读取失败如实记录，不伪造条目', async () => {
   const m = await freshModule()
   setSessionState('ready', ['workspace-read'])

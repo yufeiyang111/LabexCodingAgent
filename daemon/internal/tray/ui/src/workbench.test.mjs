@@ -13,16 +13,34 @@ import { fileURLToPath } from 'node:url'
 const srcRoot = path.dirname(fileURLToPath(import.meta.url))
 const read = (rel) => readFile(path.join(srcRoot, rel), 'utf8')
 
+// stripComments 去掉注释再断言「不得出现某 API」：注释里说明为什么不用它，
+// 不该让断言把说明文字当成实现。
+const stripComments = (text) =>
+  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+
 const WORKBENCH_FILES = [
   'views/WorkbenchView.vue',
   'components/FileTree.vue',
+  'components/FileTreeRow.vue',
   'components/EditorTabs.vue',
   'components/MonacoHost.vue',
   'components/EditorStatusBar.vue',
+  'components/TreeContextMenu.vue',
+  'components/QuickOpenPanel.vue',
+  'components/WorkspaceBreadcrumbs.vue',
+  'components/WorkbenchSidebarHeader.vue',
   'components/icons/icons.js',
   'components/icons/AppIcon.vue',
+  'components/icons/fileIcons.js',
+  'components/icons/FileIcon.vue',
   'composables/useWorkspace.js',
   'composables/useEditor.js',
+  'composables/useEditorIO.js',
+  'composables/useMonacoModels.js',
+  'composables/useTreeKeyboard.js',
+  'composables/useTreeContextMenu.js',
+  'composables/useWorkbenchShortcuts.js',
+  'composables/useQuickOpen.js',
   'composables/monacoSetup.js',
   'composables/languages.js',
   'composables/useSidebarWidth.js',
@@ -30,6 +48,9 @@ const WORKBENCH_FILES = [
   'styles/workbench.css',
   'styles/vscode-tokens.css',
   'styles/vscode-layout.css',
+  'styles/vscode-editor.css',
+  'styles/vscode-motion.css',
+  'styles/vscode-menu.css',
 ]
 
 test('侧边栏在看板与设置之间加入工作台，hash 路由接受 #workbench', async () => {

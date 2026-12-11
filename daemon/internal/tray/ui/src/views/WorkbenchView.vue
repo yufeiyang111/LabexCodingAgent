@@ -1,5 +1,5 @@
 <script setup>
-// 工作台：Side Bar 文件树 + 编辑器区（标签条 + Monaco）。
+// 工作台：Side Bar 文件树 + 编辑器区（标签条 + 面包屑 + Monaco）。
 //
 // 轮询只在工作台可见时进行：页面切换会让本组件卸载（App.vue 用 v-if），
 // 页面被切到后台（document.hidden）时也停。关窗口时在 pagehide 先用正常请求
@@ -8,18 +8,28 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import EditorStatusBar from '../components/EditorStatusBar.vue'
 import EditorTabs from '../components/EditorTabs.vue'
 import FileTree from '../components/FileTree.vue'
+import FileIcon from '../components/icons/FileIcon.vue'
 import MonacoHost from '../components/MonacoHost.vue'
+import QuickOpenPanel from '../components/QuickOpenPanel.vue'
+import TreeContextMenu from '../components/TreeContextMenu.vue'
+import WorkbenchSidebarHeader from '../components/WorkbenchSidebarHeader.vue'
+import WorkspaceBreadcrumbs from '../components/WorkspaceBreadcrumbs.vue'
 import { statusSlotEl } from '../composables/statusSlot.js'
 import { uiState } from '../composables/useDesktopState.js'
 import {
   activateTab,
   activeTab,
   closeTab,
+  closeTabsUnder,
+  cycleIndent,
+  INDENT_MODES,
   openFile,
   pollActiveFile,
+  retargetTabs,
   saveActive,
   saveAllDirty,
   setCursor,
+  setStatusMessage,
   uiEditor,
   updateContent,
 } from '../composables/useEditor.js'
@@ -31,12 +41,19 @@ import {
   sidebarWidth,
 } from '../composables/useSidebarWidth.js'
 import {
+  dropNode,
+  expandTo,
   refreshExpanded,
+  renameNode,
   selectProject,
   toggleDir,
   uiWorkspace,
+  visibleRows,
   WORKSPACE_POLL_MS,
 } from '../composables/useWorkspace.js'
+import { useQuickOpen } from '../composables/useQuickOpen.js'
+import { useTreeContextMenu } from '../composables/useTreeContextMenu.js'
+import { useWorkbenchShortcuts } from '../composables/useWorkbenchShortcuts.js'
 
 const bindings = computed(() =>
   uiState.snapshot && Array.isArray(uiState.snapshot.bindings) ? uiState.snapshot.bindings : [],
@@ -48,12 +65,22 @@ const rootError = computed(() => {
   return (node && node.error) || uiWorkspace.error || ''
 })
 const activePath = computed(() => (activeTab.value ? activeTab.value.path : ''))
+const openTabUids = computed(() => uiEditor.tabs.map((tab) => tab.uid))
+const indentLabel = computed(() => {
+  const tab = activeTab.value
+  if (!tab) return ''
+  const mode = INDENT_MODES.find(
+    (item) => item.tabSize === tab.tabSize && item.insertSpaces === tab.insertSpaces,
+  )
+  return mode ? mode.label : ''
+})
+// 正常情况返回空串，由模板渲染图标 + 两行文案；不可用时返回原因。
 const emptyText = computed(() => {
   if (readReason.value) return `工作台不可用：${readReason.value}`
   if (bindings.value.length === 0) {
     return '尚未绑定本地目录，工作台没有可显示的根目录。请先用 --bind 或 config.json 绑定目录。'
   }
-  return '从左侧选择一个文件开始编辑。'
+  return ''
 })
 
 function chooseProject(id) {
@@ -122,6 +149,7 @@ const flushOnBeforeUnload = () => {
 // 拖拽 Side Bar 右边缘调宽：拖拽中只改运行时宽度，松手才写 localStorage。
 const sideEl = ref(null)
 const resizing = ref(false)
+const sidebarCollapsed = ref(false)
 let stopDrag = null
 
 const onResizerMouseDown = (event) => {
@@ -144,21 +172,9 @@ const onResizerMouseDown = (event) => {
   window.addEventListener('mouseup', onUp)
 }
 
-onMounted(() => {
-  initSidebarWidth(window.localStorage)
-  document.addEventListener('visibilitychange', onVisibility)
-  window.addEventListener('pagehide', flushOnPageHide)
-  window.addEventListener('beforeunload', flushOnBeforeUnload)
-  startPoll()
-})
+// ===== 文件树 =====
 
-onBeforeUnmount(() => {
-  if (stopDrag) stopDrag()
-  document.removeEventListener('visibilitychange', onVisibility)
-  window.removeEventListener('pagehide', flushOnPageHide)
-  window.removeEventListener('beforeunload', flushOnBeforeUnload)
-  stopPoll()
-})
+const treeRef = ref(null)
 
 const onSelect = (row) => {
   if (row.isDir) {
@@ -168,6 +184,83 @@ const onSelect = (row) => {
   openFile({ projectId: projectId.value, path: row.path })
 }
 
+const menu = useTreeContextMenu({
+  getProjectId: () => projectId.value,
+  onRenamed: (from, to) => {
+    renameNode(from, to)
+    retargetTabs(from, to)
+    refreshExpanded()
+    setStatusMessage(`已重命名为 ${to}`)
+  },
+  onDeleted: (path) => {
+    dropNode(path)
+    closeTabsUnder(path)
+    refreshExpanded()
+    setStatusMessage(`已删除 ${path}`)
+  },
+  onCreated: async (path, isDir) => {
+    refreshExpanded()
+    // 只有新建文件才打开：新建文件夹去打开它会得到后端的「path 不是文件」。
+    if (!isDir) await openFile({ projectId: projectId.value, path })
+    // openFile 成功会清掉 statusMessage，所以提示必须等它结束再写。
+    setStatusMessage(isDir ? `已创建文件夹 ${path}` : `已创建 ${path}`)
+  },
+  onCopied: (text) => setStatusMessage(`已复制相对路径：${text}`),
+})
+
+const onRowContextMenu = (event, row) => menu.openAt(event, row)
+
+// ===== 快速打开 =====
+
+const quickOpen = useQuickOpen({
+  getRows: () => visibleRows.value,
+  onPick: (row) => openFile({ projectId: projectId.value, path: row.path }),
+})
+
+// ===== 全局快捷键 =====
+
+const onEscape = () => {
+  if (menu.state.open) {
+    menu.close()
+    return true
+  }
+  if (quickOpen.state.open) {
+    quickOpen.close()
+    return true
+  }
+  const focused = document.activeElement
+  if (focused && focused.closest && focused.closest('.wb-editor')) {
+    if (treeRef.value) treeRef.value.focusTree()
+    return true
+  }
+  return false
+}
+
+const { onKeydown: onShortcutKeydown } = useWorkbenchShortcuts({
+  onToggleSidebar: () => {
+    sidebarCollapsed.value = !sidebarCollapsed.value
+  },
+  onQuickOpen: () => quickOpen.open(),
+  onEscape,
+})
+
+// ===== 面包屑 / 状态栏 =====
+
+const onReveal = async (path, isLast) => {
+  await expandTo(path, { includeLast: !isLast })
+  if (treeRef.value) treeRef.value.revealPath(path)
+}
+
+const monacoRef = ref(null)
+
+const onGotoLine = (line) => {
+  if (monacoRef.value) monacoRef.value.revealLine(line)
+}
+
+const onCycleIndent = () => {
+  if (activeTab.value) cycleIndent(activeTab.value.id)
+}
+
 const onInput = (value) => {
   const tab = activeTab.value
   if (tab) updateContent(tab.id, value)
@@ -175,34 +268,41 @@ const onInput = (value) => {
 
 const onCursor = (line, column) => setCursor(line, column)
 
-const onProjectChange = (event) => chooseProject(Number(event.target.value))
+const onProjectChange = (id) => chooseProject(id)
+
+onMounted(() => {
+  initSidebarWidth(window.localStorage)
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', flushOnPageHide)
+  window.addEventListener('beforeunload', flushOnBeforeUnload)
+  window.addEventListener('keydown', onShortcutKeydown)
+  startPoll()
+})
+
+onBeforeUnmount(() => {
+  if (stopDrag) stopDrag()
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pagehide', flushOnPageHide)
+  window.removeEventListener('beforeunload', flushOnBeforeUnload)
+  window.removeEventListener('keydown', onShortcutKeydown)
+  stopPoll()
+})
 </script>
 
 <template>
   <div class="wb" :class="{ 'is-resizing': resizing }">
-    <aside ref="sideEl" class="vsc-sidebar" :style="{ width: `${sidebarWidth}px` }">
-      <div class="vsc-sidebar-header">
-        <select
-          v-if="bindings.length > 1"
-          class="vsc-sidebar-project"
-          :value="projectId === null ? '' : projectId"
-          @change="onProjectChange"
-        >
-          <option v-for="binding in bindings" :key="binding.projectId" :value="binding.projectId">
-            {{ binding.projectId }} · {{ binding.localPath }}
-          </option>
-        </select>
-        <span
-          v-else-if="bindings.length === 1"
-          class="vsc-sidebar-path mono"
-          :title="bindings[0].localPath"
-        >
-          {{ bindings[0].localPath }}
-        </span>
-        <span v-else>工作台</span>
-      </div>
-
-      <FileTree :active-path="activePath" @select="onSelect" />
+    <aside
+      v-if="!sidebarCollapsed"
+      ref="sideEl"
+      class="vsc-sidebar"
+      :style="{ width: `${sidebarWidth}px` }"
+    >
+      <WorkbenchSidebarHeader
+        :bindings="bindings"
+        :project-id="projectId"
+        @change="onProjectChange"
+      />
+      <FileTree ref="treeRef" :active-path="activePath" @select="onSelect" @contextmenu="onRowContextMenu" />
       <div v-if="rootError" class="wb-side-note">{{ rootError }}</div>
       <div class="vsc-sidebar-resizer" @mousedown="onResizerMouseDown"></div>
     </aside>
@@ -214,18 +314,52 @@ const onProjectChange = (event) => chooseProject(Number(event.target.value))
         @activate="activateTab"
         @close="closeTab"
       />
+      <WorkspaceBreadcrumbs v-if="activeTab" :path="activeTab.path" @reveal="onReveal" />
       <div v-if="uiEditor.error" class="wb-alert">{{ uiEditor.error }}</div>
-      <MonacoHost
-        v-if="activeTab"
-        :model-value="activeTab.content"
-        :language="activeTab.language"
-        @update:model-value="onInput"
-        @cursor="onCursor"
-        @save="saveActive"
-        @blur="saveActive"
-      />
-      <div v-else class="wb-empty">{{ emptyText }}</div>
+      <div class="wb-editor-area">
+        <MonacoHost
+          v-if="activeTab"
+          ref="monacoRef"
+          :tab-id="activeTab.uid"
+          :model-value="activeTab.content"
+          :language="activeTab.language"
+          :open-tab-ids="openTabUids"
+          :tab-size="activeTab.tabSize"
+          :insert-spaces="activeTab.insertSpaces"
+          @update:model-value="onInput"
+          @cursor="onCursor"
+          @save="saveActive"
+          @blur="saveActive"
+        />
+        <div v-else class="wb-empty">
+          <template v-if="emptyText">{{ emptyText }}</template>
+          <template v-else>
+            <FileIcon path="untitled.txt" />
+            <div class="wb-empty-title">尚未打开文件</div>
+            <div class="wb-empty-hint">Ctrl+P 快速打开 · 从左侧资源管理器选择文件</div>
+          </template>
+        </div>
+        <div v-if="uiEditor.loading" class="wb-editor-loading">正在打开文件…</div>
+        <QuickOpenPanel
+          :open="quickOpen.state.open"
+          :query="quickOpen.state.query"
+          :results="quickOpen.results.value"
+          :index="quickOpen.state.index"
+          @input="quickOpen.setQuery"
+          @pick="quickOpen.pick"
+          @keydown="quickOpen.onKeydown"
+        />
+      </div>
     </section>
+
+    <TreeContextMenu
+      :state="menu.state"
+      @start="menu.startMode"
+      @cancel="menu.cancel"
+      @submit="menu.submit"
+      @copy="menu.copyRelativePath"
+      @close="menu.close"
+    />
 
     <Teleport v-if="statusSlotEl" :to="statusSlotEl">
       <EditorStatusBar
@@ -235,6 +369,9 @@ const onProjectChange = (event) => chooseProject(Number(event.target.value))
         :save-error="Boolean(activeTab && activeTab.saveError)"
         :large-file="Boolean(activeTab && activeTab.largeFile)"
         :message="uiEditor.statusMessage"
+        :indent-label="indentLabel"
+        @goto-line="onGotoLine"
+        @cycle-indent="onCycleIndent"
       />
     </Teleport>
   </div>

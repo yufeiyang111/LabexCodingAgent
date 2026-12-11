@@ -1,26 +1,31 @@
 <script setup>
-// 文件资源管理器：懒加载 + 分页 + 虚拟滚动。
+// 文件资源管理器：懒加载 + 分页 + 虚拟滚动 + 键盘导航。
 //
 // 虚拟滚动手写：固定行高 + 可视区行数 + overscan，不引入第三方虚拟列表——
 // 桌面端行数就那么多，一个组件百来行足够。续拉按钮放在滚动区末尾，不参与虚拟化。
 //
 // 视口高度由 ResizeObserver 动态读取：布局铺满之后写死高度会直接错位。
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import AppIcon from './icons/AppIcon.vue'
-import { formatBytes } from '../composables/labels.js'
-import { loadMore, uiWorkspace, visibleRows } from '../composables/useWorkspace.js'
+//
+// 焦点模型是「容器 tabindex=0 + aria-activedescendant」：行不加 tabindex，
+// 虚拟滚动回收行的 DOM 时焦点留在容器上。
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import FileTreeRow from './FileTreeRow.vue'
+import { loadMore, rootLoading, uiWorkspace, visibleRows } from '../composables/useWorkspace.js'
+import { useTreeKeyboard } from '../composables/useTreeKeyboard.js'
 
 const ROW_HEIGHT = 22
 const OVERSCAN = 8
 const BASE_PADDING = 8
 const INDENT = 8
+// 刚展开的目录，它的子行做一次淡入；窗口过后摘掉 is-fresh，滚动时不会反复淡入。
+const FRESH_MS = 240
 
 const props = defineProps({
   // 当前打开的文件路径：树行用它标激活态。
   activePath: { type: String, default: '' },
 })
 
-const emit = defineEmits(['select'])
+const emit = defineEmits(['select', 'contextmenu'])
 
 const viewport = ref(null)
 const scrollTop = ref(0)
@@ -59,6 +64,43 @@ const onScroll = (event) => {
   scrollTop.value = event.target.scrollTop
 }
 
+const { focusIndex, focusTo, onKeydown } = useTreeKeyboard({
+  getRows: () => rows.value,
+  rowHeight: ROW_HEIGHT,
+  getViewportEl: () => viewport.value,
+  onToggle: (row) => emit('select', row),
+  onOpen: (row) => emit('select', row),
+})
+
+const rowDomId = (index) => `wb-tree-row-${index}`
+const activeDescendant = computed(() =>
+  rows.value.length > 0 ? rowDomId(focusIndex.value) : '',
+)
+
+const freshPrefix = ref('')
+let freshTimer = null
+let prevExpanded = new Set()
+
+watch(
+  () => uiWorkspace.expanded,
+  (next) => {
+    const keys = Object.keys(next || {})
+    const added = keys.filter((key) => !prevExpanded.has(key))
+    prevExpanded = new Set(keys)
+    if (added.length === 0) return
+    freshPrefix.value = added[added.length - 1]
+    if (freshTimer) clearTimeout(freshTimer)
+    freshTimer = setTimeout(() => {
+      freshPrefix.value = ''
+    }, FRESH_MS)
+  },
+)
+
+const isFresh = (row) =>
+  freshPrefix.value !== '' && String(row.path).startsWith(`${freshPrefix.value}/`)
+
+const onRowContextMenu = (event, row) => emit('contextmenu', event, row)
+
 let observer = null
 
 const readViewportHeight = () => {
@@ -87,38 +129,54 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (observer) observer.disconnect()
   observer = null
+  if (freshTimer) clearTimeout(freshTimer)
+  freshTimer = null
   window.removeEventListener('blur', onWindowBlur)
   window.removeEventListener('focus', onWindowFocus)
 })
+
+// focusTree 给全局 Escape 与快捷键用；revealPath 给面包屑定位用。
+const focusTree = () => {
+  if (viewport.value) viewport.value.focus()
+}
+
+const revealPath = (path) => {
+  focusTo(path)
+}
+
+defineExpose({ focusTree, revealPath })
 </script>
 
 <template>
   <div class="wb-tree">
-    <div ref="viewport" class="wb-tree-viewport" @scroll="onScroll">
+    <div
+      ref="viewport"
+      class="wb-tree-viewport"
+      tabindex="0"
+      role="tree"
+      :aria-activedescendant="activeDescendant"
+      @scroll="onScroll"
+      @keydown="onKeydown"
+    >
+      <div v-if="rootLoading" class="wb-tree-loading">正在读取…</div>
       <div :style="{ height: `${totalHeight}px`, position: 'relative' }">
         <div :style="{ transform: `translateY(${offsetY}px)` }">
-          <div
-            v-for="row in windowRows"
+          <FileTreeRow
+            v-for="(row, i) in windowRows"
             :key="row.path"
-            class="wb-tree-row"
-            :class="{
-              'is-active': row.path === props.activePath,
-              'is-blurred': !windowFocused,
-            }"
-            :style="{
-              height: `${ROW_HEIGHT}px`,
-              paddingLeft: `${BASE_PADDING + row.depth * INDENT}px`,
-            }"
-            :title="row.path"
-            @click="emit('select', row)"
-          >
-            <span class="wb-tree-twisty" aria-hidden="true">
-              {{ row.isDir ? (row.expanded ? '▾' : '▸') : '' }}
-            </span>
-            <AppIcon :name="row.isDir ? (row.expanded ? 'folderOpen' : 'folder') : 'file'" />
-            <span class="wb-tree-name">{{ row.name }}</span>
-            <span v-if="!row.isDir" class="wb-tree-size mono">{{ formatBytes(row.size) }}</span>
-          </div>
+            :row="row"
+            :row-index="startIndex + i"
+            :dom-id="rowDomId(startIndex + i)"
+            :active="row.path === props.activePath"
+            :focused="startIndex + i === focusIndex"
+            :blurred="!windowFocused"
+            :fresh="isFresh(row)"
+            :row-height="ROW_HEIGHT"
+            :base-padding="BASE_PADDING"
+            :indent="INDENT"
+            @select="emit('select', $event)"
+            @contextmenu="onRowContextMenu"
+          />
         </div>
       </div>
       <button
