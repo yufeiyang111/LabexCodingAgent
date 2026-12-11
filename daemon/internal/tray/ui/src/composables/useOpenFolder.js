@@ -1,4 +1,4 @@
-// 「打开文件夹」对话框的状态与动作。
+// 「打开文件夹」对话框与侧栏下拉共享的工作区状态与动作。
 //
 // 云端项目来自 config.json 的 bindings，本地文件夹来自 config.json 的 localFolders；
 // 两类都走 GET /api/workspaces，这里是前端唯一的读取入口。
@@ -15,13 +15,24 @@ import {
   setSessionState,
   startJSONPost,
 } from './useSession.js'
+import { workspaceKey } from './useWorkspaceFilter.js'
 import { workbenchHost } from './workbenchBridge.js'
 
 export const RECENT_LIMIT = 5
-
-// 上次打开的工作区 id 记在 localStorage：工作台挂载时优先恢复它，
-// 不存在或已失效才退回第一个云端 binding。
 export const WORKSPACE_KEY = 'labex-workbench-workspace'
+
+const state = reactive({
+  open: false,
+  focusSearch: false,
+  loading: false,
+  // 系统目录选择器开着：请求会挂到用户选完，前端只显示「等待选择…」。
+  picking: false,
+  error: '',
+  cloud: [],
+  local: [],
+  selectedKey: '',
+  currentId: '',
+})
 
 export function readStoredWorkspaceId() {
   try {
@@ -32,22 +43,14 @@ export function readStoredWorkspaceId() {
 }
 
 export function storeWorkspaceId(id) {
+  const value = id === null || id === undefined ? '' : String(id)
+  state.currentId = value
   try {
-    window.localStorage.setItem(WORKSPACE_KEY, String(id))
+    window.localStorage.setItem(WORKSPACE_KEY, value)
   } catch (_) {
     // 存不了就不存：恢复只是便利，不该因此报错。
   }
 }
-
-const state = reactive({
-  open: false,
-  loading: false,
-  // 系统目录选择器开着：请求会挂到用户选完，前端只显示「等待选择…」。
-  picking: false,
-  error: '',
-  cloud: [],
-  local: [],
-})
 
 const isUnauthenticated = (resp, code) =>
   resp.status === 401 ||
@@ -63,8 +66,59 @@ const fail = (resp, code, message) => {
 
 const post = (path, payload) => readJSONResponse(startJSONPost(path, payload))
 
+function findByKey(key) {
+  if (!key) return null
+  if (key.startsWith('cloud:')) {
+    const id = key.slice('cloud:'.length)
+    const entry = state.cloud.find((item) => String(item.projectId) === id)
+    return entry ? { kind: 'cloud', id: entry.projectId, entry } : null
+  }
+  if (key.startsWith('local:')) {
+    const id = key.slice('local:'.length)
+    const entry = state.local.find((item) => String(item.id) === id)
+    return entry ? { kind: 'local', id: entry.id, entry } : null
+  }
+  return null
+}
+
+export const currentKey = computed(() => {
+  const id = state.currentId
+  if (!id) return ''
+  const cloudMatch = state.cloud.find((item) => String(item.projectId) === id)
+  if (cloudMatch) return workspaceKey(cloudMatch, 'cloud')
+  const localMatch = state.local.find((item) => String(item.id) === id)
+  if (localMatch) return workspaceKey(localMatch, 'local')
+  const num = Number(id)
+  if (!Number.isFinite(num)) return ''
+  return num < 0 ? `local:${num}` : `cloud:${num}`
+})
+
+function ensureDefaultSelection({ reset = false } = {}) {
+  if (!reset && state.selectedKey) {
+    const existing = findByKey(state.selectedKey)
+    if (existing && existing.entry.exists) return
+  }
+  const cur = currentKey.value ? findByKey(currentKey.value) : null
+  if (cur && cur.entry.exists) {
+    state.selectedKey = currentKey.value
+    return
+  }
+  const firstCloud = state.cloud.find((item) => item.exists)
+  if (firstCloud) {
+    state.selectedKey = workspaceKey(firstCloud, 'cloud')
+    return
+  }
+  const firstLocal = state.local.find((item) => item.exists)
+  if (firstLocal) {
+    state.selectedKey = workspaceKey(firstLocal, 'local')
+    return
+  }
+  state.selectedKey = ''
+}
+
 // loadWorkspaces 拉一次完整列表（云端 + 本地）。
 export async function loadWorkspaces() {
+  state.currentId = readStoredWorkspaceId()
   const reason = sessionUnavailableReason('workspace-read')
   if (reason) {
     state.error = reason
@@ -80,6 +134,7 @@ export async function loadWorkspaces() {
     state.cloud = Array.isArray(data.cloud) ? data.cloud : []
     state.local = Array.isArray(data.local) ? data.local : []
     state.error = ''
+    ensureDefaultSelection()
     return true
   } catch (err) {
     state.error = `无法读取工作区列表：${err.message}`
@@ -89,21 +144,34 @@ export async function loadWorkspaces() {
   }
 }
 
-export function openFolderDialog() {
+export function openFolderDialog(options = {}) {
+  state.currentId = readStoredWorkspaceId()
   state.open = true
+  state.focusSearch = Boolean(options && options.focusSearch)
   state.error = ''
+  ensureDefaultSelection({ reset: true })
   return loadWorkspaces()
 }
 
 export function closeFolderDialog() {
   state.open = false
+  state.focusSearch = false
   state.error = ''
 }
 
-// pickFolder 弹系统目录选择器。
-//
-// 请求会一直挂到用户选完（后端是模态对话框），所以不设客户端超时；用户取消不是
-// 错误，后端回 { cancelled: true }，这里什么都不做。
+export function select(key) {
+  const target = findByKey(key)
+  if (!target || !target.entry.exists) return false
+  state.selectedKey = key
+  return true
+}
+
+export async function openSelected() {
+  const target = findByKey(state.selectedKey)
+  if (!target || !target.entry.exists) return false
+  return selectWorkspace(target.id, target.kind)
+}
+
 export async function pickFolder() {
   const reason = sessionUnavailableReason('workspace-write')
   if (reason) {
@@ -138,15 +206,38 @@ export async function addLocalFolder(path) {
   return selectWorkspace(data.id, 'local')
 }
 
+// removeLocalFolder 从列表移除本地文件夹；若移除的是当前打开的工作区，
+// 切到剩余第一条可用工作区（云端优先，其次本地），无剩余则回空态。
 export async function removeLocalFolder(id) {
   const reason = sessionUnavailableReason('workspace-write')
   if (reason) {
     state.error = reason
     return false
   }
+  const activeId = readStoredWorkspaceId() || state.currentId
+  const wasCurrent = String(id) === activeId
   const { resp, code, message } = await post('/api/workspaces/local/remove', { id })
   if (!resp.ok) return fail(resp, code, message)
-  return loadWorkspaces()
+  await loadWorkspaces()
+  if (wasCurrent) {
+    const nextCloud = state.cloud.find((item) => item.exists)
+    const nextLocal = state.local.find((item) => item.exists)
+    const host = workbenchHost.value
+    if (nextCloud) {
+      storeWorkspaceId(nextCloud.projectId)
+      if (host && host.selectWorkspace) host.selectWorkspace(nextCloud.projectId)
+    } else if (nextLocal) {
+      storeWorkspaceId(nextLocal.id)
+      if (host && host.selectWorkspace) host.selectWorkspace(nextLocal.id)
+    } else {
+      storeWorkspaceId('')
+      if (host && host.closeWorkspace) host.closeWorkspace()
+    }
+    ensureDefaultSelection({ reset: true })
+  } else {
+    ensureDefaultSelection()
+  }
+  return true
 }
 
 // selectWorkspace 选中一个工作区：本地先 touch，再交给工作台切换。
@@ -156,16 +247,16 @@ export async function selectWorkspace(id, kind) {
     if (!resp.ok) return fail(resp, code, message)
   }
   state.open = false
+  state.focusSearch = false
   state.error = ''
+  storeWorkspaceId(id)
   const host = workbenchHost.value
   if (host && host.selectWorkspace) host.selectWorkspace(id)
   return true
 }
 
-// recentFolders 是「文件 → 最近打开」子菜单的数据：按 lastOpenedAt 倒序取前 5 条。
 export const recentFolders = computed(() => state.local.slice(0, RECENT_LIMIT))
 
-// pickerSupported：只有 Windows 有系统目录选择器；Linux 本轮不做，隐藏「浏览…」。
 export const pickerSupported = computed(
   () => Boolean(uiState.snapshot && uiState.snapshot.os === 'windows'),
 )

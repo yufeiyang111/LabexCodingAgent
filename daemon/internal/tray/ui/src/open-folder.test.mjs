@@ -172,14 +172,55 @@ test('只有 Windows 提供系统目录选择器', async () => {
 
 test('对话框两个分区都在，云端在前，缺失路径禁用，「浏览…」调 pickFolder', async () => {
   const dialog = await read('components/OpenFolderDialog.vue')
+  const row = await read('components/WorkspaceListRow.vue')
   const cloudAt = dialog.indexOf('云端项目')
   const localAt = dialog.indexOf('最近打开的本地文件夹')
   assert.ok(cloudAt > 0 && localAt > cloudAt, '云端分区必须排在本地分区前面')
-  assert.match(dialog, /:disabled="!entry\.exists"/)
-  assert.match(dialog, /⚠ 目录不存在/)
+  assert.match(row, /:disabled="!entry\.exists"/)
+  assert.match(row, /⚠ 目录不存在/)
   assert.match(dialog, /@click="pickFolder"/)
   assert.match(dialog, /v-if="pickerSupported"/, '非 Windows 隐藏「浏览…」')
   assert.match(dialog, /manualPath/, '保留手动输入路径的入口')
+})
+
+test('对话框布局与选中状态：防横向溢出、独立滚动区、筛选框与「打开」按钮联动', async () => {
+  const dialog = await read('components/OpenFolderDialog.vue')
+  const css = await read('styles/vscode-dialog.css')
+  assert.match(css, /overflow-x:\s*hidden/)
+  assert.match(css, /\.vsc-dialog-body\s*\{[\s\S]*overflow-y:\s*auto/)
+  assert.match(dialog, /class="vsc-dialog-body"/)
+  assert.match(dialog, /class="vsc-dlg-search-input"/)
+  assert.match(dialog, /:disabled="!canOpen"/)
+  assert.match(dialog, /@click="openSelected"/)
+
+  setSessionState('ready', ['workspace-read', 'workspace-write'])
+  const selected = []
+  bridge.workbenchHost.value = { selectWorkspace: (id) => selected.push(id) }
+  const { sandbox } = installGlobals({
+    fetchImpl: async (url) => {
+      if (url === '/api/workspaces') {
+        return json(200, {
+          cloud: [cloudEntry],
+          local: [localEntry, missingEntry],
+        })
+      }
+      if (url === '/api/workspaces/local/touch') return json(200, localEntry)
+      return json(404, {})
+    },
+  })
+  sandbox.localStorage.setItem('labex-workbench-workspace', '-1')
+  const m = await freshModule()
+
+  await m.openFolderDialog()
+  assert.equal(m.uiOpenFolder.selectedKey, 'local:-1', '打开对话框时默认选中当前工作区')
+  assert.equal(m.select('local:-2'), false, '目录不存在的项不可选中')
+  assert.equal(m.uiOpenFolder.selectedKey, 'local:-1')
+  assert.equal(m.select('cloud:42'), true)
+  assert.equal(m.uiOpenFolder.selectedKey, 'cloud:42')
+  assert.equal(await m.openSelected(), true)
+  assert.deepEqual(selected, [42])
+  assert.equal(m.uiOpenFolder.open, false)
+  bridge.workbenchHost.value = null
 })
 
 test('工作台记住上次打开的工作区，失效才退回第一个云端绑定', async () => {

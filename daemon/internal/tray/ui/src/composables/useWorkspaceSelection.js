@@ -23,11 +23,15 @@ export function useWorkspaceSelection() {
   const workspaceOptions = computed(() => [
     ...bindings.value.map((item) => ({
       id: item.projectId,
+      kind: 'cloud',
+      name: item.name || '',
       label: `${item.projectId} · ${item.localPath}`,
       path: item.localPath,
     })),
     ...uiOpenFolder.local.map((item) => ({
       id: item.id,
+      kind: 'local',
+      name: item.name || '',
       label: `${item.name} · ${item.path}`,
       path: item.path,
     })),
@@ -85,6 +89,8 @@ export function useWorkspaceSelection() {
         chooseProject(id)
         return
       }
+    } else if (bindings.value.length === 0) {
+      await loadWorkspaces()
     }
     const first = bindings.value[0]
     if (first) {

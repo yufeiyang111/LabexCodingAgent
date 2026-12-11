@@ -84,3 +84,51 @@ export const recentKey = (recs) =>
         recs[0].state || '',
         recs[0].recordedAt || '',
       ].join(':')
+
+const basenameOf = (fullPath) => {
+  const trimmed = String(fullPath || '').replace(/[\\/]+$/, '')
+  if (!trimmed) return String(fullPath || '')
+  const parts = trimmed.split(/[\\/]/).filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : trimmed
+}
+
+// workspaceLabel 生成工作区展示名：云端取 name 或「项目 <id>」，本地取 name 或末段目录名。
+export const workspaceLabel = (entry) => {
+  if (!entry) return '工作台'
+  const name = String(entry.name || '').trim()
+  if (entry.kind === 'cloud' || entry.projectId !== undefined || (typeof entry.id === 'number' && entry.id > 0)) {
+    const id = entry.projectId !== undefined ? entry.projectId : entry.id
+    return name || `项目 ${id}`
+  }
+  return name || basenameOf(entry.path) || '工作台'
+}
+
+// pathTail 保留路径最后两段并用 … 省略前缀；不超过两段时原样返回。
+export const pathTail = (fullPath) => {
+  const raw = String(fullPath || '')
+  if (!raw) return ''
+  const sep = raw.includes('\\') ? '\\' : '/'
+  const cleaned = raw.replace(/[\\/]+$/, '')
+  const parts = cleaned.split(/[\\/]/).filter(Boolean)
+  if (parts.length <= 2) return raw
+  return `…${sep}${parts.slice(-2).join(sep)}`
+}
+
+// formatRelativeTime 把 Unix 秒时间戳格式化为紧凑的相对时间。
+export const formatRelativeTime = (unixSec, nowSec = Math.floor(Date.now() / 1000)) => {
+  const ts = Number(unixSec)
+  if (!Number.isFinite(ts) || ts <= 0) return ''
+  const diff = Math.max(0, Math.floor(nowSec - ts))
+  if (diff < 60) return '刚刚'
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`
+  if (diff < 2 * 86400) return '昨天'
+  if (diff < 7 * 86400) return `${Math.floor(diff / 86400)} 天前`
+  const d = new Date(ts * 1000)
+  const now = new Date(nowSec * 1000)
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${d.getMonth() + 1}月${d.getDate()}日`
+  }
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`
+}

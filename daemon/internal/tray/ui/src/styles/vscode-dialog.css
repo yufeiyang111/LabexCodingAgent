@@ -1,30 +1,38 @@
-/* 「打开文件夹」对话框与「关于」面板：居中浮层。
-
-   与外壳一致：无圆角、1px 边框、无阴影；遮罩用半透明黑，不加模糊。 */
+/* 「打开文件夹」管理对话框与「关于」面板：居中浮层（无圆角、1px 边框、无阴影）。 */
 
 .vsc-dialog-backdrop {
   position: fixed;
   top: 0;
-  right: 0;
-  bottom: 0;
   left: 0;
+  width: calc(100vw / var(--ui-zoom, 1));
+  height: calc(100vh / var(--ui-zoom, 1));
   z-index: 50;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.32);
+  background: var(--vsc-overlay-backdrop);
 }
 
 .vsc-dialog {
   display: flex;
   flex-direction: column;
-  width: min(560px, 86vw);
-  max-height: 80vh;
-  overflow-y: auto;
-  border: 1px solid var(--vsc-border);
-  background: var(--vsc-tab-active-bg);
+  width: min(560px, 86%);
+  max-height: 82%;
+  overflow-x: hidden;
+  border: 1px solid var(--vsc-overlay-border);
+  background: var(--vsc-overlay-bg);
   color: var(--vsc-editor-fg);
   font-size: 13px;
+}
+
+.vsc-dialog:focus { outline: none; }
+
+/* 「打开文件夹」管理对话框：头部、搜索、底部固定，只有中间列表区滚动。 */
+.vsc-dialog-picker {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+  width: min(720px, 92%);
+  height: min(620px, 82%);
 }
 
 .vsc-dialog-title {
@@ -34,31 +42,134 @@
   font-weight: 600;
 }
 
-.vsc-dialog-section {
-  padding: 8px 16px 4px;
+.vsc-dlg-head { display: flex; align-items: center; padding: 14px 18px 12px; }
+.vsc-dlg-title { font-size: 15px; font-weight: 600; color: var(--vsc-tab-active-fg); }
+
+.vsc-dlg-close {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.vsc-dlg-close:hover { background: var(--vsc-list-hover); color: var(--vsc-tab-active-fg); }
+
+.vsc-dlg-search { padding: 0 18px 12px; }
+
+.vsc-dlg-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-sidebar-bg);
+  color: var(--vsc-editor-fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.vsc-dlg-search-input:focus,
+.vsc-dialog-input:focus {
+  outline: 1px solid var(--vsc-accent);
+  outline-offset: -1px;
+}
+
+.vsc-dialog-error {
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--vsc-border);
+  color: var(--theme-danger);
+  font-size: 12px;
+}
+
+.vsc-dialog-body {
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 18px 10px;
+}
+
+.vsc-dialog-body::-webkit-scrollbar { width: 10px; }
+.vsc-dialog-body::-webkit-scrollbar-track { background: transparent; }
+.vsc-dialog-body::-webkit-scrollbar-thumb { background: var(--vsc-list-hover); }
+.vsc-dialog-body::-webkit-scrollbar-thumb:hover { background: var(--vsc-tab-inactive-fg); }
+
+/* ===== 分区 ===== */
+
+.vsc-dlg-sec { margin-top: 22px; }
+.vsc-dlg-sec:first-child { margin-top: 0; }
+
+.vsc-dlg-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.vsc-dlg-sec-title {
   color: var(--vsc-tab-inactive-fg);
   font-size: 11px;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
 }
 
-.vsc-dialog-row {
-  display: flex;
-  align-items: stretch;
+.vsc-dlg-count {
+  padding: 0 5px;
+  border: 1px solid var(--vsc-border);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 10px;
+  line-height: 14px;
 }
 
-/* 列表项高 36px：名字一行、路径一行。
-   min-width: 0 + overflow: hidden 让超长路径省略而不是把对话框撑出横向滚动条。 */
-.vsc-dialog-item {
+.vsc-dlg-sec-note { margin-left: auto; color: var(--vsc-tab-inactive-fg); font-size: 11px; }
+.vsc-dlg-list { display: flex; flex-direction: column; min-width: 0; }
+
+/* ===== 列表行（54px）===== */
+
+.vsc-dlg-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  min-width: 0;
+  padding: 0 12px 0 0;
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.vsc-dlg-row:hover { background: var(--vsc-list-hover); }
+.vsc-dlg-row.is-current { background: var(--vsc-row-current-bg); }
+
+.vsc-dlg-row.is-current::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--vsc-accent);
+}
+
+.vsc-dlg-row.is-selected:not(.is-current) { background: var(--vsc-list-active); }
+.vsc-dlg-row.is-disabled:hover { background: transparent; }
+
+.vsc-dlg-row-btn {
   flex: 1;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
-  height: 36px;
-  padding: 0 16px;
-  overflow: hidden;
+  min-height: 54px;
+  padding: 8px 0 8px 14px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -67,62 +178,89 @@
   cursor: pointer;
 }
 
-.vsc-dialog-item:hover {
-  background: var(--vsc-list-hover);
+.vsc-dlg-row-btn:disabled { cursor: default; }
+
+.vsc-dlg-row-icon { flex: none; display: grid; place-items: center; width: 24px; height: 24px; }
+.vsc-dlg-row-icon.is-cloud { color: #0969da; }
+.vsc-dlg-row-icon.is-local { color: #b68437; }
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme='light']) .vsc-dlg-row-icon.is-cloud { color: #6cb6ff; }
+  html:not([data-theme='light']) .vsc-dlg-row-icon.is-local { color: #dcb67a; }
 }
 
-.vsc-dialog-item.is-selected {
-  background: var(--vsc-list-active);
-}
+html[data-theme='dark'] .vsc-dlg-row-icon.is-cloud { color: #6cb6ff; }
+html[data-theme='dark'] .vsc-dlg-row-icon.is-local { color: #dcb67a; }
+.vsc-dlg-row.is-disabled .vsc-dlg-row-icon { color: #5a5a5a; }
 
-.vsc-dialog-item:disabled {
-  color: var(--vsc-tab-inactive-fg);
-  cursor: default;
-}
+.vsc-dlg-row-main { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 
-.vsc-dialog-item:disabled:hover {
-  background: transparent;
-}
-
-.vsc-dialog-item-name,
-.vsc-dialog-item-path {
+.vsc-dlg-row-name,
+.vsc-dlg-row-path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.vsc-dialog-item-path {
+.vsc-dlg-row-name { font-size: 13px; font-weight: 600; color: var(--vsc-editor-fg); }
+.vsc-dlg-row.is-disabled .vsc-dlg-row-name { color: var(--vsc-tab-inactive-fg); }
+.vsc-dlg-row-path { color: var(--vsc-tab-inactive-fg); font-size: 11.5px; }
+.vsc-dlg-row-meta { flex: none; display: flex; align-items: center; gap: 8px; }
+
+.vsc-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--vsc-border);
   color: var(--vsc-tab-inactive-fg);
-  font-size: 12px;
+  font-size: 10px;
+  line-height: 14px;
+  white-space: nowrap;
 }
 
-.vsc-dialog-remove {
-  flex: none;
-  width: 56px;
-  border: 0;
-  border-left: 1px solid var(--vsc-border);
-  background: transparent;
+.vsc-badge-ok { border-color: var(--vsc-ok-border); background: var(--vsc-ok-bg); color: var(--vsc-ok-fg); }
+.vsc-badge-warn { border-color: var(--vsc-warn-border); background: var(--vsc-warn-bg); color: var(--vsc-warn-fg); }
+
+/* 相对时间与「移除」按钮叠在同一格：hover 时用 visibility 切换，不引起布局跳动。 */
+.vsc-dlg-row-trailing { display: grid; align-items: center; justify-items: end; }
+.vsc-dlg-row-time, .vsc-dlg-remove { grid-area: 1 / 1; }
+.vsc-dlg-row-time { color: var(--vsc-tab-inactive-fg); font-size: 11px; white-space: nowrap; }
+.vsc-dlg-remove { height: 22px; padding: 0 8px; visibility: hidden; pointer-events: none; }
+
+.vsc-dlg-row:hover .vsc-dlg-row-time,
+.vsc-dlg-row:focus-within .vsc-dlg-row-time { visibility: hidden; }
+
+.vsc-dlg-row:hover .vsc-dlg-remove,
+.vsc-dlg-row:focus-within .vsc-dlg-remove { visibility: visible; pointer-events: auto; }
+.vsc-dlg-remove:hover { color: var(--theme-danger); }
+
+/* ===== 空态、手动输入与底部 ===== */
+
+.vsc-dialog-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 48px 16px;
   color: var(--vsc-tab-inactive-fg);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+  font-size: 13px;
+  text-align: center;
 }
 
-.vsc-dialog-remove:hover {
-  background: var(--vsc-list-hover);
-  color: var(--theme-danger);
-}
+.vsc-dialog-empty-hint { font-size: 12px; }
 
 .vsc-dialog-manual {
   display: flex;
   gap: 8px;
-  padding: 12px 16px 4px;
+  padding: 8px 18px;
+  border-top: 1px solid var(--vsc-border);
+  background: var(--vsc-sidebar-bg);
 }
 
 .vsc-dialog-input {
   flex: 1;
-  height: 24px;
-  padding: 0 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--vsc-border);
   border-radius: 0;
   background: var(--vsc-editor-bg);
@@ -131,60 +269,43 @@
   font-size: 12px;
 }
 
-.vsc-dialog-input:focus {
-  outline: 1px solid var(--vsc-tab-active-border-top);
-  outline-offset: -1px;
-}
-
-.vsc-dialog-actions {
+.vsc-dlg-foot {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--vsc-border);
 }
 
+.vsc-dlg-spacer { flex: 1; }
+
+.vsc-dlg-btn,
 .vsc-dialog-button {
-  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
   padding: 0 12px;
   border: 1px solid var(--vsc-border);
   border-radius: 0;
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
 
-.vsc-dialog-button:hover {
-  background: var(--vsc-list-hover);
-}
+.vsc-dlg-btn:hover, .vsc-dialog-button:hover { background: var(--vsc-list-hover); }
+.vsc-dlg-btn.is-active { border-color: var(--vsc-accent); }
+.vsc-dlg-btn-ghost { border-color: transparent; color: var(--vsc-tab-inactive-fg); }
+.vsc-dlg-btn-ghost:hover { border-color: var(--vsc-border); color: var(--vsc-editor-fg); }
+.vsc-dlg-btn-primary { border-color: var(--vsc-accent); background: var(--vsc-accent); color: var(--vsc-accent-fg); }
+.vsc-dlg-btn-primary:hover { border-color: var(--vsc-accent-hover); background: var(--vsc-accent-hover); }
+.vsc-dlg-btn:disabled, .vsc-dialog-button:disabled { opacity: 0.45; cursor: default; }
+.vsc-dlg-btn-primary:disabled:hover { border-color: var(--vsc-accent); background: var(--vsc-accent); }
+.vsc-dlg-btn:not(.vsc-dlg-btn-primary):disabled:hover { background: transparent; }
 
-.vsc-dialog-button:disabled {
-  color: var(--vsc-tab-inactive-fg);
-  cursor: default;
-}
-
-.vsc-dialog-error {
-  padding: 8px 16px;
-  color: var(--theme-danger);
-  font-size: 12px;
-}
-
-.vsc-dialog-note,
-.vsc-dialog-empty {
-  padding: 8px 16px;
-  color: var(--vsc-tab-inactive-fg);
-  font-size: 12px;
-}
-
-.vsc-about-row {
-  display: flex;
-  gap: 12px;
-  padding: 6px 16px;
-  font-size: 12px;
-}
-
-.vsc-about-label {
-  flex: none;
-  width: 96px;
-  color: var(--vsc-tab-inactive-fg);
-}
+/* 「关于」面板复用以下两行样式，不要删。 */
+.vsc-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; }
+.vsc-about-row { display: flex; gap: 12px; padding: 6px 16px; font-size: 12px; }
+.vsc-about-label { flex: none; width: 96px; color: var(--vsc-tab-inactive-fg); }

@@ -1,133 +1,250 @@
 <script setup>
-// 「打开文件夹」对话框：云端项目在上、最近打开的本地文件夹在下。
-//
-// 云端项目来自 config.json 的 bindings；本地文件夹是用户手工打开的目录，不属于任何
-// 云端项目。目录不存在的项禁用并标记：点进去只会得到后端的「目录不存在」。
-import { computed, ref, watch } from 'vue'
+// 「打开文件夹」管理对话框（B）：固定头/搜/底 + 独立列表滚动区。
+import { computed, nextTick, ref, watch } from 'vue'
+import WorkspaceKindIcon from './icons/WorkspaceKindIcon.vue'
+import WorkspaceSection from './WorkspaceSection.vue'
 import {
   addLocalFolder,
   closeFolderDialog,
+  currentKey,
+  openSelected,
   pickerSupported,
   pickFolder,
-  readStoredWorkspaceId,
   removeLocalFolder,
+  select,
   selectWorkspace,
   uiOpenFolder,
 } from '../composables/useOpenFolder.js'
+import { filterWorkspaces, workspaceKey } from '../composables/useWorkspaceFilter.js'
 
+const query = ref('')
+const showManual = ref(false)
 const manualPath = ref('')
-const cloud = computed(() => uiOpenFolder.cloud)
-const local = computed(() => uiOpenFolder.local)
-const empty = computed(() => cloud.value.length === 0 && local.value.length === 0)
-// 当前打开的工作区：与工作台用同一个 localStorage 键，高亮用。
-// 必须在对话框打开时读：这个组件在 App 挂载时就在了，比工作台恢复上次工作区早。
-const currentId = ref('')
+const dialogRef = ref(null)
+const searchInputRef = ref(null)
+const manualInputRef = ref(null)
+
+const filtered = computed(() =>
+  filterWorkspaces(uiOpenFolder.cloud, uiOpenFolder.local, query.value),
+)
+const hasAny = computed(
+  () => uiOpenFolder.cloud.length > 0 || uiOpenFolder.local.length > 0,
+)
+const filteredEmpty = computed(
+  () => filtered.value.cloud.length === 0 && filtered.value.local.length === 0,
+)
+
+// 「打开」按钮校验完整列表中的 selectedKey，筛选不影响选中态。
+const canOpen = computed(() => {
+  const key = uiOpenFolder.selectedKey
+  if (!key) return false
+  if (key.startsWith('cloud:')) {
+    const id = key.slice('cloud:'.length)
+    return uiOpenFolder.cloud.some((e) => String(e.projectId) === id && e.exists)
+  }
+  if (key.startsWith('local:')) {
+    const id = key.slice('local:'.length)
+    return uiOpenFolder.local.some((e) => String(e.id) === id && e.exists)
+  }
+  return false
+})
+
+const selectableKeys = computed(() => [
+  ...filtered.value.cloud.filter((e) => e.exists).map((e) => workspaceKey(e, 'cloud')),
+  ...filtered.value.local.filter((e) => e.exists).map((e) => workspaceKey(e, 'local')),
+])
+
 watch(
   () => uiOpenFolder.open,
   (open) => {
-    if (open) currentId.value = readStoredWorkspaceId()
+    if (!open) return
+    query.value = ''
+    showManual.value = false
+    nextTick(() => {
+      if (uiOpenFolder.focusSearch && searchInputRef.value) searchInputRef.value.focus()
+      else if (dialogRef.value) dialogRef.value.focus()
+    })
   },
 )
 
-const cloudLabel = (entry) => entry.name || `项目 ${entry.projectId}`
-
-const onCloudClick = (entry) => {
-  if (!entry.exists) return
-  selectWorkspace(entry.projectId, 'cloud')
-}
-
-const onLocalClick = (entry) => {
-  if (!entry.exists) return
-  selectWorkspace(entry.id, 'local')
+const toggleManual = () => {
+  showManual.value = !showManual.value
+  if (showManual.value) {
+    nextTick(() => manualInputRef.value && manualInputRef.value.focus())
+  }
 }
 
 const onAddManual = async () => {
   const path = manualPath.value.trim()
   if (path === '') return
   const ok = await addLocalFolder(path)
-  if (ok) manualPath.value = ''
+  if (ok) {
+    manualPath.value = ''
+    showManual.value = false
+  }
 }
 
-const onClose = () => closeFolderDialog()
+const stepSelection = (delta) => {
+  const keys = selectableKeys.value
+  if (keys.length === 0) return
+  const idx = keys.indexOf(uiOpenFolder.selectedKey)
+  const next = idx < 0
+    ? keys[delta > 0 ? 0 : keys.length - 1]
+    : keys[(idx + delta + keys.length) % keys.length]
+  select(next)
+  nextTick(() => {
+    const el = dialogRef.value && dialogRef.value.querySelector('.vsc-dlg-row.is-selected')
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+const onDialogKeydown = (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeFolderDialog()
+    return
+  }
+  if (event.target && event.target.closest && event.target.closest('.vsc-dialog-manual')) return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    stepSelection(1)
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    stepSelection(-1)
+  } else if (event.key === 'Enter') {
+    if (event.target && event.target.tagName === 'BUTTON') return
+    if (canOpen.value) {
+      event.preventDefault()
+      openSelected()
+    }
+  }
+}
+
+const onOpenRow = (entry, kind) => {
+  if (!entry.exists) return
+  selectWorkspace(kind === 'cloud' ? entry.projectId : entry.id, kind)
+}
 </script>
 
 <template>
-  <div v-if="uiOpenFolder.open" class="vsc-dialog-backdrop" @mousedown.self="onClose">
-    <div class="vsc-dialog" role="dialog" aria-label="打开文件夹">
-      <div class="vsc-dialog-title">打开文件夹</div>
+  <div v-if="uiOpenFolder.open" class="vsc-dialog-backdrop" @mousedown.self="closeFolderDialog">
+    <div
+      ref="dialogRef"
+      class="vsc-dialog vsc-dialog-picker"
+      role="dialog"
+      aria-label="打开文件夹"
+      tabindex="-1"
+      @keydown="onDialogKeydown"
+    >
+      <div class="vsc-dlg-head">
+        <div class="vsc-dlg-title">打开文件夹</div>
+        <button
+          type="button"
+          class="vsc-dlg-close"
+          aria-label="关闭"
+          @click="closeFolderDialog"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="vsc-dlg-search">
+        <input
+          ref="searchInputRef"
+          v-model="query"
+          class="vsc-dlg-search-input"
+          type="text"
+          autocomplete="off"
+          placeholder="筛选名称或路径…"
+        />
+      </div>
 
       <div v-if="uiOpenFolder.error" class="vsc-dialog-error">{{ uiOpenFolder.error }}</div>
-      <div v-else-if="uiOpenFolder.loading" class="vsc-dialog-note">正在读取…</div>
+      <div v-else />
 
-      <div v-if="empty && !uiOpenFolder.loading" class="vsc-dialog-empty">还没有打开过文件夹</div>
-
-      <template v-if="cloud.length > 0">
-        <div class="vsc-dialog-section">云端项目</div>
-        <button
-          v-for="entry in cloud"
-          :key="`cloud-${entry.projectId}`"
-          type="button"
-          class="vsc-dialog-item"
-          :class="{ 'is-selected': String(entry.projectId) === currentId }"
-          :disabled="!entry.exists"
-          @click="onCloudClick(entry)"
-        >
-          <span class="vsc-dialog-item-name">{{ cloudLabel(entry) }}</span>
-          <span class="vsc-dialog-item-path mono">
-            {{ entry.path }}<template v-if="!entry.exists"> · ⚠ 目录不存在</template>
-          </span>
-        </button>
-      </template>
-
-      <template v-if="local.length > 0">
-        <div class="vsc-dialog-section">最近打开的本地文件夹</div>
-        <div v-for="entry in local" :key="`local-${entry.id}`" class="vsc-dialog-row">
-          <button
-            type="button"
-            class="vsc-dialog-item"
-            :class="{ 'is-selected': String(entry.id) === currentId }"
-            :disabled="!entry.exists"
-            @click="onLocalClick(entry)"
-          >
-            <span class="vsc-dialog-item-name">{{ entry.name }}</span>
-            <span class="vsc-dialog-item-path mono">
-              {{ entry.path }}<template v-if="!entry.exists"> · ⚠ 目录不存在</template>
-            </span>
-          </button>
-          <button
-            type="button"
-            class="vsc-dialog-remove"
-            title="从列表移除（不删磁盘内容）"
-            @click="removeLocalFolder(entry.id)"
-          >
-            移除
-          </button>
+      <div class="vsc-dialog-body">
+        <div v-if="uiOpenFolder.loading && !hasAny" class="vsc-dialog-empty">正在读取…</div>
+        <div v-else-if="!hasAny" class="vsc-dialog-empty">
+          <div>还没有打开过文件夹</div>
+          <div class="vsc-dialog-empty-hint">
+            {{ pickerSupported ? '用下面的「浏览…」选一个目录' : '用下面的「输入路径」添加一个目录' }}
+          </div>
         </div>
-      </template>
+        <div v-else-if="filteredEmpty" class="vsc-dialog-empty">没有匹配的工作区</div>
 
-      <div class="vsc-dialog-manual">
+        <template v-else>
+          <WorkspaceSection
+            v-if="filtered.cloud.length > 0"
+            title="云端项目"
+            note="改动会同步回云端"
+            kind="cloud"
+            :items="filtered.cloud"
+            :current-key="currentKey"
+            :selected-key="uiOpenFolder.selectedKey"
+            @select="select"
+            @open="onOpenRow($event, 'cloud')"
+          />
+          <WorkspaceSection
+            v-if="filtered.local.length > 0"
+            title="最近打开的本地文件夹"
+            note="按最近打开时间排序"
+            kind="local"
+            :items="filtered.local"
+            :current-key="currentKey"
+            :selected-key="uiOpenFolder.selectedKey"
+            @select="select"
+            @open="onOpenRow($event, 'local')"
+            @remove="removeLocalFolder"
+          />
+        </template>
+      </div>
+
+      <div v-if="showManual" class="vsc-dialog-manual">
         <input
+          ref="manualInputRef"
           v-model="manualPath"
           class="vsc-dialog-input"
           type="text"
           autocomplete="off"
-          placeholder="或手动输入目录的绝对路径"
-          @keydown.enter="onAddManual"
+          placeholder="输入目录的绝对路径"
+          @keydown.enter.stop="onAddManual"
+          @keydown.escape.stop="showManual = false"
         />
-        <button type="button" class="vsc-dialog-button" @click="onAddManual">添加</button>
+        <button type="button" class="vsc-dlg-btn vsc-dlg-btn-primary" @click="onAddManual">添加</button>
       </div>
+      <div v-else />
 
-      <div class="vsc-dialog-actions">
+      <div class="vsc-dlg-foot">
         <button
           v-if="pickerSupported"
           type="button"
-          class="vsc-dialog-button"
+          class="vsc-dlg-btn"
           :disabled="uiOpenFolder.picking"
           @click="pickFolder"
         >
-          {{ uiOpenFolder.picking ? '等待选择…' : '浏览…' }}
+          <WorkspaceKindIcon kind="local" :size="13" />
+          <span>{{ uiOpenFolder.picking ? '等待选择…' : '浏览…' }}</span>
         </button>
-        <button type="button" class="vsc-dialog-button" @click="onClose">取消</button>
+        <button
+          type="button"
+          class="vsc-dlg-btn"
+          :class="{ 'is-active': showManual }"
+          @click="toggleManual"
+        >
+          输入路径
+        </button>
+        <span class="vsc-dlg-spacer"></span>
+        <button type="button" class="vsc-dlg-btn vsc-dlg-btn-ghost" @click="closeFolderDialog">
+          取消
+        </button>
+        <button
+          type="button"
+          class="vsc-dlg-btn vsc-dlg-btn-primary"
+          :disabled="!canOpen"
+          @click="openSelected"
+        >
+          打开
+        </button>
       </div>
     </div>
   </div>

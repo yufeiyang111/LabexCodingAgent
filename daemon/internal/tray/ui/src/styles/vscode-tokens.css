@@ -26,6 +26,19 @@
   --vsc-list-active: #e4e6f1;
   /* 浅色只有一档选中底色：失焦时与激活同色。 */
   --vsc-list-inactive: #e4e6f1;
+  --vsc-overlay-bg: #ffffff;
+  --vsc-overlay-border: #c8c8c8;
+  --vsc-overlay-backdrop: rgba(0, 0, 0, 0.28);
+  --vsc-accent: #0078d4;
+  --vsc-accent-hover: #0066b8;
+  --vsc-accent-fg: #ffffff;
+  --vsc-warn-fg: #8a6d00;
+  --vsc-warn-bg: #fff8e1;
+  --vsc-warn-border: #e0c56a;
+  --vsc-ok-fg: #2e7d32;
+  --vsc-ok-bg: #e8f5e9;
+  --vsc-ok-border: #b7dfbd;
+  --vsc-row-current-bg: #eef0f7;
 
   /* ===== 关键尺寸（与主题无关，只定义一次） ===== */
   --vsc-menubar-height: 30px;
@@ -63,6 +76,19 @@
     --vsc-list-hover: #2a2d2e;
     --vsc-list-active: #04395e;
     --vsc-list-inactive: #37373d;
+    --vsc-overlay-bg: #1f1f1f;
+    --vsc-overlay-border: #3a3a3a;
+    --vsc-overlay-backdrop: rgba(0, 0, 0, 0.45);
+    --vsc-accent: #0078d4;
+    --vsc-accent-hover: #026ec1;
+    --vsc-accent-fg: #ffffff;
+    --vsc-warn-fg: #cca700;
+    --vsc-warn-bg: #2b2500;
+    --vsc-warn-border: #5c4a00;
+    --vsc-ok-fg: #89d185;
+    --vsc-ok-bg: #12240f;
+    --vsc-ok-border: #1c3a24;
+    --vsc-row-current-bg: #262626;
   }
 }
 
@@ -87,4 +113,17 @@ html[data-theme='dark'] {
   --vsc-list-hover: #2a2d2e;
   --vsc-list-active: #04395e;
   --vsc-list-inactive: #37373d;
+  --vsc-overlay-bg: #1f1f1f;
+  --vsc-overlay-border: #3a3a3a;
+  --vsc-overlay-backdrop: rgba(0, 0, 0, 0.45);
+  --vsc-accent: #0078d4;
+  --vsc-accent-hover: #026ec1;
+  --vsc-accent-fg: #ffffff;
+  --vsc-warn-fg: #cca700;
+  --vsc-warn-bg: #2b2500;
+  --vsc-warn-border: #5c4a00;
+  --vsc-ok-fg: #89d185;
+  --vsc-ok-bg: #12240f;
+  --vsc-ok-border: #1c3a24;
+  --vsc-row-current-bg: #262626;
 }
