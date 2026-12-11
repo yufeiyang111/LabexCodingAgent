@@ -1,88 +1,78 @@
-/* 工作台布局：左树右编辑器。
-   树行高由 FileTree.vue 的 ROW_HEIGHT 内联给出（24px），这里不重复定义行高，
-   只定义外观。编辑器与空态高度与树视口一致（480px），两侧对齐。 */
+/* 工作台页面：Side Bar 里的文件树、编辑器区的标签条与 Monaco、编辑器状态项。
+
+   行高与缩进由 FileTree.vue 的 ROW_HEIGHT / INDENT 内联给出，这里只定义外观；
+   高度全部由 flex 撑满，不写死像素。 */
 
 .wb {
+  flex: 1;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
   min-width: 0;
+  min-height: 0;
 }
 
-.wb-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+/* 拖拽侧栏期间禁掉选中，否则鼠标划过编辑器会选一片文字。 */
+.wb.is-resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 
-.wb-head-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.wb-project {
-  max-width: 420px;
-}
-
-.wb-path {
-  font-size: 12.5px;
-  color: var(--theme-text-secondary);
-  word-break: break-all;
-}
-
-.wb-body {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  min-width: 0;
-}
-
-.wb-side,
 .wb-main {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
+  min-height: 0;
+  background: var(--vsc-editor-bg);
 }
 
 /* ===== 文件树 ===== */
 
 .wb-tree {
-  background: var(--theme-surface);
-  border: 1px solid var(--theme-border);
-  border-radius: var(--theme-radius);
-  overflow: hidden;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .wb-tree-viewport {
+  flex: 1;
+  position: relative;
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  position: relative;
 }
 
+/* 整行都是点击区域（含右侧空白）；hover 无过渡动画。 */
 .wb-tree-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  width: 100%;
   cursor: pointer;
-  font-size: 13px;
-  color: var(--theme-text);
+  color: var(--vsc-sidebar-fg);
+  font-size: var(--vsc-tree-font-size);
   white-space: nowrap;
 }
 
 .wb-tree-row:hover {
-  background: var(--theme-surface-muted);
+  background: var(--vsc-list-hover);
+}
+
+.wb-tree-row.is-active {
+  background: var(--vsc-list-active);
+}
+
+/* 窗口失焦时当前文件用失焦选中色。 */
+.wb-tree-row.is-active.is-blurred {
+  background: var(--vsc-list-inactive);
 }
 
 .wb-tree-twisty {
   flex: none;
   width: 12px;
-  color: var(--theme-text-muted);
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
 }
 
 .wb-tree-name {
@@ -90,120 +80,177 @@
   text-overflow: ellipsis;
 }
 
-.wb-tree-name.is-dir {
-  font-weight: 600;
-}
-
 .wb-tree-size {
   margin-left: auto;
   padding-right: 8px;
-  font-size: 11.5px;
-  color: var(--theme-text-muted);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
 }
 
 .wb-tree-more {
   width: 100%;
-  justify-content: center;
-  border-top: 1px solid var(--theme-border);
-  border-radius: 0;
+  height: var(--vsc-tree-row-height);
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--vsc-border);
+  background: transparent;
+  color: var(--vsc-sidebar-fg);
+  font: inherit;
+  font-size: var(--vsc-tree-font-size);
+  cursor: pointer;
+}
+
+.wb-tree-more:hover {
+  background: var(--vsc-list-hover);
+}
+
+.wb-side-note {
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid var(--vsc-border);
+  color: var(--theme-danger);
+  font-size: 12px;
 }
 
 /* ===== 标签条 ===== */
 
 .wb-tabs {
+  flex: none;
   display: flex;
-  gap: 4px;
+  height: var(--vsc-tab-height);
+  min-width: 0;
   overflow-x: auto;
-  border-bottom: 1px solid var(--theme-border);
+  overflow-y: hidden;
+  background: var(--vsc-tabs-bg);
+  border-bottom: 1px solid var(--vsc-border);
 }
 
 .wb-tab {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: calc(var(--theme-radius) - 6px) calc(var(--theme-radius) - 6px) 0 0;
-  cursor: pointer;
-  font-size: 12.5px;
-  color: var(--theme-text-secondary);
+  height: 100%;
+  padding: 0 4px 0 12px;
+  border: 0;
+  border-top: 1px solid transparent;
+  border-right: 1px solid var(--vsc-border);
+  background: transparent;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: var(--vsc-tab-font-size);
   white-space: nowrap;
+  cursor: pointer;
 }
 
+/* 激活标签：顶部 1px 蓝线 + 编辑器底色，与下方编辑器连成一片。 */
 .wb-tab.is-active {
-  background: var(--theme-surface);
-  border-color: var(--theme-border);
-  color: var(--theme-text);
-  font-weight: 600;
+  background: var(--vsc-tab-active-bg);
+  color: var(--vsc-tab-active-fg);
+  border-top-color: var(--vsc-tab-active-border-top);
 }
 
-.wb-tab-dot {
-  width: 10px;
-  color: var(--theme-text-muted);
-}
-
-.wb-tab-dot.is-dirty {
-  color: var(--theme-accent);
-}
-
-.wb-tab-dot.is-error {
-  color: var(--theme-danger);
+.wb-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wb-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   border: 0;
   background: transparent;
-  color: var(--theme-text-muted);
-  cursor: pointer;
+  color: inherit;
   font-size: 13px;
   line-height: 1;
-  padding: 0 2px;
+  cursor: pointer;
 }
 
 .wb-tab-close:hover {
+  background: var(--vsc-list-hover);
+}
+
+/* 未保存是实心圆点，hover 时圆点变成 ×；保存失败是红点。 */
+.wb-tab-dot,
+.wb-tab-x {
+  display: none;
+}
+
+.wb-tab-dot {
+  font-size: 10px;
+}
+
+.wb-tab.is-dirty .wb-tab-dot,
+.wb-tab.is-error .wb-tab-dot {
+  display: block;
+}
+
+.wb-tab.is-error .wb-tab-dot {
   color: var(--theme-danger);
 }
 
-/* ===== 编辑器与状态栏 ===== */
+.wb-tab:hover .wb-tab-x {
+  display: block;
+}
+
+.wb-tab:hover .wb-tab-dot {
+  display: none;
+}
+
+/* ===== 编辑器 ===== */
 
 .wb-editor {
-  height: 480px;
-  border: 1px solid var(--theme-border);
-  border-radius: var(--theme-radius);
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 
 .wb-empty {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 480px;
-  border: 1px dashed var(--theme-border);
-  border-radius: var(--theme-radius);
+  min-height: 0;
+  padding: 0 24px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 13px;
+  text-align: center;
 }
+
+.wb-alert {
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--theme-danger);
+  color: var(--theme-danger);
+  font-size: 12px;
+}
+
+/* ===== 编辑器状态项（Teleport 进通栏状态栏） ===== */
 
 .wb-status {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 6px 10px;
-  border: 1px solid var(--theme-border);
-  border-radius: calc(var(--theme-radius) - 4px);
-  background: var(--theme-surface-muted);
-  font-size: 12px;
-  color: var(--theme-text-secondary);
+  height: 100%;
+  min-width: 0;
+}
+
+.wb-status-item {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 8px;
+  white-space: nowrap;
 }
 
 .wb-status-item.is-dirty {
   color: var(--theme-accent);
-  font-weight: 600;
 }
 
 .wb-status-item.is-error {
   color: var(--theme-danger);
-  font-weight: 600;
 }
 
 .wb-status-item.is-warn {
@@ -211,10 +258,9 @@
 }
 
 .wb-status-message {
-  margin-left: auto;
-  max-width: 60%;
+  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--theme-text-muted);
+  color: var(--vsc-tab-inactive-fg);
 }

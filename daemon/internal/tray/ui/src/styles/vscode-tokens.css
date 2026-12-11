@@ -1,0 +1,89 @@
+/* VS Code 视觉语言的变量：配色（Dark Modern / Light Modern）与关键尺寸。
+
+   与 theme.css 并存：看板与设置页继续用 --theme-*，工作台外壳与工作台页用 --vsc-*。
+   主题绑定沿用现有的 data-theme / prefers-color-scheme，不新增第二套开关：
+   浅色是 :root 默认值，深色由系统偏好或显式 data-theme='dark' 覆盖。 */
+
+:root {
+  /* ===== Light Modern ===== */
+  --vsc-activitybar-bg: #f8f8f8;
+  --vsc-activitybar-fg: #3b3b3b;
+  --vsc-activitybar-inactive: #6f6f6f;
+  --vsc-activitybar-active-border: #0078d4;
+  --vsc-sidebar-bg: #f8f8f8;
+  --vsc-sidebar-fg: #3b3b3b;
+  --vsc-editor-bg: #ffffff;
+  --vsc-editor-fg: #3b3b3b;
+  --vsc-tabs-bg: #f8f8f8;
+  --vsc-tab-active-bg: #ffffff;
+  --vsc-tab-active-fg: #3b3b3b;
+  --vsc-tab-inactive-fg: #6f6f6f;
+  --vsc-tab-active-border-top: #0078d4;
+  --vsc-statusbar-bg: #f8f8f8;
+  --vsc-statusbar-fg: #3b3b3b;
+  --vsc-border: #e5e5e5;
+  --vsc-list-hover: #f0f0f0;
+  --vsc-list-active: #e4e6f1;
+  /* 浅色只有一档选中底色：失焦时与激活同色。 */
+  --vsc-list-inactive: #e4e6f1;
+
+  /* ===== 关键尺寸（与主题无关，只定义一次） ===== */
+  --vsc-activitybar-width: 48px;
+  --vsc-activitybar-item-height: 48px;
+  --vsc-sidebar-width: 300px;
+  --vsc-tab-height: 35px;
+  --vsc-statusbar-height: 22px;
+  --vsc-tree-row-height: 22px;
+  --vsc-tree-font-size: 13px;
+  --vsc-tab-font-size: 13px;
+  --vsc-statusbar-font-size: 12px;
+  --vsc-tree-indent: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme='light']) {
+    /* ===== Dark Modern ===== */
+    --vsc-activitybar-bg: #181818;
+    --vsc-activitybar-fg: #cccccc;
+    --vsc-activitybar-inactive: #868686;
+    --vsc-activitybar-active-border: #0078d4;
+    --vsc-sidebar-bg: #181818;
+    --vsc-sidebar-fg: #cccccc;
+    --vsc-editor-bg: #1f1f1f;
+    --vsc-editor-fg: #cccccc;
+    --vsc-tabs-bg: #181818;
+    --vsc-tab-active-bg: #1f1f1f;
+    --vsc-tab-active-fg: #ffffff;
+    --vsc-tab-inactive-fg: #9d9d9d;
+    --vsc-tab-active-border-top: #0078d4;
+    --vsc-statusbar-bg: #181818;
+    --vsc-statusbar-fg: #cccccc;
+    --vsc-border: #2b2b2b;
+    --vsc-list-hover: #2a2d2e;
+    --vsc-list-active: #04395e;
+    --vsc-list-inactive: #37373d;
+  }
+}
+
+html[data-theme='dark'] {
+  /* ===== Dark Modern ===== */
+  --vsc-activitybar-bg: #181818;
+  --vsc-activitybar-fg: #cccccc;
+  --vsc-activitybar-inactive: #868686;
+  --vsc-activitybar-active-border: #0078d4;
+  --vsc-sidebar-bg: #181818;
+  --vsc-sidebar-fg: #cccccc;
+  --vsc-editor-bg: #1f1f1f;
+  --vsc-editor-fg: #cccccc;
+  --vsc-tabs-bg: #181818;
+  --vsc-tab-active-bg: #1f1f1f;
+  --vsc-tab-active-fg: #ffffff;
+  --vsc-tab-inactive-fg: #9d9d9d;
+  --vsc-tab-active-border-top: #0078d4;
+  --vsc-statusbar-bg: #181818;
+  --vsc-statusbar-fg: #cccccc;
+  --vsc-border: #2b2b2b;
+  --vsc-list-hover: #2a2d2e;
+  --vsc-list-active: #04395e;
+  --vsc-list-inactive: #37373d;
+}
