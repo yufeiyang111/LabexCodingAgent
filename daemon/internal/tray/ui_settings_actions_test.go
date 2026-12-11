@@ -278,9 +278,17 @@ func TestNewEndpointsReturn503WhenNotWired(t *testing.T) {
 	}
 }
 
-func TestUIActionBodyLimitRaisedToEightMegabytes(t *testing.T) {
-	if MaxUIActionBodyBytes != 8<<20 {
-		t.Fatalf("批次二请求体上限必须是 8 MB，实际 %d", MaxUIActionBodyBytes)
+func TestUIActionBodyLimitCoversWorkspaceWrites(t *testing.T) {
+	// 写文件接口要传整份内容，JSON 编码还会让引号、换行、非 ASCII 字符膨胀，
+	// 所以请求体上限必须高于单文件上限：否则「能打开但存不回去」。
+	if MaxUIActionBodyBytes <= workspaceMaxFileBytes {
+		t.Fatalf("请求体上限必须高于单文件上限：body=%d file=%d",
+			MaxUIActionBodyBytes, workspaceMaxFileBytes)
+	}
+	// 单文件上限必须高于 Monaco 的降级阈值（20 MB / 30 万行），
+	// 否则「大文件能打开但不着色」这一档不存在，用户只会看到 413。
+	if workspaceMaxFileBytes <= 20<<20 {
+		t.Fatalf("单文件上限必须高于 Monaco 的 20 MB 降级阈值：%d", workspaceMaxFileBytes)
 	}
 
 	var seenLen int
@@ -292,7 +300,7 @@ func TestUIActionBodyLimitRaisedToEightMegabytes(t *testing.T) {
 	})
 	cookie := sessionCookieWithCaps(t, srv, origin, CapabilityPair)
 
-	// 4 MB 请求体必须能读到 handler：4 KB → 1 MB → 8 MB 逐批放宽。
+	// 4 MB 请求体必须能读到 handler。
 	bigCode := strings.Repeat("A", 4*1024*1024)
 	payload, err := json.Marshal(PairRequest{ServerURL: "https://labex.example.com", Code: bigCode})
 	if err != nil {

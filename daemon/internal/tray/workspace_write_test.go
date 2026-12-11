@@ -56,7 +56,7 @@ func TestWorkspaceFileWriteSavesAtomicallyAndEnforcesLimits(t *testing.T) {
 	}
 
 	// 超过写入上限 → 413 file_too_large，且磁盘不变。
-	oversize := strings.Repeat("a", workspaceWriteMaxBytes+1)
+	oversize := strings.Repeat("a", workspaceMaxFileBytes+1)
 	payload, _ = json.Marshal(WorkspaceWriteRequest{ProjectID: 42, Path: "src/new.txt", Content: oversize})
 	resp, body = doJSONPost(t, f.srv.URL()+"api/workspace/file", "", f.origin, "application/json", string(payload), cookie)
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(body, "file_too_large") {
@@ -65,6 +65,51 @@ func TestWorkspaceFileWriteSavesAtomicallyAndEnforcesLimits(t *testing.T) {
 	saved, _ = os.ReadFile(filepath.Join(f.root, "src", "new.txt"))
 	if string(saved) != "second\n" {
 		t.Fatalf("超限写入不得改动磁盘：%q", saved)
+	}
+}
+
+// TestWorkspaceLargeFileRoundTripsWholeContent 验证大文件「打开 → 原样存回」不丢内容。
+//
+// 这是取消预览截断后的核心契约：能打开的文件必须能完整存回去。
+// 3 MB 文本远超旧预览上限（2 MB / 2000 行），若还有截断，这里会立刻失败。
+func TestWorkspaceLargeFileRoundTripsWholeContent(t *testing.T) {
+	f := newWorkspaceFixture(t)
+	// 3 MB，行数远超 2000，且尾部有可辨识的哨兵。
+	body := strings.Repeat("line\n", 600_000) + "SENTINEL-TAIL\n"
+	writeFixtureFile(t, f.root, "big.txt", []byte(body))
+	cookie := f.writeCookie(t)
+
+	resp, raw := doJSONGet(t, f.fileURL(42, "big.txt", ""), f.origin, cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("大文件必须能打开：%d %s", resp.StatusCode, raw)
+	}
+	var read WorkspaceFile
+	if err := json.Unmarshal([]byte(raw), &read); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if read.Content != body {
+		t.Fatalf("必须整份返回：期望 %d 字节，实际 %d 字节", len(body), len(read.Content))
+	}
+	if !strings.Contains(read.Content, "SENTINEL-TAIL") {
+		t.Fatal("尾部内容必须存在，不能是前若干行")
+	}
+
+	// 原样写回（加一行），磁盘上必须完整。
+	next := read.Content + "appended\n"
+	payload, _ := json.Marshal(WorkspaceWriteRequest{ProjectID: 42, Path: "big.txt", Content: next})
+	resp, raw = doJSONPost(t, f.srv.URL()+"api/workspace/file", "", f.origin, "application/json", string(payload), cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("大文件必须能存回：%d %s", resp.StatusCode, raw)
+	}
+	saved, err := os.ReadFile(filepath.Join(f.root, "big.txt"))
+	if err != nil {
+		t.Fatalf("读回磁盘失败：%v", err)
+	}
+	if string(saved) != next {
+		t.Fatalf("存回后磁盘必须完整：期望 %d 字节，实际 %d 字节", len(next), len(saved))
+	}
+	if !strings.Contains(string(saved), "SENTINEL-TAIL") {
+		t.Fatal("存回后尾部哨兵必须还在")
 	}
 }
 

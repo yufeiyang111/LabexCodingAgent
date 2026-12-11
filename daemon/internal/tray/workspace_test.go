@@ -212,7 +212,7 @@ func TestWorkspaceFileGetReturnsContentMtimeAndNotModified(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &file); err != nil {
 		t.Fatalf("decode file: %v", err)
 	}
-	if file.Content != "package main\n" || file.Path != "src/main.go" || file.Truncated || file.MTime <= 0 {
+	if file.Content != "package main\n" || file.Path != "src/main.go" || file.MTime <= 0 {
 		t.Fatalf("文件响应不对：%+v", file)
 	}
 
@@ -235,13 +235,14 @@ func TestWorkspaceFileGetReturnsContentMtimeAndNotModified(t *testing.T) {
 	}
 }
 
-func TestWorkspaceFileGetRejectsBinaryAndOversizeAndTruncatesPreview(t *testing.T) {
+func TestWorkspaceFileGetReturnsWholeFileAndRejectsBinaryAndOversize(t *testing.T) {
 	f := newWorkspaceFixture(t)
 	binary := make([]byte, 64)
 	binary[10] = 0
 	writeFixtureFile(t, f.root, "bin.dat", binary)
-	writeFixtureFile(t, f.root, "huge.bin", make([]byte, workspaceHardMaxBytes+1))
-	big := strings.Repeat("line\n", 600_000) // > 2 MB
+	writeFixtureFile(t, f.root, "huge.bin", make([]byte, workspaceMaxFileBytes+1))
+	// 3 MB 文本：远超旧预览上限，必须整份返回，不能只给前若干行。
+	big := strings.Repeat("line\n", 600_000)
 	writeFixtureFile(t, f.root, "big.txt", []byte(big))
 	// 非法 UTF-8 文本：按 UTF-8 解码成替换字符，不报错。
 	writeFixtureFile(t, f.root, "latin.txt", []byte{'c', 'a', 'f', 0xE9, '\n'})
@@ -257,20 +258,24 @@ func TestWorkspaceFileGetRejectsBinaryAndOversizeAndTruncatesPreview(t *testing.
 
 	resp, body = doJSONGet(t, f.fileURL(42, "huge.bin", ""), f.origin, cookie)
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(body, "file_too_large") {
-		t.Fatalf("超过硬上限必须 413 file_too_large：%d %s", resp.StatusCode, body)
+		t.Fatalf("超过单文件上限必须 413 file_too_large：%d %s", resp.StatusCode, body)
 	}
 
 	resp, body = doJSONGet(t, f.fileURL(42, "big.txt", ""), f.origin, cookie)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("超大文本必须可预览：%d %s", resp.StatusCode, body)
+		t.Fatalf("大文本必须可打开：%d %s", resp.StatusCode, body)
 	}
 	var file WorkspaceFile
 	if err := json.Unmarshal([]byte(body), &file); err != nil {
 		t.Fatalf("decode big: %v", err)
 	}
-	if !file.Truncated || strings.Count(file.Content, "\n") != workspacePreviewMaxLines {
-		t.Fatalf("超过预览上限必须截断到 %d 行：truncated=%v lines=%d",
-			workspacePreviewMaxLines, file.Truncated, strings.Count(file.Content, "\n"))
+	// 全量：字节与行数都与磁盘一致，没有截断。
+	if file.Content != big {
+		t.Fatalf("必须返回全部内容：期望 %d 字节，实际 %d 字节",
+			len(big), len(file.Content))
+	}
+	if file.Size != int64(len(big)) {
+		t.Fatalf("size 必须是磁盘真实大小：%d，期望 %d", file.Size, len(big))
 	}
 
 	resp, body = doJSONGet(t, f.fileURL(42, "latin.txt", ""), f.origin, cookie)

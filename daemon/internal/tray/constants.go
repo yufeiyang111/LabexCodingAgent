@@ -21,18 +21,34 @@ const (
 	// DefaultUISessionTTL 本机 UI 内存 session 默认有效期。
 	DefaultUISessionTTL = 12 * time.Hour
 
+	// 工作台（批次二）可调参数集中在这里，handler 里不散落魔法数字。
+	//
+	// 工作台不截断文件：打开一个文件就要看到它的全部内容。部分预览会给用户一个
+	// 会丢数据的编辑界面——保存会把预览到的那部分写回磁盘，尾部直接消失。
+	// 因此这里没有「预览上限」，只有一条单文件上限：读和写共用同一个数，
+	// 保证「能打开的文件一定能原样保存回去」。
+	workspaceTreePageLimit    = 200
+	workspaceBinaryProbeBytes = 8000
+
+	// workspaceMaxFileBytes 单文件上限，读写共用。
+	//
+	// 对齐 Monaco 的分层行为（textModel.js: LARGE_FILE_SIZE_THRESHOLD = 20 MB、
+	// LARGE_FILE_LINE_COUNT_THRESHOLD = 300K 行）：超过这两个阈值的文件 Monaco
+	// 会关掉语法着色与折叠，但仍能打开、编辑、保存。上限本身放在 256 MB——
+	// 比 Monaco 的降级阈值宽得多，留出「能打开但不着色」这一档。
+	//
+	// 不设无上限：这条链路上同一份内容会同时在内存里存在五份
+	// （os.ReadFile 的字节 + json.Marshal 的 buffer + 网络 + resp.json 的字符串 +
+	// Monaco 的 pieceTree），峰值约是文件大小的 5~6 倍，且 json.Marshal 期间
+	// 服务端同步阻塞，/api/status 也无法响应。
+	workspaceMaxFileBytes = 256 << 20
+
 	// MaxUIActionBodyBytes 本机 HTTP POST 动作请求体大小上限。
 	//
-	// 批次二提到 8 MB：写文件要传内容，覆盖 2 MB 预览上限加 JSON 编码膨胀。
-	MaxUIActionBodyBytes = 8 << 20
-
-	// 工作台（批次二）可调参数集中在这里，handler 里不散落魔法数字。
-	workspaceTreePageLimit    = 200
-	workspacePreviewMaxBytes  = 2 << 20
-	workspacePreviewMaxLines  = 2000
-	workspaceHardMaxBytes     = 20 << 20
-	workspaceBinaryProbeBytes = 8000
-	workspaceWriteMaxBytes    = 8 << 20
+	// 写文件接口要传整份内容，JSON 编码还会让引号、换行、非 ASCII 字符膨胀，
+	// 所以上限必须高于 workspaceMaxFileBytes，否则「能打开但存不回去」。
+	// 其余动作（配对、设置、同步）的请求体都远小于此，多出来的空间用不上也无害。
+	MaxUIActionBodyBytes = workspaceMaxFileBytes + (64 << 20)
 
 	// StatsDBFileName 统计库文件名，位于状态目录内（换存储位置后统计从空开始）。
 	StatsDBFileName = "stats.db"

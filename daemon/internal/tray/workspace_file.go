@@ -58,8 +58,9 @@ func serveWorkspaceFile(w http.ResponseWriter, r *http.Request, hub *StateHub, o
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "path 不是文件")
 		return
 	}
-	if info.Size() > workspaceHardMaxBytes {
-		writeAPIError(w, http.StatusRequestEntityTooLarge, "file_too_large", "文件超过大小上限")
+	if info.Size() > workspaceMaxFileBytes {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "file_too_large",
+			"文件超过 "+formatByteLimit(workspaceMaxFileBytes)+" 上限，无法打开")
 		return
 	}
 
@@ -78,8 +79,10 @@ func serveWorkspaceFile(w http.ResponseWriter, r *http.Request, hub *StateHub, o
 		writeAPIError(w, http.StatusInternalServerError, "read_failed", "读取文件失败")
 		return
 	}
-	if int64(len(content)) > workspaceHardMaxBytes {
-		writeAPIError(w, http.StatusRequestEntityTooLarge, "file_too_large", "文件超过大小上限")
+	// 大小在 Stat 与 ReadFile 之间可能变化，再判一次；这是唯一的内容限制。
+	if int64(len(content)) > workspaceMaxFileBytes {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "file_too_large",
+			"文件超过 "+formatByteLimit(workspaceMaxFileBytes)+" 上限，无法打开")
 		return
 	}
 	if hasBinaryNul(content) {
@@ -87,19 +90,12 @@ func serveWorkspaceFile(w http.ResponseWriter, r *http.Request, hub *StateHub, o
 		return
 	}
 
-	truncated := false
-	if int64(len(content)) > workspacePreviewMaxBytes {
-		truncated = true
-		content = firstLines(content, workspacePreviewMaxLines)
-	}
-
-	// 非 UTF-8 文本按 UTF-8 解码：json 编码会把非法序列写成替换字符，不做编码嗅探。
+	// 全量返回，不截断：截断会让「打开 → 保存」静默丢掉尾部内容。
 	writeJSONResponse(w, http.StatusOK, WorkspaceFile{
-		Path:      cleanRel,
-		Content:   string(content),
-		Size:      info.Size(),
-		MTime:     mtime,
-		Truncated: truncated,
+		Path:    cleanRel,
+		Content: string(content),
+		Size:    info.Size(),
+		MTime:   mtime,
 	}, false, false)
 }
 
@@ -126,7 +122,7 @@ func serveWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, hub *StateH
 		return
 	}
 
-	writer := &applier.Applier{Root: root, MaxFileBytes: workspaceWriteMaxBytes}
+	writer := &applier.Applier{Root: root, MaxFileBytes: workspaceMaxFileBytes}
 	if err := writer.Write(cleanRel, []byte(req.Content)); err != nil {
 		mapped := mapWorkspacePathError(err)
 		if mapped == nil {
@@ -155,7 +151,7 @@ func serveWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, hub *StateH
 	}, false, false)
 }
 
-// hasBinaryNul 按设计 §5.5 判定二进制：前 8000 字节含 NUL。
+// hasBinaryNul 按前 8000 字节是否含 NUL 判定二进制。
 func hasBinaryNul(content []byte) bool {
 	probe := content
 	if len(probe) > workspaceBinaryProbeBytes {
@@ -164,22 +160,12 @@ func hasBinaryNul(content []byte) bool {
 	return bytes.IndexByte(probe, 0) >= 0
 }
 
-// firstLines 取前 maxLines 行（含结尾换行）。
-func firstLines(content []byte, maxLines int) []byte {
-	if maxLines <= 0 {
-		return nil
+// formatByteLimit 把字节上限写成人类可读形式，用在错误信息里。
+func formatByteLimit(limit int64) string {
+	if limit%(1<<20) == 0 {
+		return strconv.FormatInt(limit>>20, 10) + " MB"
 	}
-	lines := 0
-	for i, b := range content {
-		if b != '\n' {
-			continue
-		}
-		lines++
-		if lines == maxLines {
-			return content[:i+1]
-		}
-	}
-	return content
+	return strconv.FormatInt(limit, 10) + " 字节"
 }
 
 func parseNonNegativeInt(raw string, fallback int) int {

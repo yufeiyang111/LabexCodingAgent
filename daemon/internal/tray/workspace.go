@@ -36,12 +36,13 @@ type WorkspaceTree struct {
 }
 
 // WorkspaceFile 是文件预览或保存结果；mtime 是 unix 纳秒，客户端原样回传做 304 判定。
+//
+// 内容总是全量返回，没有截断字段：截断会让「打开 → 保存」丢掉文件尾部。
 type WorkspaceFile struct {
-	Path      string `json:"path"`
-	Content   string `json:"content"`
-	Size      int64  `json:"size"`
-	MTime     int64  `json:"mtime"`
-	Truncated bool   `json:"truncated"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Size    int64  `json:"size"`
+	MTime   int64  `json:"mtime"`
 }
 
 // WorkspaceWriteRequest 是保存请求体。
