@@ -28,6 +28,7 @@
   --vsc-list-inactive: #e4e6f1;
 
   /* ===== 关键尺寸（与主题无关，只定义一次） ===== */
+  --vsc-menubar-height: 30px;
   --vsc-activitybar-width: 48px;
   --vsc-activitybar-item-height: 48px;
   --vsc-sidebar-width: 300px;

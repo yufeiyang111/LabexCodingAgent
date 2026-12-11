@@ -121,3 +121,53 @@ export async function flushMicrotasks(rounds = 10) {
 let stateSeq = 0
 export const freshStateModule = () =>
   import(`./composables/useDesktopState.js?fresh=${++stateSeq}`)
+
+// ===== 编辑器状态层测试共用（useEditor.test.mjs 与 useEditorTabs.test.mjs）=====
+
+export const filePayload = (path, content, overrides = {}) => ({
+  path,
+  content,
+  size: content.length,
+  mtime: 1000,
+  ...overrides,
+})
+
+// installEditor 装 fetch 路由与可控定时器：定时器不自动触发，测试手动 runTimers()。
+export function installEditor({ get, post } = {}) {
+  const calls = []
+  const timers = []
+  const globals = installGlobals({
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init, body: init.body })
+      if (init.method === 'POST') {
+        return post ? post(init) : makeJSONResponse(200, { path: 'x', size: 1, mtime: 2000 })
+      }
+      return get(url)
+    },
+  })
+  globalThis.setTimeout = (fn, ms) => {
+    timers.push({ fn, ms })
+    return timers.length
+  }
+  globalThis.clearTimeout = (handle) => {
+    if (handle) timers[handle - 1] = null
+  }
+  const runTimers = () => {
+    for (const timer of timers) {
+      if (timer) timer.fn()
+    }
+  }
+  return { calls, timers, runTimers, ...globals }
+}
+
+export const getByPath = (files, notModifiedMtime) => async (url) => {
+  const query = new URL(url, 'http://127.0.0.1/').searchParams
+  const path = query.get('path')
+  const mtime = query.get('mtime')
+  const file = files[path]
+  if (!file) return makeJSONResponse(404, { code: 'not_found', message: '文件不存在' })
+  if (mtime && notModifiedMtime && Number(mtime) === notModifiedMtime) {
+    return { ok: false, status: 304, async json() { return null } }
+  }
+  return makeJSONResponse(200, file)
+}

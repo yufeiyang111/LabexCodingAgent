@@ -19,6 +19,9 @@ const CSS_FILES = [
   'styles/vscode-editor.css',
   'styles/vscode-motion.css',
   'styles/vscode-menu.css',
+  'styles/vscode-menubar.css',
+  'styles/vscode-dialog.css',
+  'styles/vscode-icons.css',
 ]
 
 // 两套主题都必须定义的配色变量（Dark Modern / Light Modern）。
@@ -46,6 +49,7 @@ const COLOR_VARS = [
 
 // 关键尺寸（来源见设计 §3 的 VS Code 常量表）。
 const SIZE_VARS = [
+  ['--vsc-menubar-height', '30px'],
   ['--vsc-activitybar-width', '48px'],
   ['--vsc-activitybar-item-height', '48px'],
   ['--vsc-sidebar-width', '300px'],
@@ -174,9 +178,10 @@ test('Activity Bar / Side Bar / Status Bar 的骨架在 layout 文件里', async
   assert.match(active, /width:\s*2px/)
   assert.match(active, /left:\s*0/)
   assert.match(active, /var\(--vsc-activitybar-active-border\)/)
-  // 整页铺满且不整体滚动。
+  // 整页铺满且不整体滚动。高度写成 calc(100vh / var(--ui-zoom, 1))：
+  // 菜单「查看 → 放大/缩小」给根元素加 CSS zoom 后 100vh 会被一起放大。
   const app = blockOf(layout, '\\.vsc-app')
-  assert.match(app, /height:\s*100vh/)
+  assert.match(app, /height:\s*(calc\(100vh|100vh)/)
   assert.match(app, /overflow:\s*hidden/)
 })
 

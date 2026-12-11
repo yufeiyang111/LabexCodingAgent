@@ -51,6 +51,9 @@ const onKeydown = (event) => {
     editing.value = false
   }
 }
+
+// 菜单「转到 → 转到行…」复用这个输入：暴露 startEdit 给持有它的页面。
+defineExpose({ startEdit })
 </script>
 
 <template>

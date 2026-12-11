@@ -29,10 +29,15 @@ const WORKBENCH_FILES = [
   'components/QuickOpenPanel.vue',
   'components/WorkspaceBreadcrumbs.vue',
   'components/WorkbenchSidebarHeader.vue',
+  'components/MenuBar.vue',
+  'components/OpenFolderDialog.vue',
+  'components/AboutPanel.vue',
   'components/icons/icons.js',
   'components/icons/AppIcon.vue',
-  'components/icons/fileIcons.js',
   'components/icons/FileIcon.vue',
+  'components/icons/FolderIcon.vue',
+  'components/icons/setiIcon.js',
+  'components/icons/setiGlyphs.js',
   'composables/useWorkspace.js',
   'composables/useEditor.js',
   'composables/useEditorIO.js',
@@ -41,16 +46,28 @@ const WORKBENCH_FILES = [
   'composables/useTreeContextMenu.js',
   'composables/useWorkbenchShortcuts.js',
   'composables/useQuickOpen.js',
+  'composables/useMenuItems.js',
+  'composables/useMenuBar.js',
+  'composables/useMenuActions.js',
+  'composables/useOpenFolder.js',
+  'composables/useWorkspaceSelection.js',
+  'composables/useIconTheme.js',
+  'composables/uiZoom.js',
+  'composables/workbenchBridge.js',
   'composables/monacoSetup.js',
   'composables/languages.js',
   'composables/useSidebarWidth.js',
   'composables/statusSlot.js',
+  'constants.js',
   'styles/workbench.css',
   'styles/vscode-tokens.css',
   'styles/vscode-layout.css',
   'styles/vscode-editor.css',
   'styles/vscode-motion.css',
   'styles/vscode-menu.css',
+  'styles/vscode-menubar.css',
+  'styles/vscode-dialog.css',
+  'styles/vscode-icons.css',
 ]
 
 test('侧边栏在看板与设置之间加入工作台，hash 路由接受 #workbench', async () => {
@@ -85,10 +102,13 @@ test('工作台把编辑、切换、关闭与保存接到编辑器状态层', as
     'saveActive',
     'saveAllDirty',
     'toggleDir',
-    'selectProject',
   ]) {
     assert.match(view, new RegExp(`\\b${fn}\\b`), `WorkbenchView 必须使用 ${fn}`)
   }
+  // 项目切换拆到了 useWorkspaceSelection.js（WorkbenchView 要守 400 行门禁）。
+  const selection = await read('composables/useWorkspaceSelection.js')
+  assert.match(selection, /\bselectProject\b/)
+  assert.match(view, /useWorkspaceSelection/)
   assert.match(view, /EditorTabs/)
   assert.match(view, /FileTree/)
   assert.match(view, /MonacoHost/)
@@ -183,12 +203,12 @@ test('工作台新增文件均不超过 400 行', async () => {
 
 // ===== VS Code 视觉重构 =====
 
-test('Activity Bar 用三个内联 SVG 图标，不引入图标字体', async () => {
+test('Activity Bar 用三个内联 SVG 图标；图标字体只允许 Seti，不允许 codicon', async () => {
   const app = await read('App.vue')
   const icons = await read('components/icons/icons.js')
   const renderer = await read('components/icons/AppIcon.vue')
 
-  for (const name of ['dashboard', 'workbench', 'settings', 'folder', 'folderOpen', 'file']) {
+  for (const name of ['dashboard', 'workbench', 'settings']) {
     assert.match(icons, new RegExp(`\\b${name}:`), `icons.js 必须导出 ${name}`)
   }
   const pageIcons = [...app.matchAll(/icon:\s*'([a-zA-Z]+)'/g)].map((m) => m[1])
@@ -199,11 +219,17 @@ test('Activity Bar 用三个内联 SVG 图标，不引入图标字体', async ()
 
   assert.match(renderer, /viewBox="0 0 16 16"/, '图标必须是 16x16')
   assert.match(renderer, /stroke="currentColor"/, '图标颜色必须跟随文字颜色')
-  assert.equal(
-    /@font-face|\.ttf|\.woff|codicon/i.test(renderer + icons + app),
-    false,
-    '不得引入图标字体',
-  )
+
+  // 这条断言原本是「不得引入图标字体」，前提是「手画 SVG 更划算」。
+  // 第三轮改成官方 Seti 图标字体后判据换成了：字体必须是同源的 Seti，
+  // 不许出现 codicon（那是另一套图标字体），也不许从外联地址加载。
+  // 细节在 file-icons.test.mjs。
+  assert.equal(/codicon/i.test(renderer + icons + app), false, '不得引入 codicon')
+  const iconCss = await read('styles/vscode-icons.css')
+  const face = /@font-face\s*\{([^}]*)\}/.exec(iconCss)
+  assert.ok(face, 'Seti 字体必须在 vscode-icons.css 里声明')
+  assert.match(face[1], /seti\.woff/)
+  assert.equal(/https?:/.test(face[1]), false, '字体不得从外联地址加载')
 })
 
 test('Side Bar 宽度可拖拽并持久化到 localStorage', async () => {
@@ -252,4 +278,27 @@ test('编辑器状态栏通过 Teleport 进入通栏状态栏', async () => {
   assert.match(slot, /statusSlotEl/)
   assert.match(app, /vsc-statusbar/)
   assert.match(app, /vsc-statusbar-slot/)
+  // 插槽宿主必须是常驻元素：跟着 current 卸载的话，Teleport 目标会指向已卸载的节点，
+  // 从工作台切到看板再切回来时静默失败。只有宿主里面的内容才用 v-if。
+  const hostLine = app.split('\n').find((line) => line.includes('vsc-statusbar-slot')) || ''
+  assert.match(hostLine, /:ref="setStatusSlot"/)
+  assert.equal(/v-if|v-else|v-show/.test(hostLine), false, '插槽宿主不得随页面切换消失')
+})
+
+test('「加载更多」是树里的一行，按目录各自渲染', async () => {
+  const tree = await read('components/FileTree.vue')
+  const row = await read('components/FileTreeRow.vue')
+  const workspace = await read('composables/useWorkspace.js')
+
+  // 旧实现只看末行的父目录：根目录（空串）与夹在中间的大目录永远拿不到按钮。
+  assert.equal(/morePath/.test(tree), false, '不得再用 morePath 判断末行父目录')
+  assert.equal(/class="wb-tree-more"/.test(tree), false, '树底部不得再有独立的加载更多按钮')
+  // more 行由 visibleRows 按目录插入。
+  assert.match(workspace, /kind: 'more'/)
+  assert.match(workspace, /name: '加载更多'/)
+  // 行组件识别 more 行并渲染成整行按钮。
+  assert.match(row, /props\.row\.kind === 'more'/)
+  // 键盘落在 more 行上时 Enter 触发续拉，而不是当文件打开。
+  assert.match(tree, /row\.kind === 'more'/)
+  assert.match(tree, /loadMore/)
 })

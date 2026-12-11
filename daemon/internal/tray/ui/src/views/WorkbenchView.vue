@@ -4,7 +4,7 @@
 // 轮询只在工作台可见时进行：页面切换会让本组件卸载（App.vue 用 v-if），
 // 页面被切到后台（document.hidden）时也停。关窗口时在 pagehide 先用正常请求
 // 刷一次脏文件，beforeunload 的 keepalive 请求只做兜底（设计 §5.3）。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import EditorStatusBar from '../components/EditorStatusBar.vue'
 import EditorTabs from '../components/EditorTabs.vue'
 import FileTree from '../components/FileTree.vue'
@@ -15,7 +15,6 @@ import TreeContextMenu from '../components/TreeContextMenu.vue'
 import WorkbenchSidebarHeader from '../components/WorkbenchSidebarHeader.vue'
 import WorkspaceBreadcrumbs from '../components/WorkspaceBreadcrumbs.vue'
 import { statusSlotEl } from '../composables/statusSlot.js'
-import { uiState } from '../composables/useDesktopState.js'
 import {
   activateTab,
   activeTab,
@@ -33,6 +32,7 @@ import {
   uiEditor,
   updateContent,
 } from '../composables/useEditor.js'
+import { openFolderDialog } from '../composables/useOpenFolder.js'
 import { sessionUnavailableReason } from '../composables/useSession.js'
 import {
   applySidebarWidth,
@@ -45,7 +45,6 @@ import {
   expandTo,
   refreshExpanded,
   renameNode,
-  selectProject,
   toggleDir,
   uiWorkspace,
   visibleRows,
@@ -54,11 +53,12 @@ import {
 import { useQuickOpen } from '../composables/useQuickOpen.js'
 import { useTreeContextMenu } from '../composables/useTreeContextMenu.js'
 import { useWorkbenchShortcuts } from '../composables/useWorkbenchShortcuts.js'
+import { useWorkspaceSelection } from '../composables/useWorkspaceSelection.js'
+import { workbenchHost } from '../composables/workbenchBridge.js'
 
-const bindings = computed(() =>
-  uiState.snapshot && Array.isArray(uiState.snapshot.bindings) ? uiState.snapshot.bindings : [],
-)
-const projectId = ref(null)
+// 工作区选择（候选列表、切换、关闭、恢复上次打开）在 useWorkspaceSelection.js。
+const { workspaceOptions, projectId, chooseProject, selectWorkspace, closeWorkspace, restoreWorkspace } =
+  useWorkspaceSelection()
 const readReason = computed(() => sessionUnavailableReason('workspace-read'))
 const rootError = computed(() => {
   const node = uiWorkspace.nodes['']
@@ -77,33 +77,11 @@ const indentLabel = computed(() => {
 // 正常情况返回空串，由模板渲染图标 + 两行文案；不可用时返回原因。
 const emptyText = computed(() => {
   if (readReason.value) return `工作台不可用：${readReason.value}`
-  if (bindings.value.length === 0) {
-    return '尚未绑定本地目录，工作台没有可显示的根目录。请先用 --bind 或 config.json 绑定目录。'
+  if (workspaceOptions.value.length === 0) {
+    return '尚未绑定本地目录，工作台没有可显示的根目录。请用「文件 → 打开文件夹…」选一个目录。'
   }
   return ''
 })
-
-function chooseProject(id) {
-  projectId.value = id
-  selectProject(id)
-}
-
-// 状态快照每 2 秒刷新一次：只有在没选中项目、或选中的项目已不在绑定列表里时才重选，
-// 否则会把已经展开的目录重置掉。
-watch(
-  bindings,
-  (list) => {
-    if (list.length === 0) {
-      projectId.value = null
-      return
-    }
-    if (projectId.value !== null && list.some((item) => item.projectId === projectId.value)) {
-      return
-    }
-    chooseProject(list[0].projectId)
-  },
-  { immediate: true },
-)
 
 let pollTimer = null
 
@@ -151,6 +129,10 @@ const sideEl = ref(null)
 const resizing = ref(false)
 const sidebarCollapsed = ref(false)
 let stopDrag = null
+
+const toggleSidebar = () => {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+}
 
 const onResizerMouseDown = (event) => {
   if (event.button !== 0 || stopDrag) return
@@ -237,9 +219,7 @@ const onEscape = () => {
 }
 
 const { onKeydown: onShortcutKeydown } = useWorkbenchShortcuts({
-  onToggleSidebar: () => {
-    sidebarCollapsed.value = !sidebarCollapsed.value
-  },
+  onToggleSidebar: toggleSidebar,
   onQuickOpen: () => quickOpen.open(),
   onEscape,
 })
@@ -270,6 +250,23 @@ const onCursor = (line, column) => setCursor(line, column)
 
 const onProjectChange = (id) => chooseProject(id)
 
+// ===== 与外壳的接线（菜单栏、打开文件夹对话框）=====
+
+const statusBarRef = ref(null)
+
+// 「转到 → 转到行…」复用状态栏那个行号输入。
+const startGotoLine = () => {
+  if (statusBarRef.value) statusBarRef.value.startEdit()
+}
+
+workbenchHost.value = {
+  toggleSidebar,
+  quickOpen: () => quickOpen.open(),
+  gotoLine: startGotoLine,
+  closeWorkspace,
+  selectWorkspace,
+}
+
 onMounted(() => {
   initSidebarWidth(window.localStorage)
   document.addEventListener('visibilitychange', onVisibility)
@@ -277,9 +274,11 @@ onMounted(() => {
   window.addEventListener('beforeunload', flushOnBeforeUnload)
   window.addEventListener('keydown', onShortcutKeydown)
   startPoll()
+  restoreWorkspace()
 })
 
 onBeforeUnmount(() => {
+  workbenchHost.value = null
   if (stopDrag) stopDrag()
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('pagehide', flushOnPageHide)
@@ -298,9 +297,10 @@ onBeforeUnmount(() => {
       :style="{ width: `${sidebarWidth}px` }"
     >
       <WorkbenchSidebarHeader
-        :bindings="bindings"
+        :options="workspaceOptions"
         :project-id="projectId"
         @change="onProjectChange"
+        @open="openFolderDialog"
       />
       <FileTree ref="treeRef" :active-path="activePath" @select="onSelect" @contextmenu="onRowContextMenu" />
       <div v-if="rootError" class="wb-side-note">{{ rootError }}</div>
@@ -363,6 +363,7 @@ onBeforeUnmount(() => {
 
     <Teleport v-if="statusSlotEl" :to="statusSlotEl">
       <EditorStatusBar
+        ref="statusBarRef"
         :cursor="uiEditor.cursor"
         :size="activeTab ? activeTab.size : 0"
         :dirty="Boolean(activeTab && activeTab.dirty)"

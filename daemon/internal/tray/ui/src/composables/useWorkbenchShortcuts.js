@@ -7,24 +7,26 @@
 
 import { activateTab, activeTab, closeTab, uiEditor } from './useEditor.js'
 
+// 标签导航只依赖 useEditor 这个单例，所以放在模块级导出：
+// 菜单栏的「下一个 / 上一个标签」与快捷键必须走同一份实现。
+export const stepTab = (delta) => {
+  const tabs = uiEditor.tabs
+  if (tabs.length === 0) return
+  const index = tabs.findIndex((tab) => tab.id === uiEditor.activeId)
+  const next = tabs[(index + delta + tabs.length) % tabs.length]
+  if (next) activateTab(next.id)
+}
+
+export const activateIndex = (index) => {
+  const tab = uiEditor.tabs[index]
+  if (tab) activateTab(tab.id)
+}
+
+export const closeActiveTab = () => {
+  if (activeTab.value) closeTab(activeTab.value.id)
+}
+
 export function useWorkbenchShortcuts({ onToggleSidebar, onQuickOpen, onEscape }) {
-  const stepTab = (delta) => {
-    const tabs = uiEditor.tabs
-    if (tabs.length === 0) return
-    const index = tabs.findIndex((tab) => tab.id === uiEditor.activeId)
-    const next = tabs[(index + delta + tabs.length) % tabs.length]
-    if (next) activateTab(next.id)
-  }
-
-  const activateIndex = (index) => {
-    const tab = uiEditor.tabs[index]
-    if (tab) activateTab(tab.id)
-  }
-
-  const closeActiveTab = () => {
-    if (activeTab.value) closeTab(activeTab.value.id)
-  }
-
   const onKeydown = (event) => {
     if (event.key === 'Escape') {
       if (onEscape && onEscape()) event.preventDefault()

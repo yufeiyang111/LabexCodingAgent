@@ -7,6 +7,7 @@
 import { reactive } from 'vue'
 import { sessionUnavailableReason } from './useSession.js'
 import { deletePath, makeDir, renamePath, writeFile } from './useEditorIO.js'
+import { currentZoom } from './uiZoom.js'
 
 export const parentPathOf = (path) => {
   const cut = String(path || '').lastIndexOf('/')
@@ -39,9 +40,11 @@ export function useTreeContextMenu({ getProjectId, onRenamed, onDeleted, onCreat
 
   const openAt = (event, row) => {
     event.preventDefault()
+    // 菜单是 fixed 定位：根元素有 CSS zoom 时 left/top 会被放大，坐标先除以 zoom。
+    const zoom = currentZoom()
     state.open = true
-    state.x = event.clientX
-    state.y = event.clientY
+    state.x = event.clientX / zoom
+    state.y = event.clientY / zoom
     state.target = { path: row.path, name: row.name, isDir: Boolean(row.isDir) }
     state.mode = ''
     state.draft = ''

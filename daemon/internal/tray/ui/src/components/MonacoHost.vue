@@ -9,6 +9,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { monaco, THEME_DARK, THEME_LIGHT } from '../composables/monacoSetup.js'
 import { useMonacoModels } from '../composables/useMonacoModels.js'
+import { editorHost } from '../composables/workbenchBridge.js'
 
 const props = defineProps({
   // 标签的稳定身份（useEditor.js 的 tab.uid），不是路径：重命名后 model 要留着。
@@ -183,9 +184,21 @@ const focusEditor = () => {
   if (editor) editor.focus()
 }
 
-defineExpose({ revealLine, focusEditor })
+// trigger 给菜单栏的「编辑 / 选择」用：editor.trigger 先查 action 再退回 command，
+// 所以 undo / redo / 全选 / 剪贴板 / 查找这些 id 都能直接用。
+const trigger = (source, id, payload) => {
+  if (editor) editor.trigger(source, id, payload)
+}
+
+defineExpose({ revealLine, focusEditor, trigger })
+
+// 自己登记进 workbenchBridge：菜单栏在 App.vue 里，拿不到这个 v-if 挂载的组件。
+onMounted(() => {
+  editorHost.value = { trigger }
+})
 
 onBeforeUnmount(() => {
+  editorHost.value = null
   window.removeEventListener('keydown', onKeydown)
   if (themeObserver) themeObserver.disconnect()
   themeObserver = null

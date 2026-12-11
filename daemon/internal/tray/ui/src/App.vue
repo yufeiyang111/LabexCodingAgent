@@ -7,7 +7,10 @@
 // 只有一层导航：Activity Bar 的三个图标就是三个页面。文件树属于工作台页自己的
 // Side Bar，不在导航里再套一层；看板与设置页没有 Side Bar，内容直接铺在页面区。
 import { computed, onMounted, ref, watch } from 'vue'
+import AboutPanel from './components/AboutPanel.vue'
 import AppIcon from './components/icons/AppIcon.vue'
+import MenuBar from './components/MenuBar.vue'
+import OpenFolderDialog from './components/OpenFolderDialog.vue'
 import DashboardView from './views/DashboardView.vue'
 import SettingsView from './views/SettingsView.vue'
 import WorkbenchView from './views/WorkbenchView.vue'
@@ -21,6 +24,7 @@ import {
 } from './composables/useDesktopState.js'
 import { consumeBootstrapOnce } from './composables/useSession.js'
 import { enterShuttingDown } from './composables/useDesktopState.js'
+import { initZoom } from './composables/uiZoom.js'
 
 const PAGES = [
   { id: 'dashboard', label: '看板', icon: 'dashboard' },
@@ -87,6 +91,7 @@ function onVisibility() {
 
 onMounted(() => {
   initTheme()
+  initZoom()
   consumeBootstrapOnce({ onServiceStopping: enterShuttingDown })
   startPolling()
   document.addEventListener('visibilitychange', onVisibility)
@@ -103,6 +108,8 @@ watch(
 
 <template>
   <div class="vsc-app">
+    <MenuBar />
+
     <nav class="vsc-activitybar" aria-label="页面导航">
       <button
         v-for="page in PAGES"
@@ -149,5 +156,8 @@ watch(
         </button>
       </div>
     </footer>
+
+    <OpenFolderDialog />
+    <AboutPanel />
   </div>
 </template>

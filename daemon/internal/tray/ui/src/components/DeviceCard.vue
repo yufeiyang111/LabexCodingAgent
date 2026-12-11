@@ -4,6 +4,7 @@
 // deviceId 的三态判定是契约：空 ID 不等于「未配对」，只有确认无凭据
 // （pairedKnown && !paired）才是未配对；状态未知时显示「状态未知」。
 import { computed } from 'vue'
+import { RELEASE_DOWNLOAD_URL } from '../constants.js'
 
 const props = defineProps({
   snapshot: { type: Object, default: null },
@@ -55,7 +56,7 @@ const pendingText = computed(() => {
         </a>
         <a
           class="btn"
-          href="https://github.com/yufeiyang111/LabexCodingAgent/releases"
+          :href="RELEASE_DOWNLOAD_URL"
           target="_blank"
           rel="noopener noreferrer"
         >

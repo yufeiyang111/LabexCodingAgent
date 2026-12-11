@@ -1,35 +1,44 @@
 <script setup>
-// Side Bar 顶部的项目选择器。
+// Side Bar 顶部的项目选择器 + 「打开」按钮。
 //
-// 多绑定时是下拉框，单绑定时是一行路径，没有绑定时只显示「工作台」。
-// 从 WorkbenchView.vue 拆出来：那一页已经贴着 400 行门禁。
+// 多工作区时是下拉框，单工作区时是一行路径，没有工作区时只显示「工作台」。
+// options 是云端绑定与本地文件夹合并后的列表（WorkbenchView 计算），每一项是
+// { id, label, path }；id 为负数表示本地文件夹。
 defineProps({
-  bindings: { type: Array, default: () => [] },
+  options: { type: Array, default: () => [] },
   projectId: { type: Number, default: null },
 })
 
-const emit = defineEmits(['change'])
+const emit = defineEmits(['change', 'open'])
 </script>
 
 <template>
   <div class="vsc-sidebar-header">
     <select
-      v-if="bindings.length > 1"
+      v-if="options.length > 1"
       class="vsc-sidebar-project"
       :value="projectId === null ? '' : projectId"
       @change="emit('change', Number($event.target.value))"
     >
-      <option v-for="binding in bindings" :key="binding.projectId" :value="binding.projectId">
-        {{ binding.projectId }} · {{ binding.localPath }}
+      <option v-for="option in options" :key="option.id" :value="option.id">
+        {{ option.label }}
       </option>
     </select>
     <span
-      v-else-if="bindings.length === 1"
+      v-else-if="options.length === 1"
       class="vsc-sidebar-path mono"
-      :title="bindings[0].localPath"
+      :title="options[0].path"
     >
-      {{ bindings[0].localPath }}
+      {{ options[0].path }}
     </span>
     <span v-else>工作台</span>
+    <button
+      type="button"
+      class="vsc-sidebar-open"
+      title="打开文件夹"
+      @click="emit('open')"
+    >
+      打开
+    </button>
   </div>
 </template>

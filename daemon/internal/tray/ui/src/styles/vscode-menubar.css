@@ -1,0 +1,84 @@
+/* 顶部菜单栏与下拉面板。
+
+   与外壳一致：无圆角、1px 边框、无阴影；背景用 --vsc-tab-active-bg，
+   深浅两套都跟着走。面板是 position: fixed，坐标由 MenuBar.vue 按标题位置算。 */
+
+.vsc-menubar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: stretch;
+  height: var(--vsc-menubar-height);
+  min-width: 0;
+  background: var(--vsc-activitybar-bg);
+  border-bottom: 1px solid var(--vsc-border);
+  font-size: 13px;
+  user-select: none;
+}
+
+.vsc-menubar-title {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--vsc-activitybar-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.vsc-menubar-title:hover,
+.vsc-menubar-title.is-open {
+  background: var(--vsc-list-hover);
+}
+
+.vsc-menu-panel {
+  position: fixed;
+  z-index: 40;
+  min-width: 180px;
+  padding: 4px 0;
+  border: 1px solid var(--vsc-border);
+  background: var(--vsc-tab-active-bg);
+  color: var(--vsc-editor-fg);
+  font-size: 13px;
+}
+
+.vsc-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vsc-menu-item:hover,
+.vsc-menu-item.is-active {
+  background: var(--vsc-list-hover);
+}
+
+.vsc-menu-item:disabled {
+  color: var(--vsc-tab-inactive-fg);
+  cursor: default;
+}
+
+.vsc-menu-item:disabled:hover {
+  background: transparent;
+}
+
+.vsc-menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--vsc-border);
+}
+
+.vsc-menu-empty {
+  padding: 4px 12px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 12px;
+}

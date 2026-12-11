@@ -133,6 +133,16 @@ export async function activateTab(id) {
   if (findTab(id)) state.activeId = id
 }
 
+// resetStatusWhenNoTabs 在标签全部关掉后把状态栏复位。
+//
+// 没有文件时光标行列与「已保存。」都是上一个文件的残留：用户看到的行号指向一个
+// 已经不存在的编辑器。closeTab 与 closeTabsUnder 都要走这一段。
+const resetStatusWhenNoTabs = () => {
+  if (state.activeId !== '') return
+  state.cursor = { line: 1, column: 1 }
+  state.statusMessage = ''
+}
+
 // closeTab 关闭标签；脏标签先保存。
 export async function closeTab(id) {
   const tab = findTab(id)
@@ -146,6 +156,7 @@ export async function closeTab(id) {
     const fallback = next[Math.min(index, next.length - 1)]
     state.activeId = fallback ? fallback.id : ''
   }
+  resetStatusWhenNoTabs()
 }
 
 // updateContent 记入编辑内容并重新计时自动保存。
@@ -263,6 +274,13 @@ export function retargetTabs(from, to) {
   if (remap.has(state.activeId)) state.activeId = remap.get(state.activeId)
 }
 
+// closeAllTabs 关掉全部标签（关闭文件夹时用）；脏标签照旧先保存。
+export async function closeAllTabs() {
+  for (const tab of [...state.tabs]) {
+    await closeTab(tab.id)
+  }
+}
+
 // closeTabsUnder 关掉 path 及其子目录下已打开的标签（删除文件/目录后调用）。
 export function closeTabsUnder(path) {
   if (!path) return
@@ -276,6 +294,7 @@ export function closeTabsUnder(path) {
     const fallback = state.tabs[state.tabs.length - 1]
     state.activeId = fallback ? fallback.id : ''
   }
+  resetStatusWhenNoTabs()
 }
 
 // cycleIndent 在 空格2 / 空格4 / Tab 之间循环；缩进按标签记忆。

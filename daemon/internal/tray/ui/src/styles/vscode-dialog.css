@@ -1,0 +1,190 @@
+/* 「打开文件夹」对话框与「关于」面板：居中浮层。
+
+   与外壳一致：无圆角、1px 边框、无阴影；遮罩用半透明黑，不加模糊。 */
+
+.vsc-dialog-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.vsc-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 86vw);
+  max-height: 80vh;
+  overflow-y: auto;
+  border: 1px solid var(--vsc-border);
+  background: var(--vsc-tab-active-bg);
+  color: var(--vsc-editor-fg);
+  font-size: 13px;
+}
+
+.vsc-dialog-title {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--vsc-border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vsc-dialog-section {
+  padding: 8px 16px 4px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.vsc-dialog-row {
+  display: flex;
+  align-items: stretch;
+}
+
+/* 列表项高 36px：名字一行、路径一行。
+   min-width: 0 + overflow: hidden 让超长路径省略而不是把对话框撑出横向滚动条。 */
+.vsc-dialog-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 16px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vsc-dialog-item:hover {
+  background: var(--vsc-list-hover);
+}
+
+.vsc-dialog-item.is-selected {
+  background: var(--vsc-list-active);
+}
+
+.vsc-dialog-item:disabled {
+  color: var(--vsc-tab-inactive-fg);
+  cursor: default;
+}
+
+.vsc-dialog-item:disabled:hover {
+  background: transparent;
+}
+
+.vsc-dialog-item-name,
+.vsc-dialog-item-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vsc-dialog-item-path {
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 12px;
+}
+
+.vsc-dialog-remove {
+  flex: none;
+  width: 56px;
+  border: 0;
+  border-left: 1px solid var(--vsc-border);
+  background: transparent;
+  color: var(--vsc-tab-inactive-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vsc-dialog-remove:hover {
+  background: var(--vsc-list-hover);
+  color: var(--theme-danger);
+}
+
+.vsc-dialog-manual {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px 4px;
+}
+
+.vsc-dialog-input {
+  flex: 1;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-editor-bg);
+  color: var(--vsc-editor-fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.vsc-dialog-input:focus {
+  outline: 1px solid var(--vsc-tab-active-border-top);
+  outline-offset: -1px;
+}
+
+.vsc-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.vsc-dialog-button {
+  height: 24px;
+  padding: 0 12px;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.vsc-dialog-button:hover {
+  background: var(--vsc-list-hover);
+}
+
+.vsc-dialog-button:disabled {
+  color: var(--vsc-tab-inactive-fg);
+  cursor: default;
+}
+
+.vsc-dialog-error {
+  padding: 8px 16px;
+  color: var(--theme-danger);
+  font-size: 12px;
+}
+
+.vsc-dialog-note,
+.vsc-dialog-empty {
+  padding: 8px 16px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 12px;
+}
+
+.vsc-about-row {
+  display: flex;
+  gap: 12px;
+  padding: 6px 16px;
+  font-size: 12px;
+}
+
+.vsc-about-label {
+  flex: none;
+  width: 96px;
+  color: var(--vsc-tab-inactive-fg);
+}
