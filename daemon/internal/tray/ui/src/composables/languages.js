@@ -34,3 +34,28 @@ export const languageForPath = (path) => {
     ? LANGUAGE_BY_EXTENSION[ext]
     : 'plaintext'
 }
+
+// Monaco 的大文件阈值，与 monaco-editor 0.58.0 的 textModel.js 保持一致：
+//   LARGE_FILE_SIZE_THRESHOLD      = 20 * 1024 * 1024
+//   LARGE_FILE_LINE_COUNT_THRESHOLD = 300 * 1000
+//
+// 超过任一阈值，Monaco 在创建 model 时就永久关闭语法着色、代码折叠、长行环绕、
+// sticky scroll 与光标多选高亮（textModel.js 的注释写明「under no circumstances」）。
+// 文件仍可打开、编辑、保存，只是没有颜色。
+//
+// 这两个数只用于给用户一句解释：没有它，用户看到一片灰只会以为编辑器坏了。
+export const LARGE_FILE_BYTES = 20 * 1024 * 1024
+export const LARGE_FILE_LINES = 300 * 1000
+
+export const isLargeFile = (content) => {
+  const text = String(content || '')
+  if (text.length > LARGE_FILE_BYTES) return true
+  let lines = 1
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) {
+      lines += 1
+      if (lines > LARGE_FILE_LINES) return true
+    }
+  }
+  return false
+}

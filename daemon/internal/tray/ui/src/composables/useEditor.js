@@ -6,14 +6,14 @@
 
 import { computed, reactive, readonly } from 'vue'
 import { SESSION_REASONS } from './labels.js'
-import { languageForPath } from './languages.js'
+import { isLargeFile, languageForPath } from './languages.js'
 import { readJSONResponse, sessionUnavailableReason, setSessionState, startJSONPost } from './useSession.js'
 
 export const AUTOSAVE_IDLE_MS = 1500
 export const EDITOR_POLL_MS = 2000
 
 const state = reactive({
-  // { id, projectId, path, language, content, savedContent, dirty, saving, saveError, saveMessage, mtime, size, truncated }
+  // { id, projectId, path, language, content, savedContent, dirty, saving, saveError, saveMessage, mtime, size }
   tabs: [],
   activeId: '',
   statusMessage: '',
@@ -107,12 +107,14 @@ export async function openFile({ projectId, path }) {
         saveMessage: '',
         mtime: data.mtime || 0,
         size: data.size || 0,
-        truncated: Boolean(data.truncated),
+        // Monaco 对超过 20 MB 或 30 万行的 model 永久关闭语法着色与折叠。
+        // 这里只记录事实，由状态栏向用户解释，不改编辑器行为。
+        largeFile: isLargeFile(data.content || ''),
       },
     ]
     state.activeId = id
     state.error = ''
-    state.statusMessage = data.truncated ? '文件超过预览上限，只显示前 2000 行。' : ''
+    state.statusMessage = ''
   } catch (err) {
     state.error = `无法打开文件：${err.message}`
   } finally {
@@ -242,7 +244,7 @@ export async function pollActiveFile() {
     tab.savedContent = tab.content
     tab.mtime = data.mtime || tab.mtime
     tab.size = data.size || tab.size
-    tab.truncated = Boolean(data.truncated)
+    tab.largeFile = isLargeFile(tab.content)
   } catch (_) {
     // 轮询失败不打扰用户：下一轮再试。
   }

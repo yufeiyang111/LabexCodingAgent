@@ -15,7 +15,6 @@ const filePayload = (path, content, overrides = {}) => ({
   content,
   size: content.length,
   mtime: 1000,
-  truncated: false,
   ...overrides,
 })
 
@@ -265,6 +264,30 @@ test('二进制与超限文件不建标签并如实记录原因', async () => {
   await m.openFile({ projectId: 42, path: 'huge.bin' })
   assert.equal(m.uiEditor.tabs.length, 0)
   assert.match(m.uiEditor.error, /超过大小上限/)
+})
+
+test('大文件全量载入并原样保存，不做截断', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read', 'workspace-write'])
+  // 3 MB 文本：后端现在整份返回，前端必须原样持有并可保存。
+  const big = 'line\n'.repeat(600_000)
+  const { calls } = installEditor({
+    get: getByPath({ 'big.txt': filePayload('big.txt', big) }),
+  })
+
+  await m.openFile({ projectId: 42, path: 'big.txt' })
+  assert.equal(m.activeTab.value.content.length, big.length, '必须持有完整内容')
+  assert.equal(m.activeTab.value.content, big)
+
+  // 改一个字再保存：写回去的是完整内容加改动，不是前若干行。
+  m.updateContent(m.activeTab.value.id, big + 'tail\n')
+  await m.saveActive()
+
+  const posts = calls.filter((c) => c.init.method === 'POST')
+  assert.equal(posts.length, 1)
+  const written = JSON.parse(posts[0].body).content
+  assert.equal(written.length, big.length + 5, '保存的必须是完整内容')
+  assert.ok(written.endsWith('tail\n'))
 })
 
 test('缺少 workspace-write 权限时保存不写盘并标红', async () => {

@@ -7,7 +7,7 @@ const props = defineProps({
   size: { type: Number, default: 0 },
   dirty: { type: Boolean, default: false },
   saveError: { type: Boolean, default: false },
-  truncated: { type: Boolean, default: false },
+  largeFile: { type: Boolean, default: false },
   message: { type: String, default: '' },
 })
 </script>
@@ -23,7 +23,9 @@ const props = defineProps({
     >
       {{ props.saveError ? '保存失败' : props.dirty ? '● 未保存' : '已保存' }}
     </span>
-    <span v-if="props.truncated" class="wb-status-item is-warn">已截断 · 只读</span>
+    <span v-if="props.largeFile" class="wb-status-item is-warn" title="Monaco 对超过 20 MB 或 30 万行的文件关闭语法着色与代码折叠；文件仍可编辑并保存">
+      大文件 · 已关闭语法着色
+    </span>
     <span class="wb-status-message">{{ props.message }}</span>
   </div>
 </template>

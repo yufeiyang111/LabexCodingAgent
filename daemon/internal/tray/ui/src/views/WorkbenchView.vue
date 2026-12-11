@@ -184,7 +184,6 @@ const onProjectChange = (event) => chooseProject(Number(event.target.value))
           v-if="activeTab"
           :model-value="activeTab.content"
           :language="activeTab.language"
-          :read-only="activeTab.truncated"
           @update:model-value="onInput"
           @cursor="onCursor"
           @save="saveActive"
@@ -196,7 +195,7 @@ const onProjectChange = (event) => chooseProject(Number(event.target.value))
           :size="activeTab ? activeTab.size : 0"
           :dirty="Boolean(activeTab && activeTab.dirty)"
           :save-error="Boolean(activeTab && activeTab.saveError)"
-          :truncated="Boolean(activeTab && activeTab.truncated)"
+          :large-file="Boolean(activeTab && activeTab.largeFile)"
           :message="uiEditor.statusMessage"
         />
       </section>
