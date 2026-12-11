@@ -17,8 +17,30 @@ type Config struct {
 	ServerURL string `json:"serverUrl"`
 	// Bindings 是 workspace → 本地目录的绑定。
 	Bindings []Binding `json:"bindings"`
+	// LocalFolders 是用户手工打开的本地目录，不属于任何云端项目。
+	//
+	// 它只服务桌面端工作台：同步只遍历 Bindings，本地文件夹绝不进同步路径。
+	LocalFolders []LocalFolder `json:"localFolders,omitempty"`
 	// AutoSync 是同步档位（L1 手动 / L2 自动）。
 	AutoSync bool `json:"autoSync"`
+}
+
+// LocalFolder 是用户手工打开的本地目录。
+//
+// ID 用负数（从 -1 开始），与云端 binding 的正 projectId 区分开：workspace 接口
+// 只认「有根的 id」，同步只遍历正数 id，两边不会互相串。
+//
+// 用负数 id 而不是「给 workspace 接口加一个任意绝对路径参数」，是为了不让 API 出现
+// 「传一个绝对路径就能读盘」的入口：路径安全（SafeRelPath / ResolveTarget）只在已知根
+// 的范围内成立，根本身必须来自用户显式登记的列表。
+type LocalFolder struct {
+	ID int `json:"id"`
+	// Path 是目录的绝对路径。
+	Path string `json:"path"`
+	// Name 默认取目录名。
+	Name string `json:"name,omitempty"`
+	// LastOpenedAt 是上次打开的 Unix 秒。
+	LastOpenedAt int64 `json:"lastOpenedAt"`
 }
 
 // Binding 是一条目录绑定。

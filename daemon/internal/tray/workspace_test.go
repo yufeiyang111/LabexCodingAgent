@@ -22,12 +22,19 @@ type workspaceFixture struct {
 func newWorkspaceFixture(t *testing.T) *workspaceFixture {
 	t.Helper()
 	root := t.TempDir()
-	hub := NewStateHub(AuthoritativeSources{
+	return newWorkspaceFixtureWithSources(t, root, AuthoritativeSources{
 		DaemonVersion: "v-test",
 		ReadBindings: func() ([]BindingStatus, error) {
 			return []BindingStatus{{ProjectID: 42, LocalPath: root, Cursor: 7}}, nil
 		},
 	})
+}
+
+// newWorkspaceFixtureWithSources 用调用方给的根目录与权威来源起一个工作台夹具；
+// 需要真实 config.json 的用例（workspace_roots_test.go）走这一条。
+func newWorkspaceFixtureWithSources(t *testing.T, root string, sources AuthoritativeSources) *workspaceFixture {
+	t.Helper()
+	hub := NewStateHub(sources)
 	hub.RefreshFromSources()
 
 	srv, err := StartUIServerWithOptions(hub, UIServerOptions{

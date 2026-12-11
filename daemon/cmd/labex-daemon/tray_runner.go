@@ -302,6 +302,8 @@ func buildTrayStateHub(store *device.CredentialStore, creds device.Credentials,
 			}
 		},
 		ReadBindings: func() ([]tray.BindingStatus, error) {
+			// 只遍历云端绑定：config.LocalFolders 是工作台自己的本地文件夹，
+			// 绝不能进同步路径（workspace_roots.go 里的负数 id 只给工作台用）。
 			out := make([]tray.BindingStatus, 0, len(bindings))
 			for _, b := range bindings {
 				cur, err := sync.ReadWorkspaceCursor(stateDir, b.ProjectID)

@@ -80,8 +80,10 @@ type WorkspacePathResult struct {
 	Path string `json:"path"`
 }
 
-// workspaceRoot 从状态快照的绑定列表里取 projectId 对应的本地目录。
+// workspaceRoot 取 projectId 对应的本地目录。
 //
+// 先查状态快照的绑定列表（正数 id 的云端项目），查不到再查 config.json 的
+// localFolders（负数 id 的本地文件夹）。两处都查不到才是 workspace_not_bound。
 // 多绑定时由前端做项目切换器，后端不猜。
 func workspaceRoot(hub *StateHub, projectID int) (string, *ActionError) {
 	if hub == nil {
@@ -95,6 +97,13 @@ func workspaceRoot(hub *StateHub, projectID int) (string, *ActionError) {
 			return "", &ActionError{StatusCode: http.StatusNotFound, Code: "workspace_not_bound", Message: "该项目的绑定目录为空"}
 		}
 		return binding.LocalPath, nil
+	}
+	localRoot, actionErr := localFolderRoot(hub, projectID)
+	if actionErr != nil {
+		return "", actionErr
+	}
+	if localRoot != "" {
+		return localRoot, nil
 	}
 	return "", &ActionError{StatusCode: http.StatusNotFound, Code: "workspace_not_bound", Message: "projectId 不在绑定列表里"}
 }

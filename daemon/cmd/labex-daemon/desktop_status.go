@@ -74,6 +74,8 @@ func buildServiceStateHub(store *device.CredentialStore, stateDir string) *tray.
 			}
 		},
 		ReadBindings: func() ([]tray.BindingStatus, error) {
+			// 只取 config.Bindings：config.LocalFolders 是工作台自己的本地文件夹，
+			// 绝不能进同步路径（workspace_roots.go 里的负数 id 只给工作台用）。
 			config, err := device.LoadConfig("")
 			if err != nil {
 				return nil, err

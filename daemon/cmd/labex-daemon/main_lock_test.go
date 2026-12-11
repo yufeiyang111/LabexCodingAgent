@@ -79,6 +79,30 @@ func TestResolveBindingsSupportsRepeatableFlagsAndRejectsDuplicateDirectory(t *t
 	}
 }
 
+// TestResolveBindingsIgnoresLocalFolders：同步只遍历 config.Bindings。
+// config.LocalFolders 是工作台自己的本地文件夹（负数 id），绝不能进同步路径。
+func TestResolveBindingsIgnoresLocalFolders(t *testing.T) {
+	base := t.TempDir()
+	cloudDir := filepath.Join(base, "cloud")
+	localDir := filepath.Join(base, "local")
+	for _, dir := range []string{cloudDir, localDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	bindings, err := resolveBindings(device.Config{
+		Bindings:     []device.Binding{{ProjectID: 42, LocalPath: cloudDir}},
+		LocalFolders: []device.LocalFolder{{ID: -1, Path: localDir, Name: "local", LastOpenedAt: 1}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("resolveBindings: %v", err)
+	}
+	if len(bindings) != 1 || bindings[0].ProjectID != 42 || bindings[0].LocalPath != cloudDir {
+		t.Fatalf("同步绑定里只该有云端项目：%+v", bindings)
+	}
+}
+
 func TestRunDaemonRefusesSecondProcessOnSameDirectoryWithExplicitError(t *testing.T) {
 	cfgRoot := t.TempDir()
 	t.Setenv("LOCALAPPDATA", cfgRoot)
