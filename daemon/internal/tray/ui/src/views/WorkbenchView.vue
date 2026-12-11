@@ -1,5 +1,5 @@
 <script setup>
-// 工作台：左侧文件树 + 右侧多标签编辑器。
+// 工作台：Side Bar 文件树 + 编辑器区（标签条 + Monaco）。
 //
 // 轮询只在工作台可见时进行：页面切换会让本组件卸载（App.vue 用 v-if），
 // 页面被切到后台（document.hidden）时也停。关窗口时在 pagehide 先用正常请求
@@ -9,6 +9,7 @@ import EditorStatusBar from '../components/EditorStatusBar.vue'
 import EditorTabs from '../components/EditorTabs.vue'
 import FileTree from '../components/FileTree.vue'
 import MonacoHost from '../components/MonacoHost.vue'
+import { statusSlotEl } from '../composables/statusSlot.js'
 import { uiState } from '../composables/useDesktopState.js'
 import {
   activateTab,
@@ -23,6 +24,12 @@ import {
   updateContent,
 } from '../composables/useEditor.js'
 import { sessionUnavailableReason } from '../composables/useSession.js'
+import {
+  applySidebarWidth,
+  commitSidebarWidth,
+  initSidebarWidth,
+  sidebarWidth,
+} from '../composables/useSidebarWidth.js'
 import {
   refreshExpanded,
   selectProject,
@@ -39,6 +46,14 @@ const readReason = computed(() => sessionUnavailableReason('workspace-read'))
 const rootError = computed(() => {
   const node = uiWorkspace.nodes['']
   return (node && node.error) || uiWorkspace.error || ''
+})
+const activePath = computed(() => (activeTab.value ? activeTab.value.path : ''))
+const emptyText = computed(() => {
+  if (readReason.value) return `工作台不可用：${readReason.value}`
+  if (bindings.value.length === 0) {
+    return '尚未绑定本地目录，工作台没有可显示的根目录。请先用 --bind 或 config.json 绑定目录。'
+  }
+  return '从左侧选择一个文件开始编辑。'
 })
 
 function chooseProject(id) {
@@ -104,7 +119,33 @@ const flushOnBeforeUnload = () => {
   saveAllDirty({ unload: true })
 }
 
+// 拖拽 Side Bar 右边缘调宽：拖拽中只改运行时宽度，松手才写 localStorage。
+const sideEl = ref(null)
+const resizing = ref(false)
+let stopDrag = null
+
+const onResizerMouseDown = (event) => {
+  if (event.button !== 0 || stopDrag) return
+  event.preventDefault()
+  const left = sideEl.value ? sideEl.value.getBoundingClientRect().left : 0
+  const onMove = (moveEvent) => applySidebarWidth(moveEvent.clientX - left)
+  const onUp = () => {
+    stopDrag()
+    commitSidebarWidth(window.localStorage)
+  }
+  stopDrag = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    stopDrag = null
+    resizing.value = false
+  }
+  resizing.value = true
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+}
+
 onMounted(() => {
+  initSidebarWidth(window.localStorage)
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('pagehide', flushOnPageHide)
   window.addEventListener('beforeunload', flushOnBeforeUnload)
@@ -112,6 +153,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (stopDrag) stopDrag()
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('pagehide', flushOnPageHide)
   window.removeEventListener('beforeunload', flushOnBeforeUnload)
@@ -137,68 +179,63 @@ const onProjectChange = (event) => chooseProject(Number(event.target.value))
 </script>
 
 <template>
-  <div class="wb">
-    <div class="wb-head">
-      <h2 class="card-title">工作台</h2>
-      <div class="wb-head-right">
+  <div class="wb" :class="{ 'is-resizing': resizing }">
+    <aside ref="sideEl" class="vsc-sidebar" :style="{ width: `${sidebarWidth}px` }">
+      <div class="vsc-sidebar-header">
         <select
           v-if="bindings.length > 1"
-          class="field-input wb-project"
+          class="vsc-sidebar-project"
           :value="projectId === null ? '' : projectId"
           @change="onProjectChange"
         >
-          <option
-            v-for="binding in bindings"
-            :key="binding.projectId"
-            :value="binding.projectId"
-          >
+          <option v-for="binding in bindings" :key="binding.projectId" :value="binding.projectId">
             {{ binding.projectId }} · {{ binding.localPath }}
           </option>
         </select>
-        <span v-else-if="bindings.length === 1" class="mono wb-path">
+        <span
+          v-else-if="bindings.length === 1"
+          class="vsc-sidebar-path mono"
+          :title="bindings[0].localPath"
+        >
           {{ bindings[0].localPath }}
         </span>
+        <span v-else>工作台</span>
       </div>
-    </div>
 
-    <div v-if="readReason" class="alert is-danger">工作台不可用：{{ readReason }}</div>
-    <div v-else-if="bindings.length === 0" class="empty-note">
-      尚未绑定本地目录，工作台没有可显示的根目录。请先用 --bind 或 config.json 绑定目录。
-    </div>
+      <FileTree :active-path="activePath" @select="onSelect" />
+      <div v-if="rootError" class="wb-side-note">{{ rootError }}</div>
+      <div class="vsc-sidebar-resizer" @mousedown="onResizerMouseDown"></div>
+    </aside>
 
-    <div class="wb-body">
-      <aside class="wb-side">
-        <FileTree @select="onSelect" />
-        <div v-if="rootError" class="alert is-danger">{{ rootError }}</div>
-      </aside>
+    <section class="wb-main">
+      <EditorTabs
+        :tabs="uiEditor.tabs"
+        :active-id="uiEditor.activeId"
+        @activate="activateTab"
+        @close="closeTab"
+      />
+      <div v-if="uiEditor.error" class="wb-alert">{{ uiEditor.error }}</div>
+      <MonacoHost
+        v-if="activeTab"
+        :model-value="activeTab.content"
+        :language="activeTab.language"
+        @update:model-value="onInput"
+        @cursor="onCursor"
+        @save="saveActive"
+        @blur="saveActive"
+      />
+      <div v-else class="wb-empty">{{ emptyText }}</div>
+    </section>
 
-      <section class="wb-main">
-        <EditorTabs
-          :tabs="uiEditor.tabs"
-          :active-id="uiEditor.activeId"
-          @activate="activateTab"
-          @close="closeTab"
-        />
-        <div v-if="uiEditor.error" class="alert is-danger">{{ uiEditor.error }}</div>
-        <MonacoHost
-          v-if="activeTab"
-          :model-value="activeTab.content"
-          :language="activeTab.language"
-          @update:model-value="onInput"
-          @cursor="onCursor"
-          @save="saveActive"
-          @blur="saveActive"
-        />
-        <div v-else class="wb-empty empty-note">从左侧选择一个文件开始编辑。</div>
-        <EditorStatusBar
-          :cursor="uiEditor.cursor"
-          :size="activeTab ? activeTab.size : 0"
-          :dirty="Boolean(activeTab && activeTab.dirty)"
-          :save-error="Boolean(activeTab && activeTab.saveError)"
-          :large-file="Boolean(activeTab && activeTab.largeFile)"
-          :message="uiEditor.statusMessage"
-        />
-      </section>
-    </div>
+    <Teleport v-if="statusSlotEl" :to="statusSlotEl">
+      <EditorStatusBar
+        :cursor="uiEditor.cursor"
+        :size="activeTab ? activeTab.size : 0"
+        :dirty="Boolean(activeTab && activeTab.dirty)"
+        :save-error="Boolean(activeTab && activeTab.saveError)"
+        :large-file="Boolean(activeTab && activeTab.largeFile)"
+        :message="uiEditor.statusMessage"
+      />
+    </Teleport>
   </div>
 </template>

@@ -1,5 +1,7 @@
 <script setup>
-// 编辑器状态栏：光标行列、编码、文件大小、脏标记与最近一次保存提示。
+// 编辑器状态项：光标行列、编码、文件大小、脏标记与最近一次保存提示。
+//
+// 由 WorkbenchView Teleport 进 App.vue 的通栏状态栏右侧，不是工作台页自己的底栏。
 import { formatBytes } from '../composables/labels.js'
 
 const props = defineProps({
