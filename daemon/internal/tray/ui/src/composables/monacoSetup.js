@@ -33,4 +33,41 @@ self.MonacoEnvironment = {
   },
 }
 
+// 两个主题与外壳配色一致：内置主题的背景色与 --vsc-editor-bg 不同，
+// 直接用会看到编辑器区域比周围亮一块或暗一块。
+export const THEME_DARK = 'labex-dark'
+export const THEME_LIGHT = 'labex-light'
+
+monaco.editor.defineTheme(THEME_DARK, {
+  base: 'vs-dark',
+  inherit: true,
+  rules: [],
+  colors: {
+    'editor.background': '#1f1f1f',
+    'editor.foreground': '#cccccc',
+    'editorLineNumber.foreground': '#6e7681',
+    'editorLineNumber.activeForeground': '#cccccc',
+    'editor.selectionBackground': '#264f78',
+    'editor.lineHighlightBackground': '#2a2d2e',
+    'editorCursor.foreground': '#aeafad',
+    'editorIndentGuide.background1': '#404040',
+  },
+})
+
+monaco.editor.defineTheme(THEME_LIGHT, {
+  base: 'vs',
+  inherit: true,
+  rules: [],
+  colors: {
+    'editor.background': '#ffffff',
+    'editor.foreground': '#3b3b3b',
+    'editorLineNumber.foreground': '#6e7681',
+    'editorLineNumber.activeForeground': '#171184',
+    'editor.selectionBackground': '#add6ff',
+    'editor.lineHighlightBackground': '#f5f5f5',
+    'editorCursor.foreground': '#000000',
+    'editorIndentGuide.background1': '#d3d3d3',
+  },
+})
+
 export { monaco }

@@ -5,7 +5,7 @@
 // 重建会丢撤销栈与滚动位置。实例与 worker 都来自本地的 monacoSetup.js，
 // 不在这里再配一次环境或加载器。
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { monaco } from '../composables/monacoSetup.js'
+import { monaco, THEME_DARK, THEME_LIGHT } from '../composables/monacoSetup.js'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -21,14 +21,15 @@ let applyingExternal = false
 let themeObserver = null
 
 // 主题跟随页面的 data-theme / 系统偏好：侧边栏切换主题写的是 <html data-theme>，
-// 这里只读它，不另开一条主题通道。
+// 这里只读它，不另开一条主题通道。主题名来自 monacoSetup.js 的 defineTheme，
+// 背景与外壳的 --vsc-editor-bg 一致，切过去不会看到编辑器比周围亮一块或暗一块。
 const currentTheme = () => {
   const attr = document.documentElement.getAttribute('data-theme')
   const prefersDark = Boolean(
     window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches,
   )
   const dark = attr ? attr === 'dark' : prefersDark
-  return dark ? 'vs-dark' : 'vs'
+  return dark ? THEME_DARK : THEME_LIGHT
 }
 
 const applyTheme = () => {
@@ -51,7 +52,10 @@ onMounted(() => {
     automaticLayout: true,
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
-    fontSize: 13,
+    fontFamily: "Consolas, 'Courier New', monospace",
+    fontSize: 14,
+    // Monaco 的 lineHeight 单位是像素：14px 字号配 1.5 倍行高。
+    lineHeight: 21,
     tabSize: 2,
   })
 
