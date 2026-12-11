@@ -20,7 +20,11 @@ type apiErrorBody struct {
 func applySecurityHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'")
+	// 脚本仍然锁死在 'self'：没有内联脚本、没有 eval、没有外联脚本。
+	// style-src 额外放行 'unsafe-inline'：Monaco 的主题服务在运行时创建 <style> 元素
+	// 写入 token 颜色（standaloneThemeService 用 style.textContent），CSP 拦掉它就没有语法高亮。
+	// 页面不拼 innerHTML / v-html，没有可注入标记的路径，放行内联样式的实际风险有限。
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'")
 }
 
 func validHostHeader(r *http.Request, expectedHost string) bool {
@@ -123,6 +127,34 @@ func requireAuthorizedRead(w http.ResponseWriter, r *http.Request, sessions *UIS
 	return authorizeSessionRequest(w, r, sessions, capability)
 }
 
+// requireAuthorizedSession 只校验会话与权限，不限制查询参数。
+//
+// 工作台接口靠查询参数传 projectId / path / offset / limit / mtime，
+// 所以不能走 requireAuthorizedRead 那条「拒绝查询参数」的路径。
+func requireAuthorizedSession(w http.ResponseWriter, r *http.Request, sessions *UISessionManager, capability SessionCapability) bool {
+	return authorizeSessionRequest(w, r, sessions, capability)
+}
+
+// requireAuthorizedJSONActionAs 与 requireAuthorizedJSONAction 相同，但请求体超限时
+// 由 onTooLarge 决定错误码：写文件接口需要把「请求体超限」如实报成 413 file_too_large。
+func requireAuthorizedJSONActionAs(w http.ResponseWriter, r *http.Request, sessions *UISessionManager,
+	capability SessionCapability, payload any, onTooLarge func()) bool {
+	if !authorizeSessionRequest(w, r, sessions, capability) {
+		return false
+	}
+	bodyBytes, ok := readValidatedJSONPostBodyAs(w, r, onTooLarge)
+	if !ok {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(bodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(payload); err != nil || hasTrailingJSONToken(dec) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "请求体必须是合法 JSON")
+		return false
+	}
+	return true
+}
+
 // authorizeSessionRequest 校验 session cookie 与所需权限；失败时写出稳定错误码。
 func authorizeSessionRequest(w http.ResponseWriter, r *http.Request, sessions *UISessionManager, capability SessionCapability) bool {
 	if sessions == nil {
@@ -156,6 +188,12 @@ func authorizeSessionRequest(w http.ResponseWriter, r *http.Request, sessions *U
 }
 
 func readValidatedJSONPostBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	return readValidatedJSONPostBodyAs(w, r, nil)
+}
+
+// readValidatedJSONPostBodyAs 读并校验 POST 请求体；超出 MaxUIActionBodyBytes 时
+// 交给 onTooLarge 决定错误码（nil 时保持既有 400 invalid_request）。
+func readValidatedJSONPostBodyAs(w http.ResponseWriter, r *http.Request, onTooLarge func()) ([]byte, bool) {
 	if r.URL.RawQuery != "" {
 		writeAPIError(w, http.StatusBadRequest, "unexpected_query", "动作接口不接受 URL 查询参数")
 		return nil, false
@@ -173,6 +211,11 @@ func readValidatedJSONPostBody(w http.ResponseWriter, r *http.Request) ([]byte, 
 	limited := http.MaxBytesReader(w, r.Body, MaxUIActionBodyBytes)
 	bodyBytes, err := io.ReadAll(limited)
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if onTooLarge != nil && errors.As(err, &maxErr) {
+			onTooLarge()
+			return nil, false
+		}
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "读取请求体失败或超出大小限制")
 		return nil, false
 	}

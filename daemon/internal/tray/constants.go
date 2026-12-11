@@ -23,8 +23,16 @@ const (
 
 	// MaxUIActionBodyBytes 本机 HTTP POST 动作请求体大小上限。
 	//
-	// 批次一放宽到 1 MB（配对与设置请求都很小）；批次二写文件时再提到 8 MB。
-	MaxUIActionBodyBytes = 1 << 20
+	// 批次二提到 8 MB：写文件要传内容，覆盖 2 MB 预览上限加 JSON 编码膨胀。
+	MaxUIActionBodyBytes = 8 << 20
+
+	// 工作台（批次二）可调参数集中在这里，handler 里不散落魔法数字。
+	workspaceTreePageLimit    = 200
+	workspacePreviewMaxBytes  = 2 << 20
+	workspacePreviewMaxLines  = 2000
+	workspaceHardMaxBytes     = 20 << 20
+	workspaceBinaryProbeBytes = 8000
+	workspaceWriteMaxBytes    = 8 << 20
 
 	// StatsDBFileName 统计库文件名，位于状态目录内（换存储位置后统计从空开始）。
 	StatsDBFileName = "stats.db"
@@ -53,6 +61,21 @@ const (
 	// trayCommandIDBase Win32 弹出菜单命令 ID 起始值，与内部自定义消息保持隔离。
 	trayCommandIDBase = 1001
 )
+
+// workspaceIgnoredDirs 是文件树默认不显示的目录名（设计 §5.1）。
+//
+// 只定义一次：handler 与测试都读它，避免散落成多份字面量。
+var workspaceIgnoredDirs = map[string]struct{}{
+	"node_modules": {},
+	".git":         {},
+	"target":       {},
+	"dist":         {},
+	"build":        {},
+	".venv":        {},
+	"__pycache__":  {},
+	".idea":        {},
+	".vscode":      {},
+}
 
 // 连接状态补充枚举（与 device.State* 共同覆盖全部运行态）。
 const (

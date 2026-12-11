@@ -44,7 +44,9 @@ const DEFAULT_TARGETS = [
   'daemon/internal/linuxui'
 ]
 const SOURCE_EXTENSIONS = ['.js', '.mjs', '.vue', '.ts', '.go', '.java']
-const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git'])
+// dist 是 Vite 构建产物（由 //go:embed all:ui/dist 打进二进制），不是源码：
+// 压缩后的 worker 与主包按行数衡量没有意义，纳入检查只会让门禁随机红。
+const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'dist'])
 
 async function collectFiles(directory) {
   const absolute = path.resolve(repoRoot, directory)

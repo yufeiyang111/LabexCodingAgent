@@ -6,6 +6,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import DashboardView from './views/DashboardView.vue'
 import SettingsView from './views/SettingsView.vue'
+import WorkbenchView from './views/WorkbenchView.vue'
 import {
   initTheme,
   startPolling,
@@ -18,6 +19,7 @@ import { enterShuttingDown } from './composables/useDesktopState.js'
 
 const PAGES = [
   { id: 'dashboard', label: '看板' },
+  { id: 'workbench', label: '工作台' },
   { id: 'settings', label: '设置' },
 ]
 
@@ -106,6 +108,7 @@ watch(
 
     <main class="content">
       <DashboardView v-if="current === 'dashboard'" />
+      <WorkbenchView v-else-if="current === 'workbench'" />
       <SettingsView v-else />
     </main>
   </div>

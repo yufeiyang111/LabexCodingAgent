@@ -108,7 +108,7 @@ LabexAgent/
 │       └── styles/                   # 全局主题样式
 ├── deploy/linux/                     # 生产部署（Dockerfile、docker-compose、Caddy）
 ├── deploy/windows/                   # Windows 公网部署脚本
-├── daemon/                           # 桌面端同步常驻程序（Go 1.24：cmd/labex-daemon、internal/{device,sync}、tools/）
+├── daemon/                           # 桌面端同步常驻程序（Go 1.25：cmd/labex-daemon、internal/{device,sync}、tools/）
 └── scripts/                          # 验收脚本等
 ```
 

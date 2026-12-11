@@ -17,10 +17,12 @@ import (
 type SessionCapability string
 
 const (
-	CapabilitySync     SessionCapability = "sync"
-	CapabilityShutdown SessionCapability = "shutdown"
-	CapabilityPair     SessionCapability = "pair"
-	CapabilitySettings SessionCapability = "settings"
+	CapabilitySync           SessionCapability = "sync"
+	CapabilityShutdown       SessionCapability = "shutdown"
+	CapabilityPair           SessionCapability = "pair"
+	CapabilitySettings       SessionCapability = "settings"
+	CapabilityWorkspaceRead  SessionCapability = "workspace-read"
+	CapabilityWorkspaceWrite SessionCapability = "workspace-write"
 )
 
 var (
@@ -327,7 +329,8 @@ func normalizeSessionCapabilities(capabilities []SessionCapability) ([]SessionCa
 	out := make([]SessionCapability, 0, len(capabilities))
 	for _, capName := range capabilities {
 		switch capName {
-		case CapabilitySync, CapabilityShutdown, CapabilityPair, CapabilitySettings:
+		case CapabilitySync, CapabilityShutdown, CapabilityPair, CapabilitySettings,
+			CapabilityWorkspaceRead, CapabilityWorkspaceWrite:
 		default:
 			return nil, fmt.Errorf("不支持的会话权限：%q", capName)
 		}

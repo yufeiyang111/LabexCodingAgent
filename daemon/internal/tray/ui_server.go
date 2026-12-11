@@ -248,6 +248,8 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 				return
 			}
 			serveStorageClean(w, r, opts)
+		case "/api/workspace/tree", "/api/workspace/file":
+			routeWorkspace(w, r, hub, opts, hasOrigin)
 		default:
 			if strings.HasPrefix(rawPath, "/api") || strings.HasPrefix(cleanPath, "/api") {
 				writeAPIError(w, http.StatusNotFound, "not_found", "接口不存在")

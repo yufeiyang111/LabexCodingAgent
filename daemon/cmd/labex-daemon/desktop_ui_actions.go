@@ -15,12 +15,15 @@ import (
 // uiPairTimeout 与 CLI pair 保持一致：配对要过一次网络往返。
 const uiPairTimeout = 30 * time.Second
 
-// defaultUIHostCapabilities 是桌面窗口会话的默认权限集合（批次一：同步、退出、配对、设置）。
+// defaultUIHostCapabilities 是桌面窗口会话的默认权限集合
+// （同步、退出、配对、设置、工作台读写）。
 var defaultUIHostCapabilities = []tray.SessionCapability{
 	tray.CapabilitySync,
 	tray.CapabilityShutdown,
 	tray.CapabilityPair,
 	tray.CapabilitySettings,
+	tray.CapabilityWorkspaceRead,
+	tray.CapabilityWorkspaceWrite,
 }
 
 // uiServerOptions 返回绑定到 desktopService 单一状态/生命周期的本机 HTTP UI 配置。

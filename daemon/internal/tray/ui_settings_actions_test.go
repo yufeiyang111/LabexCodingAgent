@@ -278,9 +278,9 @@ func TestNewEndpointsReturn503WhenNotWired(t *testing.T) {
 	}
 }
 
-func TestUIActionBodyLimitRaisedToOneMegabyte(t *testing.T) {
-	if MaxUIActionBodyBytes != 1<<20 {
-		t.Fatalf("批次一请求体上限必须是 1 MB，实际 %d", MaxUIActionBodyBytes)
+func TestUIActionBodyLimitRaisedToEightMegabytes(t *testing.T) {
+	if MaxUIActionBodyBytes != 8<<20 {
+		t.Fatalf("批次二请求体上限必须是 8 MB，实际 %d", MaxUIActionBodyBytes)
 	}
 
 	var seenLen int
@@ -292,15 +292,15 @@ func TestUIActionBodyLimitRaisedToOneMegabyte(t *testing.T) {
 	})
 	cookie := sessionCookieWithCaps(t, srv, origin, CapabilityPair)
 
-	// 512 KB 请求体必须能读到 handler：4 KB 上限已经放宽。
-	bigCode := strings.Repeat("A", 512*1024)
+	// 4 MB 请求体必须能读到 handler：4 KB → 1 MB → 8 MB 逐批放宽。
+	bigCode := strings.Repeat("A", 4*1024*1024)
 	payload, err := json.Marshal(PairRequest{ServerURL: "https://labex.example.com", Code: bigCode})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
 	resp, body := doJSONPost(t, srv.URL()+"api/pair", "", origin, "application/json", string(payload), cookie)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("512 KB 请求体必须被接受：%d %s", resp.StatusCode, body)
+		t.Fatalf("4 MB 请求体必须被接受：%d %s", resp.StatusCode, body)
 	}
 	if seenLen != len(bigCode) {
 		t.Fatalf("请求体必须完整送达 handler：%d", seenLen)

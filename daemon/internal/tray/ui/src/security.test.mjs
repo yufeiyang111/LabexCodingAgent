@@ -93,6 +93,76 @@ test('入口页没有内联脚本与内联事件处理器', async () => {
   assert.equal(/\son[a-z]+\s*=/i.test(html), false, '禁止内联事件处理器')
 })
 
+// 产物里的外联地址只允许出现在「不会被加载」的位置：Vue 的 SVG/MathML/xlink 命名空间字符串、
+// 错误文档链接、占位符文案与 <a href> 导航链接都不会触发资源加载，CSP 也不拦导航。
+// 真正要禁的是「会被加载的位置」与 CDN 主机名。
+const CDN_HOSTS = /jsdelivr|unpkg|cdnjs|bootstrapcdn/i
+const EXTERNAL_LOAD_PATTERNS = [
+  /<script\b[^>]*\bsrc\s*=\s*["']?(?:https?:)?\/\//i,
+  /<link\b[^>]*\bhref\s*=\s*["']?(?:https?:)?\/\//i,
+  /@import\s+(?:url\(\s*)?["']?(?:https?:)?\/\//i,
+  /\burl\(\s*["']?(?:https?:)?\/\//i,
+  /\b(?:fetch|importScripts|import)\s*\(\s*["'`](?:https?:)?\/\//i,
+  /\bimport\s+["'`](?:https?:)?\/\//i,
+  /\bfrom\s*["'`](?:https?:)?\/\//i,
+  /\bnew\s+Worker\s*\(\s*["'`](?:https?:)?\/\//i,
+  /\bnew\s+URL\s*\(\s*["'`](?:https?:)?\/\//i,
+]
+const BLOB_WORKER_PATTERNS = [
+  /new\s+Worker\s*\(\s*(?:URL\.)?createObjectURL/,
+  /new\s+Worker\s*\(\s*["'`]blob:/,
+]
+
+const distRoot = path.join(uiRoot, 'dist')
+
+async function collectDist(dir) {
+  const out = []
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch (error) {
+    assert.fail(`读不到构建产物 ${dir}（${error.code || error.message}）：先运行 npm run build`)
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      out.push(...(await collectDist(full)))
+      continue
+    }
+    if (/\.(js|mjs|css|html)$/.test(entry.name)) out.push(full)
+  }
+  return out
+}
+
+test('构建产物不引用 CDN，也不在资源加载位置引用外部地址', async () => {
+  const files = await collectDist(distRoot)
+  assert.ok(files.length > 0, '必须扫到构建产物')
+
+  for (const file of files) {
+    const text = await readFile(file, 'utf8')
+    const rel = path.relative(uiRoot, file)
+    assert.equal(CDN_HOSTS.test(text), false, `${rel} 不得引用 CDN 主机`)
+    for (const pattern of EXTERNAL_LOAD_PATTERNS) {
+      assert.equal(pattern.test(text), false, `${rel} 不得从外部地址加载资源（${pattern}）`)
+    }
+  }
+})
+
+test('Monaco worker 是真实文件，产物里没有 blob worker', async () => {
+  const files = await collectDist(distRoot)
+  assert.ok(
+    files.some((file) => /editor\.worker-[^/\\]+\.js$/.test(file)),
+    '产物必须包含 editor.worker-*.js 真实文件',
+  )
+  for (const file of files) {
+    const text = await readFile(file, 'utf8')
+    const rel = path.relative(uiRoot, file)
+    for (const pattern of BLOB_WORKER_PATTERNS) {
+      assert.equal(pattern.test(text), false, `${rel} 不得用 blob worker（${pattern}）`)
+    }
+  }
+})
+
 test('样式为全部连接状态定义了状态色，未知状态不落到未定义 class', async () => {
   const css = await readFile(path.join(srcRoot, 'styles', 'theme.css'), 'utf8')
   for (const state of [

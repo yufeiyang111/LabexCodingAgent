@@ -1,6 +1,8 @@
 # labex-daemon
 
-LabexAgent 桌面端常驻进程（Go 独立 module，`go 1.24`）。所有 Go 命令都在 `daemon/` 目录下运行。
+LabexAgent 桌面端常驻进程（Go 独立 module，`go 1.25.0`）。所有 Go 命令都在 `daemon/` 目录下运行。
+
+go 指令 1.25.0 起：统计落库依赖 modernc.org/sqlite，纯 Go，不破坏 CGO_ENABLED=0 与 linux/arm64 交叉编译。
 
 ```bash
 cd daemon
@@ -213,7 +215,8 @@ protocol 终态保留凭据，`unpair` 清除后仍会正常回到 `unpaired`。
 ### 安全与中间件边界
 
 - **监听地址**：仅绑定 `127.0.0.1` 随机端口，静态资源由 Go `embed` 提供。
-- **响应头**：统一设置 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'self'`；绝不输出任何 `Access-Control-Allow-*` CORS 授权头。
+- **响应头**：统一设置 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'`；绝不输出任何 `Access-Control-Allow-*` CORS 授权头。
+  - `style-src` 放行 `'unsafe-inline'` 只为 Monaco：它的主题服务在运行时创建 `<style>` 元素写入 token 颜色，拦掉就没有语法高亮（实机验证过）。脚本仍锁在 `'self'`，没有内联脚本、没有 eval、没有外联主机。
 - **Host 与 Origin 严格校验**：
   - 全部路由（包含静态资源与 `/api/status`）要求单一且精确匹配的 `Host: 127.0.0.1:<port>`，拒绝空 `Host`、`localhost:<port>` 别名、错误端口和 IPv6 地址。
   - 若请求携带 `Origin`，仅允许唯一值 `http://127.0.0.1:<port>`；所有 `POST /api/*` 写动作强制要求携带该精确 `Origin` 且不接受 `Sec-Fetch-Site` 为 `cross-site` / `same-site` / `none`。
@@ -273,7 +276,7 @@ window.__LABEX_UI_BOOTSTRAP__ = {
 - **实时状态与防重入刷新**：页面每 2 秒匿名请求 `GET /api/status`；“刷新状态”按钮可随时立即读取最新快照。通过单飞防重入与请求序号递增校验，确保慢返回的旧响应绝不会覆盖较新的页面状态。状态列表直接消费 `activeSyncs` 真实阶段与 `recentSyncs` 终态记录（区分 `completed`/`failed`/`timed_out` 及包内/实写盘文件数），精确区分 `unknown`、`unpaired`（展示 `labex-daemon pair` 命令指引）、`connecting`、`pending`、`retry`、`revoked`、`protocol` 与 `error`。
 - **立即同步此电脑的全部项目**：仅在具备 `sync` 权限、已确认配对、在线（`connected`）、存在绑定目录且无同步活动/请求提交流程时可用；提交 `POST /api/sync`（`{}`）期间防重复点击且不伪造 `activeSyncs`。收到 `202` 只展示“已接受，等待同步状态”，由后续 `/api/status` 投影决定进行态与终态，不把 `202` 误报为同步完成；如实展示 `sync_busy`、`no_bindings`、`not_paired`、`device_offline` 等错误。
 - **退出后台（仅 Linux 显示）**：仅在 `status.os === "linux"` 时显示（Windows 仍由系统托盘负责退出）；仅限具备 `shutdown` 权限的会话。点击先展示页面内确认提示明确告知会停止后台连接与同步；确认后调用 `POST /api/shutdown`，一旦受理即停止轮询并显示“正在退出”，防止后续挂起请求被关停连接误报为网络故障。
-- 页面严格遵守 `default-src 'self'` CSP，全部动态内容通过 `textContent` 写入，不拼接 `innerHTML`，不展示 `target_device_id`，不开放 D2 规则编辑或 D3 执行日志。
+- 页面遵守 `default-src 'self'; style-src 'self' 'unsafe-inline'` CSP（脚本锁在 `'self'`，只有样式放行内联以满足 Monaco 主题），全部动态内容通过 `textContent` 写入，不拼接 `innerHTML`，不展示 `target_device_id`，不开放 D2 规则编辑或 D3 执行日志。
 
 ## Windows WebView2 宿主、托盘与 per-user 安装（G6）
 

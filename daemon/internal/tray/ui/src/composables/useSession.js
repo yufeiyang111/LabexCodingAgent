@@ -36,7 +36,11 @@ const readJSONSafe = async (resp) => {
 }
 
 // startJSONPost 把请求体序列化成字符串后立刻丢弃引用，避免凭证在闭包里多留一份。
-export function startJSONPost(path, payload) {
+//
+// keepalive 只给「关闭窗口时把脏文件刷出去」用：页面卸载后请求仍会被送出去，
+// 代价是浏览器对 keepalive 请求体有大小配额，超限会直接拒绝——超限就如实放弃，
+// 不在这里偷偷换成别的通道。
+export function startJSONPost(path, payload, { keepalive = false } = {}) {
   let body = JSON.stringify(payload)
   payload = null
   try {
@@ -44,6 +48,7 @@ export function startJSONPost(path, payload) {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
+      keepalive,
       headers: { 'Content-Type': 'application/json' },
       body,
     })
