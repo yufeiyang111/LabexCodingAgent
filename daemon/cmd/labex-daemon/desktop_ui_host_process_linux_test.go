@@ -223,7 +223,9 @@ func TestHelperLinuxDesktopServiceWithRealHost(t *testing.T) {
 	if os.Getenv("LABEX_DESKTOP_SERVICE_PLATFORM_HOST") != "1" {
 		return
 	}
+	store, _ := useTestKeyringStore(t)
 	err := runDesktopServiceWithOptions(context.Background(), nil, desktopServiceOptions{
+		store: store,
 		uiHostFactory: &linuxUIHostProcessFactory{
 			executable: os.Args[0],
 			hostArgs:   []string{"-test.run=^TestHelperLinuxDesktopUIStub$", "--", "desktop-ui"},

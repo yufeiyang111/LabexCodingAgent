@@ -21,6 +21,7 @@ func TestDesktopServiceHoldsRuntimeLockAndAnswersIPC(t *testing.T) {
 	cfgRoot := t.TempDir()
 	t.Setenv("LOCALAPPDATA", cfgRoot)
 	t.Setenv("XDG_CONFIG_HOME", cfgRoot)
+	_, _ = useTestKeyringStore(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -79,6 +80,7 @@ func TestDesktopServiceRefusesSecondInstance(t *testing.T) {
 	cfgRoot := t.TempDir()
 	t.Setenv("LOCALAPPDATA", cfgRoot)
 	t.Setenv("XDG_CONFIG_HOME", cfgRoot)
+	_, _ = useTestKeyringStore(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -111,6 +113,7 @@ func TestDesktopLauncherConnectsToExistingServiceAndNeverClosesIt(t *testing.T) 
 	cfgRoot := t.TempDir()
 	t.Setenv("LOCALAPPDATA", cfgRoot)
 	t.Setenv("XDG_CONFIG_HOME", cfgRoot)
+	_, _ = useTestKeyringStore(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -191,6 +194,7 @@ func TestHelperDesktopServiceStub(t *testing.T) {
 	if os.Getenv("LABEX_DESKTOP_SERVICE_STUB") != "1" {
 		return
 	}
+	_, _ = useTestKeyringStore(t)
 	// marker 用于证明「launcher 是否真的启动过子进程」；不设置时不写。
 	if marker := os.Getenv("LABEX_DESKTOP_SERVICE_MARKER"); marker != "" {
 		if err := os.WriteFile(marker, []byte("started"), 0o600); err != nil {

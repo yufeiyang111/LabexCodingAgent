@@ -140,6 +140,16 @@ func TestApplySettingsWritesAutoStartWithoutRestart(t *testing.T) {
 	enabled := true
 
 	result, err := ApplySettings(t.TempDir(), SettingsUpdate{AutoStart: &enabled})
+	if !autoStartSupported {
+		var actionErr *ActionError
+		if !errors.As(err, &actionErr) || actionErr.StatusCode != 400 || actionErr.Code != "unsupported_platform" {
+			t.Fatalf("非支持平台必须 400 unsupported_platform，实际 %v", err)
+		}
+		if len(fake.autoStartWrite) != 0 {
+			t.Fatalf("不支持开机自启时不得写注册表：%+v", fake.autoStartWrite)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("ApplySettings: %v", err)
 	}
@@ -160,6 +170,16 @@ func TestApplySettingsWritesStateDirAndRequiresRestart(t *testing.T) {
 	newDir := filepath.Join(t.TempDir(), "moved")
 
 	result, err := ApplySettings(t.TempDir(), SettingsUpdate{StateDir: &newDir})
+	if !stateDirSupported {
+		var actionErr *ActionError
+		if !errors.As(err, &actionErr) || actionErr.StatusCode != 400 || actionErr.Code != "unsupported_platform" {
+			t.Fatalf("非支持平台必须 400 unsupported_platform，实际 %v", err)
+		}
+		if len(fake.stateDirWrite) != 0 {
+			t.Fatalf("不支持修改存储位置时不得写注册表：%+v", fake.stateDirWrite)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("ApplySettings: %v", err)
 	}

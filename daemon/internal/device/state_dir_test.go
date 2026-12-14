@@ -1,6 +1,9 @@
 package device
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 // TestDecodeStateDirSidecarRejectsNonUTF8 覆盖旧安装器写入的中文路径。
 //
@@ -42,18 +45,31 @@ func TestDecodeStateDirSidecarAcceptsUTF8(t *testing.T) {
 // 相对路径会随进程工作目录漂移，同一台机器上会冒出多个状态目录
 // （多个 IPC 管道名、多把 runtime 锁），必须拒绝。
 func TestNormalizeStateDirRequiresAbsolute(t *testing.T) {
-	cases := []struct {
+	type dirCase struct {
 		name  string
 		input string
 		want  string
-	}{
-		{"absolute", `D:\data\labex`, `D:\data\labex`},
-		{"absolute with dotdot", `D:\data\labex\..\other`, `D:\data\other`},
+	}
+	cases := []dirCase{
 		{"relative", `data\labex`, ""},
+		{"relative slash", "data/labex", ""},
 		{"bare name", `labex`, ""},
 		{"empty", "", ""},
 		{"spaces", "   ", ""},
-		{"chinese absolute", `D:\ai\班_项目`, `D:\ai\班_项目`},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases,
+			dirCase{"absolute", `D:\data\labex`, `D:\data\labex`},
+			dirCase{"absolute with dotdot", `D:\data\labex\..\other`, `D:\data\other`},
+			dirCase{"chinese absolute", `D:\ai\班_项目`, `D:\ai\班_项目`},
+		)
+	} else {
+		cases = append(cases,
+			dirCase{"absolute", "/var/lib/labex", "/var/lib/labex"},
+			dirCase{"absolute with dotdot", "/var/lib/labex/../other", "/var/lib/other"},
+			dirCase{"chinese absolute", "/opt/ai/班_项目", "/opt/ai/班_项目"},
+			dirCase{"windows drive rejected on posix", `D:\data\labex`, ""},
+		)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -347,7 +347,8 @@ func TestHelperDesktopServiceSlowExitStub(t *testing.T) {
 	if os.Getenv("LABEX_DESKTOP_SERVICE_SLOW_EXIT") != "1" {
 		return
 	}
-	if err := runDesktopServiceWithOptions(context.Background(), nil, desktopServiceOptions{}); err != nil {
+	store, _ := useTestKeyringStore(t)
+	if err := runDesktopServiceWithOptions(context.Background(), nil, desktopServiceOptions{store: store}); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
 	}
@@ -387,7 +388,8 @@ func TestHelperDesktopServiceWithHostStub(t *testing.T) {
 	if os.Getenv("LABEX_DESKTOP_SERVICE_HOST_STUB") != "1" {
 		return
 	}
-	opts := desktopServiceOptions{openWindow: func() error { return nil }}
+	store, _ := useTestKeyringStore(t)
+	opts := desktopServiceOptions{store: store, openWindow: func() error { return nil }}
 	if err := runDesktopServiceWithOptions(context.Background(), nil, opts); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
