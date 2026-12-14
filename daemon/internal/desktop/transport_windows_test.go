@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -104,8 +105,12 @@ func TestCurrentUserSDDLIsAcceptedByWindowsSecurityDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取当前用户 SID 失败：%v", err)
 	}
-	if !strings.Contains(sd.String(), currentUser.User.Sid.String()) {
-		t.Fatalf("DACL 必须授予当前用户 %s，实际：%s", currentUser.User.Sid.String(), sd.String())
+	// Windows 会把本机内置管理员 SID（RID -500）在 sd.String() 中缩写为 "LA"，
+	// 因此这里直接比对解析出的 ACE 二进制 SID，而非字符串包含。
+	aceSID := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+	if !aceSID.Equals(currentUser.User.Sid) {
+		t.Fatalf("DACL 必须授予当前用户 %s，实际 ACE SID：%s（SDDL：%s）",
+			currentUser.User.Sid.String(), aceSID.String(), sd.String())
 	}
 }
 
