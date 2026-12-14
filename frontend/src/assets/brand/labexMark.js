@@ -1,63 +1,45 @@
 /**
  * 品牌标记的几何与配色（唯一数据源）。
  *
- * 为什么把图元写成结构化数组而不是直接内联一段 <svg> 字符串：
- *   1. 组件需要按主题微调描边（暗色下深色底会与背景糊在一起），结构化后每块可单独控制；
- *   2. 站点图标（favicon / PWA / 分享图）由脚本从同一份数据生成，
- *      避免「改了一处、另一处没跟上」——这类不一致往往要等到用户看到旧图标才发现。
- *
- * 几何取自 public/brand/labex-mark.svg（画布 128×128，四边各留 12 单位内边距）。
- * 内联渲染时使用紧裁 viewBox `12 12 104 104` 去掉内边距：
- * 同样尺寸下主体更大，21–26px 的小尺寸下细节更清楚。
+ * 与桌面端图标生成脚本 scripts/build-desktop-icon.py 保持完全同源几何：
+ * 圆角黑底板 (#0A0A0B) + 等距立方体三面 (#FAFAFA / #A1A1AA / #52525B)。
+ * Web 组件与站点导出资产（favicon / PWA / 分享图）全部由此单一来源生成。
  */
 
-/** 紧裁后的 viewBox。原图 0 0 128 128 含 12 单位内边距，小尺寸下主体会显得偏小。 */
-export const BRAND_MARK_VIEWBOX = '12 12 104 104'
-/** 原始画布尺寸（站点图标导出用，保留内边距更符合平台规范） */
+/** 紧裁后的 viewBox（画布 128×128，四周各留 6 单位边距）。 */
+export const BRAND_MARK_VIEWBOX = '6 6 116 116'
+/** 原始画布尺寸（站点图标导出用） */
 export const BRAND_MARK_CANVAS = 128
-export const BRAND_MARK_PADDING = 12
+export const BRAND_MARK_PADDING = 6
 
 /** 品牌配色 */
 export const BRAND_MARK_COLORS = {
-  /** 圆角底板：深板岩 */
-  plate: '#0F172A',
-  /** 主瓶身线条：近白薄荷 */
-  vessel: '#D7F9F1',
-  /** 强调绿（液面） */
+  /** 圆角底板：深黑 */
+  plate: '#0A0A0B',
+  /** 立方体顶面：亮白 */
+  top: '#FAFAFA',
+  /** 立方体左侧面：中性灰 */
+  left: '#A1A1AA',
+  /** 立方体右侧面：深灰 */
+  right: '#52525B',
+  /** 分享图点缀色 */
   accentGreen: '#39D98A',
-  /** 次要青（刻度） */
-  accentTeal: '#5EEAD4',
-  /** 连接线：中性灰 */
-  link: '#94A3B8'
+  accentTeal: '#5EEAD4'
 }
 
 /**
  * 图元数组。每条按 `type` 区分：
- *   rect  → 底板
- *   path  → 线段 / 形状轮廓
- *   circle→ 节点
- * 属性名与 SVG 原生属性一致，组件可直接 v-bind。
+ *   rect   → 底板
+ *   path   → 多边形 / 轮廓路径
+ *   circle → 节点
  */
 export const BRAND_MARK_SHAPES = [
-  { type: 'rect', x: 12, y: 12, width: 104, height: 104, rx: 28, fill: 'plate', role: 'plate' },
+  { type: 'rect', x: 6, y: 6, width: 116, height: 116, rx: 28, fill: 'plate', role: 'plate' },
 
-  // 瓶口与瓶颈
-  { type: 'path', d: 'M40 32H88', stroke: 'vessel', strokeWidth: 8, linecap: 'round' },
-  { type: 'path', d: 'M52 34V57L37 88C34.4 93.3 38.2 99.5 44.1 99.5H83.9C89.8 99.5 93.6 93.3 91 88L76 57V34', stroke: 'vessel', strokeWidth: 8, linecap: 'round', linejoin: 'round' },
-
-  // 液面与刻度
-  { type: 'path', d: 'M46 84H82', stroke: 'accentGreen', strokeWidth: 8, linecap: 'round' },
-  { type: 'path', d: 'M54 72H74', stroke: 'accentTeal', strokeWidth: 7, linecap: 'round' },
-
-  // 网络节点
-  { type: 'circle', cx: 43, cy: 42, r: 5, fill: 'accentGreen' },
-  { type: 'circle', cx: 85, cy: 45, r: 5, fill: 'accentTeal' },
-  { type: 'path', d: 'M43 42L64 55L85 45', stroke: 'link', strokeWidth: 4, linecap: 'round' },
-
-  // 左右引出线与底部接口
-  { type: 'path', d: 'M31 73H18', stroke: 'accentGreen', strokeWidth: 5, linecap: 'round' },
-  { type: 'path', d: 'M110 73H97', stroke: 'accentTeal', strokeWidth: 5, linecap: 'round' },
-  { type: 'path', d: 'M64 111V100', stroke: 'vessel', strokeWidth: 5, linecap: 'round' }
+  // 等距立方体三面（顶面 / 左侧面 / 右侧面，与桌面端图标坐标完全对齐）
+  { type: 'path', d: 'M64 24L100 44L64 64L28 44Z', fill: 'top' },
+  { type: 'path', d: 'M28 44L64 64L64 104L28 84Z', fill: 'left' },
+  { type: 'path', d: 'M64 64L100 44L100 84L64 104Z', fill: 'right' }
 ]
 
 /**
@@ -81,10 +63,12 @@ export function buildBrandMarkSvg(options = {}) {
     if (shape.type === 'circle') {
       return `  <circle cx="${shape.cx}" cy="${shape.cy}" r="${shape.r}" fill="${c[shape.fill] || shape.fill}"/>`
     }
-    const stroke = c[shape.stroke] || shape.stroke
+    const fillAttr = shape.fill ? ` fill="${c[shape.fill] || shape.fill}"` : ''
+    const strokeAttr = shape.stroke ? ` stroke="${c[shape.stroke] || shape.stroke}"` : ''
+    const widthAttr = shape.strokeWidth ? ` stroke-width="${shape.strokeWidth}"` : ''
     const cap = shape.linecap ? ` stroke-linecap="${shape.linecap}"` : ''
     const join = shape.linejoin ? ` stroke-linejoin="${shape.linejoin}"` : ''
-    return `  <path d="${shape.d}" stroke="${stroke}" stroke-width="${shape.strokeWidth}"${cap}${join}/>`
+    return `  <path d="${shape.d}"${fillAttr}${strokeAttr}${widthAttr}${cap}${join}/>`
   }).join('\n')
 
   return `<svg${sizeAttrs} viewBox="${viewBox}" fill="none" xmlns="http://www.w3.org/2000/svg">\n${body}\n</svg>\n`

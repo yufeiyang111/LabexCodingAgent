@@ -6,10 +6,10 @@
     -->
     <rect
       class="brand-mark__plate"
-      x="12"
-      y="12"
-      width="104"
-      height="104"
+      x="6"
+      y="6"
+      width="116"
+      height="116"
       rx="28"
       :fill="BRAND_MARK_COLORS.plate"
     />
@@ -24,7 +24,8 @@
       <path
         v-else-if="shape.type === 'path'"
         :d="shape.d"
-        :stroke="colorOf(shape.stroke)"
+        :fill="shape.fill ? colorOf(shape.fill) : 'none'"
+        :stroke="shape.stroke ? colorOf(shape.stroke) : undefined"
         :stroke-width="shape.strokeWidth"
         :stroke-linecap="shape.linecap"
         :stroke-linejoin="shape.linejoin"

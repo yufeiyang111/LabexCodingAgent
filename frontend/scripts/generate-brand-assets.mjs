@@ -35,7 +35,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 /* ── 1 · favicon：紧裁版，直接落 SVG ── */
 fs.mkdirSync(OUT_DIR, { recursive: true })
-const faviconSvg = buildBrandMarkSvg({ padding: 12 })
+const faviconSvg = buildBrandMarkSvg()
 fs.writeFileSync(path.join(OUT_DIR, 'labex-mark.svg'), faviconSvg, 'utf8')
 console.log('✓ public/brand/labex-mark.svg（紧裁，' + faviconSvg.length + ' 字节）')
 
@@ -96,7 +96,7 @@ async function renderPng({ width, height, html, outName, background = 'transpare
 /** 生成带浅描边的标记 SVG（用于位图导出） */
 function markForBitmap(pixelSize, innerRatio = 0.82) {
   const inner = Math.round(pixelSize * innerRatio)
-  const svg = buildBrandMarkSvg({ padding: 12 })
+  const svg = buildBrandMarkSvg()
   // 给底板补描边：位图无主题感知，需要描边保证深色背景上仍可见轮廓
   return svg.replace(
     /(<rect[^>]*rx="28")/,
