@@ -6,6 +6,7 @@
 import { computed, reactive, readonly } from 'vue'
 import { SESSION_REASONS } from './labels.js'
 import { sessionUnavailableReason, setSessionState } from './useSession.js'
+import { clearSelection, dropSelected, renameSelected } from './useTreeSelection.js'
 
 export const TREE_PAGE_LIMIT = 200
 export const WORKSPACE_POLL_MS = 2000
@@ -25,6 +26,7 @@ const emptyNode = () => ({
   hasMore: false,
   loaded: false,
   loading: false,
+  notFound: false,
   error: '',
 })
 
@@ -62,6 +64,7 @@ function applyPage(path, node, data, append) {
       hasMore: Boolean(data.hasMore),
       loaded: true,
       loading: false,
+      notFound: false,
       error: '',
     },
   }
@@ -73,14 +76,22 @@ function applyPageError(path, node, resp, data) {
   if (resp && isUnauthenticated(resp, code)) {
     setSessionState('revoked', [], SESSION_REASONS.revoked)
   }
+  // 根目录不存在属于工作区用户态（由编辑区空态引导），不作为侧栏红色读取错误展示。
+  const missingRoot = path === '' && resp && resp.status === 404 && code === 'not_found'
   state.nodes = {
     ...state.nodes,
     [path]: {
       ...node,
+      entries: missingRoot ? [] : node.entries,
+      nextOffset: missingRoot ? 0 : node.nextOffset,
+      hasMore: missingRoot ? false : node.hasMore,
+      loaded: missingRoot ? true : node.loaded,
       loading: false,
-      error: (data && data.message) || `HTTP ${resp ? resp.status : 0}`,
+      notFound: missingRoot,
+      error: missingRoot ? '' : (data && data.message) || `HTTP ${resp ? resp.status : 0}`,
     },
   }
+  if (missingRoot) state.error = ''
 }
 
 // loadDir 拉一页目录；append=true 时续接在已有条目之后（分页），否则替换（首次加载）。
@@ -181,6 +192,7 @@ export function selectProject(projectId) {
   state.nodes = {}
   state.expanded = {}
   state.error = ''
+  clearSelection()
   return loadDir('')
 }
 
@@ -190,6 +202,7 @@ export function clearWorkspace() {
   state.nodes = {}
   state.expanded = {}
   state.error = ''
+  clearSelection()
 }
 
 export function toggleDir(path) {
@@ -203,6 +216,13 @@ export function toggleDir(path) {
   const node = state.nodes[path]
   if (node && node.loaded) return Promise.resolve()
   return loadDir(path)
+}
+
+// collapseAll 收起全部已展开目录，保留已加载的缓存（不重新请求）。
+//
+// 重新展开时 toggleDir 看到 node.loaded 为真就直接返回，用户不会看到第二次加载。
+export function collapseAll() {
+  state.expanded = {}
 }
 
 export function loadMore(path) {
@@ -226,6 +246,21 @@ export async function expandTo(target, { includeLast = false } = {}) {
   }
 }
 
+// restoreExpanded 按落盘记录恢复展开集合（上次会话的文件树状态）。
+//
+// 逐层展开而不是一次性把 expanded 全打开：每一层都要真的拉一次目录，
+// 否则父目录没加载、子目录却标着展开，visibleRows 会漏掉中间那层。
+// 目录已经不存在时 toggleDir 会拿到 404，跳过即可——不因为一个失效目录
+// 就把整棵树的恢复中断。
+export async function restoreExpanded(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) return
+  const sorted = [...paths].sort((a, b) => a.split('/').length - b.split('/').length)
+  for (const path of sorted) {
+    if (!path || state.expanded[path]) continue
+    await toggleDir(path)
+  }
+}
+
 // renameNode 把 from 及其子目录的缓存与展开态整体挪到 to。
 //
 // 只改键，不改条目内容：紧跟着的 refreshExpanded 会按新路径重新拉一遍。
@@ -243,6 +278,7 @@ export function renameNode(from, to) {
   for (const key of Object.keys(state.expanded)) expanded[remap(key)] = true
   state.nodes = nodes
   state.expanded = expanded
+  renameSelected(from, to)
 }
 
 // dropNode 丢掉 path 及其子目录的缓存与展开态（删除后调用）。
@@ -260,6 +296,7 @@ export function dropNode(path) {
   }
   state.nodes = nodes
   state.expanded = expanded
+  dropSelected(path)
 }
 
 // refreshExpanded 是轮询入口：只重拉根与已展开的目录，保留展开状态与已加载条数。

@@ -26,8 +26,16 @@ const WORKBENCH_FILES = [
   'components/MonacoHost.vue',
   'components/EditorStatusBar.vue',
   'components/TreeContextMenu.vue',
+  'components/TabContextMenu.vue',
+  'components/ExplorerToolbar.vue',
+  'components/WorkbenchEditorPane.vue',
   'components/QuickOpenPanel.vue',
+  'components/CommandPalette.vue',
+  'components/ConfirmDialog.vue',
+  'components/SearchPanel.vue',
+  'components/WorkbenchSidebarTabs.vue',
   'components/WorkspaceBreadcrumbs.vue',
+  'components/WorkbenchEmpty.vue',
   'components/WorkbenchSidebarHeader.vue',
   'components/WorkspacePicker.vue',
   'components/WorkspaceListRow.vue',
@@ -35,8 +43,13 @@ const WORKBENCH_FILES = [
   'components/MenuBar.vue',
   'components/OpenFolderDialog.vue',
   'components/AboutPanel.vue',
+  'components/AccountAuthForm.vue',
+  'components/AccountModal.vue',
+  'components/AccountPanel.vue',
   'components/icons/icons.js',
   'components/icons/AppIcon.vue',
+  'components/icons/BrandMark.vue',
+  'components/icons/OAuthProviderIcon.vue',
   'components/icons/FileIcon.vue',
   'components/icons/FolderIcon.vue',
   'components/icons/WorkspaceKindIcon.vue',
@@ -44,16 +57,28 @@ const WORKBENCH_FILES = [
   'components/icons/setiGlyphs.js',
   'composables/useWorkspace.js',
   'composables/useEditor.js',
+  'composables/useEditorPrefs.js',
+  'composables/useEditorSave.js',
   'composables/useEditorIO.js',
   'composables/useMonacoModels.js',
   'composables/useTreeKeyboard.js',
+  'composables/useTreeSelection.js',
   'composables/useTreeContextMenu.js',
+  'composables/useTabContextMenu.js',
+  'composables/useExplorerActions.js',
+  'composables/useWorkbenchMenus.js',
+  'composables/workspacePaths.js',
   'composables/useWorkbenchShortcuts.js',
+  'composables/useWorkbenchEmpty.js',
   'composables/useQuickOpen.js',
+  'composables/useCommandPalette.js',
   'composables/useMenuItems.js',
   'composables/useMenuBar.js',
   'composables/useMenuActions.js',
   'composables/useOpenFolder.js',
+  'composables/useAccount.js',
+  'composables/useAccountOAuth.js',
+  'composables/useCloudProjects.js',
   'composables/useWorkspacePicker.js',
   'composables/useWorkspaceFilter.js',
   'composables/useWorkspaceSelection.js',
@@ -64,12 +89,20 @@ const WORKBENCH_FILES = [
   'composables/monacoSetup.js',
   'composables/languages.js',
   'composables/useSidebarWidth.js',
+  'composables/useSidebarPanel.js',
+  'composables/useWorkspaceSearch.js',
+  'composables/useActivityBar.js',
+  'composables/useWorkbenchSession.js',
   'composables/statusSlot.js',
   'constants.js',
   'styles/workbench.css',
   'styles/vscode-tokens.css',
   'styles/vscode-layout.css',
+  'styles/vscode-dashboard.css',
   'styles/vscode-editor.css',
+  'styles/vscode-empty.css',
+  'styles/vscode-explorer.css',
+  'styles/vscode-search.css',
   'styles/vscode-motion.css',
   'styles/vscode-menu.css',
   'styles/vscode-menubar.css',
@@ -102,6 +135,10 @@ test('工作台轮询只在可见时进行，页面隐藏与卸载时停止', as
 
 test('工作台把编辑、切换、关闭与保存接到编辑器状态层', async () => {
   const view = await read('views/WorkbenchView.vue')
+  // 编辑器区（标签条 / 面包屑 / Monaco / 空态 / 快速打开）拆到 WorkbenchEditorPane.vue；
+  // 状态层调用跟着渲染一起搬过去，WorkbenchView 只保留页面级的 openFile / 保存刷盘。
+  const pane = await read('components/WorkbenchEditorPane.vue')
+  const editor = `${view}\n${pane}`
   for (const fn of [
     'openFile',
     'activateTab',
@@ -111,20 +148,21 @@ test('工作台把编辑、切换、关闭与保存接到编辑器状态层', as
     'saveAllDirty',
     'toggleDir',
   ]) {
-    assert.match(view, new RegExp(`\\b${fn}\\b`), `WorkbenchView 必须使用 ${fn}`)
+    assert.match(editor, new RegExp(`\\b${fn}\\b`), `工作台必须使用 ${fn}`)
   }
   // 项目切换拆到了 useWorkspaceSelection.js（WorkbenchView 要守 400 行门禁）。
   const selection = await read('composables/useWorkspaceSelection.js')
   assert.match(selection, /\bselectProject\b/)
   assert.match(view, /useWorkspaceSelection/)
-  assert.match(view, /EditorTabs/)
+  assert.match(pane, /EditorTabs/)
   assert.match(view, /FileTree/)
-  assert.match(view, /MonacoHost/)
+  assert.match(pane, /MonacoHost/)
   assert.match(view, /EditorStatusBar/)
 })
 
 test('关窗口时先在 pagehide 刷脏文件，beforeunload 的 keepalive 只做兜底', async () => {
   const view = await read('views/WorkbenchView.vue')
+  const pane = await read('components/WorkbenchEditorPane.vue')
   assert.match(view, /addEventListener\('pagehide'/)
   assert.match(view, /addEventListener\('beforeunload'/)
   assert.match(view, /removeEventListener\('pagehide'/)
@@ -134,7 +172,8 @@ test('关窗口时先在 pagehide 刷脏文件，beforeunload 的 keepalive 只�
   assert.match(pageHide, /saveAllDirty\(\)/)
   const beforeUnload = view.slice(view.indexOf('flushOnBeforeUnload ='))
   assert.match(beforeUnload, /saveAllDirty\(\{ unload: true \}\)/)
-  assert.match(view, /@blur="saveActive"/, '编辑器失焦必须立即保存')
+  // 编辑器失焦立即保存：MonacoHost 在编辑器区里。
+  assert.match(pane, /@blur="saveActive"/, '编辑器失焦必须立即保存')
 })
 
 test('Monaco 走本地实例与真实 worker 文件，不走 CDN loader 或 blob worker', async () => {
@@ -264,6 +303,7 @@ test('文件树行高 22，视口高度由 ResizeObserver 动态读取', async (
 test('Monaco 主题与外壳一致：defineTheme labex-dark / labex-light', async () => {
   const setup = await read('composables/monacoSetup.js')
   const host = await read('components/MonacoHost.vue')
+  const prefs = await read('composables/useEditorPrefs.js')
   assert.match(setup, /export const THEME_DARK = 'labex-dark'/)
   assert.match(setup, /export const THEME_LIGHT = 'labex-light'/)
   assert.match(setup, /monaco\.editor\.defineTheme\(THEME_DARK/)
@@ -274,7 +314,8 @@ test('Monaco 主题与外壳一致：defineTheme labex-dark / labex-light', asyn
   assert.equal(/theme:\s*'vs(-dark)?'/.test(host), false, 'MonacoHost 不得再直接用内置主题')
   assert.match(host, /fontFamily/)
   assert.match(host, /Consolas/)
-  assert.match(host, /fontSize:\s*14/)
+  assert.match(host, /fontSize:\s*uiEditorPrefs\.fontSize/)
+  assert.match(prefs, /EDITOR_FONT_SIZE_DEFAULT = 14/)
 })
 
 test('编辑器状态栏通过 Teleport 进入通栏状态栏', async () => {

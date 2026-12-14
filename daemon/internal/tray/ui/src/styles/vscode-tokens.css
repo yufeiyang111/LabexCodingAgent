@@ -42,8 +42,15 @@
 
   /* ===== 关键尺寸（与主题无关，只定义一次） ===== */
   --vsc-menubar-height: 30px;
-  --vsc-activitybar-width: 48px;
-  --vsc-activitybar-item-height: 48px;
+  /* 展开态：图标 + 文字标题。48px 只够放图标，那是折叠态。 */
+  --vsc-activitybar-width: 180px;
+  /* 折叠成窄条后的宽度：只剩图标。 */
+  --vsc-activitybar-width-rail: 48px;
+  --vsc-activitybar-current: var(--vsc-activitybar-width);
+  /* 展开态的文字标题宽度上限；折叠时收到 0。 */
+  --vsc-activitybar-label-width: 112px;
+  --vsc-activitybar-icon-offset: 16px;
+  --vsc-activitybar-item-height: 40px;
   --vsc-sidebar-width: 300px;
   --vsc-tab-height: 35px;
   --vsc-statusbar-height: 22px;
@@ -52,6 +59,8 @@
   --vsc-tab-font-size: 13px;
   --vsc-statusbar-font-size: 12px;
   --vsc-tree-indent: 8px;
+  /* 滚动条宽度：树、picker、对话框三处必须一致，改这里就三处一起变。 */
+  --vsc-scrollbar-width: 10px;
 }
 
 @media (prefers-color-scheme: dark) {

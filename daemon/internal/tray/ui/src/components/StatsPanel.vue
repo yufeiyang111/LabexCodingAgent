@@ -3,6 +3,7 @@
 //
 // 数据来自 SQLite，跨重启保留；不是「本次运行内」的内存统计。
 import { computed } from 'vue'
+import AppIcon from './icons/AppIcon.vue'
 import TimingChart from './TimingChart.vue'
 
 const props = defineProps({
@@ -24,7 +25,7 @@ const successRate = computed(() =>
 <template>
   <section class="card">
     <div class="card-head">
-      <h2 class="card-title">累计统计</h2>
+      <h2 class="card-title"><AppIcon name="chart" /><span>累计统计</span></h2>
       <span class="tag-pill mono">持久化</span>
     </div>
     <div v-if="error" class="action-note">统计不可用：{{ error }}</div>

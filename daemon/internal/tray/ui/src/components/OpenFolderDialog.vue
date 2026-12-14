@@ -1,7 +1,7 @@
 <script setup>
 // 「打开文件夹」管理对话框（B）：固定头/搜/底 + 独立列表滚动区。
 import { computed, nextTick, ref, watch } from 'vue'
-import WorkspaceKindIcon from './icons/WorkspaceKindIcon.vue'
+import AppIcon from './icons/AppIcon.vue'
 import WorkspaceSection from './WorkspaceSection.vue'
 import {
   addLocalFolder,
@@ -144,7 +144,7 @@ const onOpenRow = (entry, kind) => {
           aria-label="关闭"
           @click="closeFolderDialog"
         >
-          ✕
+          <AppIcon name="close" />
         </button>
       </div>
 
@@ -222,7 +222,6 @@ const onOpenRow = (entry, kind) => {
           :disabled="uiOpenFolder.picking"
           @click="pickFolder"
         >
-          <WorkspaceKindIcon kind="local" :size="13" />
           <span>{{ uiOpenFolder.picking ? '等待选择…' : '浏览…' }}</span>
         </button>
         <button

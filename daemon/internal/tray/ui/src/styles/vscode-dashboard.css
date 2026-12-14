@@ -1,0 +1,129 @@
+/* 看板与设置页的区块样式。
+ *
+ * 从 vscode-layout.css 拆出来：那个文件守 400 行门禁，而看板这一轮加了
+ * 运行概况与带图标的卡片标题。拆的边界是「页面内容」——layout 只管三段式骨架。 */
+
+/* ===== 区块标题带图标 ===== */
+
+/* 图标 + 文字同一行：图标给「这是哪一类区块」的第一眼线索。 */
+.vsc-page .card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vsc-sidebar-fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vsc-page .guide-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ===== 运行概况 ===== */
+
+/* 四列：图标 / 名称 / 值 / 说明。值用等宽字体，路径与版本号才对得齐。 */
+.runtime-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runtime-row {
+  display: grid;
+  grid-template-columns: 18px 96px minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--vsc-border);
+  font-size: 13px;
+}
+
+.runtime-row:last-child {
+  border-bottom: 0;
+}
+
+.runtime-icon {
+  display: flex;
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.runtime-label {
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.runtime-value {
+  overflow: hidden;
+  color: var(--vsc-editor-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-note {
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 12px;
+}
+
+/* 窄窗口下把说明收起来，避免四列挤成一团。 */
+@media (max-width: 900px) {
+  .runtime-row {
+    grid-template-columns: 18px 80px minmax(0, 1fr);
+  }
+
+  .runtime-note {
+    display: none;
+  }
+}
+
+/* ===== 数字卡片的图标行 ===== */
+
+/* 卡片头：图标 + 标签。图标颜色走 muted，不抢数字。
+   .stat-label 的颜色由 vscode-layout.css 统一给，这里只管新增的 .stat-head。 */
+.vsc-page .stat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vsc-tab-inactive-fg);
+}
+
+/* ===== 账号模式切换与验证码 ===== */
+
+.account-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.account-tab {
+  padding: 4px 10px;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--vsc-tab-inactive-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.account-tab.is-active {
+  border-color: var(--vsc-tab-active-border-top);
+  background: var(--vsc-list-hover);
+  color: var(--vsc-editor-fg);
+}
+
+.account-captcha-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-captcha-img {
+  display: block;
+  width: 128px;
+  height: 44px;
+  border: 1px solid var(--vsc-border);
+  background: var(--vsc-editor-bg);
+}

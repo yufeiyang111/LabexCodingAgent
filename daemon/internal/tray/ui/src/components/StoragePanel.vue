@@ -3,6 +3,7 @@
 //
 // journal 只显示占用、不提供删除：它是回滚依据，删了会丢回滚能力并可能破坏同步位置。
 import { computed } from 'vue'
+import AppIcon from './icons/AppIcon.vue'
 import { formatBytes } from '../composables/labels.js'
 import { sessionUnavailableReason } from '../composables/useSession.js'
 import {
@@ -35,7 +36,7 @@ const cleanActions = computed(() =>
 <template>
   <section class="card">
     <div class="card-head">
-      <h2 class="card-title">存储管理</h2>
+      <h2 class="card-title"><AppIcon name="storage" /><span>存储管理</span></h2>
       <span class="tag-pill mono">{{ usage ? formatBytes(usage.totalBytes) : '—' }}</span>
     </div>
 

@@ -1,19 +1,13 @@
-// 编辑器标签、脏标记、保存与轮询。
-//
-// 保存策略（设计 §5.3）：Ctrl+S 立即存、停止输入 1.5 秒自动存、切换/关闭标签立即存。
-// 保存失败只在标签上标红点并写状态栏，**不重试**：自动重试可能覆盖磁盘上更新的内容。
-// 轮询（设计 §5.4）：有未保存改动时不拉当前文件，否则会冲掉编辑。
-//
-// 网络请求在 useEditorIO.js；这里只管状态与策略。
+// 编辑器标签、脏标记与会话内定位状态；保存/还原/轮询策略在 useEditorSave.js，网络请求在 useEditorIO.js。
 
 import { computed, reactive, readonly } from 'vue'
-import { SESSION_REASONS } from './labels.js'
-import { isLargeFile, languageForPath } from './languages.js'
-import { sessionUnavailableReason, setSessionState } from './useSession.js'
-import { fetchFile, isUnauthenticated, pollTabFile, writeFile } from './useEditorIO.js'
+import { languageForPath } from './languages.js'
+import { fetchFreshFile } from './useEditorIO.js'
+import { applyDiskContent, AUTOSAVE_IDLE_MS, createEditorSaver, EDITOR_POLL_MS } from './useEditorSave.js'
+import { sessionUnavailableReason } from './useSession.js'
 
-export const AUTOSAVE_IDLE_MS = 1500
-export const EDITOR_POLL_MS = 2000
+export { AUTOSAVE_IDLE_MS, EDITOR_POLL_MS }
+export const CLOSED_TABS_MAX = 20
 
 // 缩进模式：按标签记忆，状态栏点击时在这三档之间循环。
 export const INDENT_MODES = [
@@ -31,9 +25,31 @@ const state = reactive({
   cursor: { line: 1, column: 1 },
   loading: false,
   error: '',
+  closedCount: 0,
 })
 
-const autosaveTimers = new Map()
+let closedTabs = []
+
+function pushClosedTab(tab) {
+  if (!tab || !tab.path) return
+  closedTabs = closedTabs.filter((item) => item.id !== tab.id)
+  closedTabs.push({
+    id: tab.id,
+    projectId: tab.projectId,
+    path: tab.path,
+    cursor: tab.cursor ? { line: tab.cursor.line, column: tab.cursor.column } : { line: 1, column: 1 },
+    scrollTop: tab.scrollTop || 0,
+  })
+  if (closedTabs.length > CLOSED_TABS_MAX) {
+    closedTabs = closedTabs.slice(-CLOSED_TABS_MAX)
+  }
+  state.closedCount = closedTabs.length
+}
+
+export function clearClosedTabs() {
+  closedTabs = []
+  state.closedCount = 0
+}
 
 export const tabIdOf = (projectId, path) => `${projectId}:${path}`
 
@@ -44,77 +60,74 @@ const nextUid = () => `tab-${++tabSeq}`
 
 const findTab = (id) => state.tabs.find((tab) => tab.id === id) || null
 
-const clearAutosave = (id) => {
-  const timer = autosaveTimers.get(id)
-  if (timer) {
-    clearTimeout(timer)
-    autosaveTimers.delete(id)
-  }
+const hasReadAccess = () => {
+  const reason = sessionUnavailableReason('workspace-read')
+  if (!reason) return true
+  state.error = reason
+  return false
 }
 
-const scheduleAutosave = (id) => {
-  clearAutosave(id)
-  autosaveTimers.set(
-    id,
-    setTimeout(() => {
-      autosaveTimers.delete(id)
-      saveTab(id)
-    }, AUTOSAVE_IDLE_MS),
-  )
-}
+const {
+  clearAutosave,
+  scheduleAutosave,
+  saveTab,
+  saveActive,
+  saveAllDirty,
+  revertTab,
+  pollActiveFile,
+} = createEditorSaver({ state, findTab, hasReadAccess })
+
+export { saveTab, saveActive, saveAllDirty, revertTab, pollActiveFile }
 
 // openFile 打开（或切到）一个文件；切换前先把当前脏标签存掉。
-export async function openFile({ projectId, path }) {
-  const reason = sessionUnavailableReason('workspace-read')
-  if (reason) {
-    state.error = reason
-    return
-  }
+//
+// pendingPosition 在恢复会话或搜索结果跳转时传入，已打开标签也会更新目标位置并递增 revealSeq。
+export async function openFile({ projectId, path, pendingPosition = null }) {
+  if (!hasReadAccess()) return
   const id = tabIdOf(projectId, path)
   const existing = findTab(id)
   if (existing) {
-    await activateTab(id)
-    return
+    if (pendingPosition) {
+      existing.cursor = {
+        line: pendingPosition.line || 1,
+        column: pendingPosition.column || 1,
+      }
+      if (typeof pendingPosition.scrollTop === 'number') existing.scrollTop = pendingPosition.scrollTop
+      existing.revealSeq = (existing.revealSeq || 0) + 1
+    }
+    return activateTab(id)
   }
 
   state.loading = true
   try {
-    const { resp, data } = await fetchFile(projectId, path, '')
-    const code = data && data.code ? String(data.code) : ''
-    if (!resp.ok || !data) {
-      if (isUnauthenticated(resp, code)) setSessionState('revoked', [], SESSION_REASONS.revoked)
-      state.error = (data && data.message) || `HTTP ${resp.status}`
+    const { data, error } = await fetchFreshFile(projectId, path)
+    if (!data) {
+      state.error = error
       return
     }
-    // 切换文件前先保存当前脏标签。
     const current = findTab(state.activeId)
     if (current && current.dirty) await saveTab(current.id)
 
-    const content = data.content || ''
-    state.tabs = [
-      ...state.tabs,
-      {
-        id,
-        uid: nextUid(),
-        projectId,
-        path: data.path || path,
-        language: languageForPath(data.path || path),
-        content,
-        savedContent: content,
-        dirty: false,
-        saving: false,
-        saveError: false,
-        saveMessage: '',
-        mtime: data.mtime || 0,
-        size: data.size || 0,
-        // Monaco 对超过 20 MB 或 30 万行的 model 永久关闭语法着色与折叠。
-        // 这里只记录事实，由状态栏向用户解释，不改编辑器行为。
-        largeFile: isLargeFile(content),
-        tabSize: INDENT_MODES[0].tabSize,
-        insertSpaces: INDENT_MODES[0].insertSpaces,
-      },
-    ]
+    const resolvedPath = data.path || path
+    const tab = {
+      id,
+      uid: nextUid(),
+      projectId,
+      path: resolvedPath,
+      language: languageForPath(resolvedPath),
+      tabSize: INDENT_MODES[0].tabSize,
+      insertSpaces: INDENT_MODES[0].insertSpaces,
+      cursor: pendingPosition
+        ? { line: pendingPosition.line, column: pendingPosition.column }
+        : { line: 1, column: 1 },
+      scrollTop: pendingPosition ? pendingPosition.scrollTop : 0,
+      pendingPosition,
+      revealSeq: 0,
+    }
+    applyDiskContent(tab, data)
+    state.tabs = [...state.tabs, tab]
     state.activeId = id
+    if (pendingPosition) state.cursor = { ...tab.cursor }
     state.error = ''
     state.statusMessage = ''
   } catch (err) {
@@ -133,22 +146,19 @@ export async function activateTab(id) {
   if (findTab(id)) state.activeId = id
 }
 
-// resetStatusWhenNoTabs 在标签全部关掉后把状态栏复位。
-//
-// 没有文件时光标行列与「已保存。」都是上一个文件的残留：用户看到的行号指向一个
-// 已经不存在的编辑器。closeTab 与 closeTabsUnder 都要走这一段。
 const resetStatusWhenNoTabs = () => {
   if (state.activeId !== '') return
   state.cursor = { line: 1, column: 1 }
   state.statusMessage = ''
 }
 
-// closeTab 关闭标签；脏标签先保存。
-export async function closeTab(id) {
+// closeTab 关闭标签；脏标签先保存。默认压入关闭栈，供 Ctrl+Shift+T 恢复。
+export async function closeTab(id, { recordClosed = true } = {}) {
   const tab = findTab(id)
   if (!tab) return
   clearAutosave(id)
   if (tab.dirty) await saveTab(id)
+  if (recordClosed) pushClosedTab(tab)
   const index = state.tabs.findIndex((item) => item.id === id)
   const next = state.tabs.filter((item) => item.id !== id)
   state.tabs = next
@@ -157,6 +167,41 @@ export async function closeTab(id) {
     state.activeId = fallback ? fallback.id : ''
   }
   resetStatusWhenNoTabs()
+}
+
+// moveTab 按目标下标重排标签位置（toIndex 为移动后在 tabs 中的最终下标）。
+export function moveTab(fromId, toIndex) {
+  const fromIndex = state.tabs.findIndex((item) => item.id === fromId)
+  if (fromIndex < 0 || !Number.isFinite(toIndex)) return
+  const clamped = Math.max(0, Math.min(state.tabs.length - 1, Math.round(toIndex)))
+  if (fromIndex === clamped) return
+  const next = [...state.tabs]
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(clamped, 0, moved)
+  state.tabs = next
+}
+
+// reopenClosedTab 弹出关闭栈栈顶，重新打开对应标签并恢复关闭前位置。
+export async function reopenClosedTab() {
+  while (closedTabs.length > 0) {
+    const item = closedTabs.pop()
+    state.closedCount = closedTabs.length
+    if (findTab(item.id)) {
+      await activateTab(item.id)
+      return true
+    }
+    await openFile({
+      projectId: item.projectId,
+      path: item.path,
+      pendingPosition: {
+        line: item.cursor.line,
+        column: item.cursor.column,
+        scrollTop: item.scrollTop,
+      },
+    })
+    return Boolean(findTab(item.id))
+  }
+  return false
 }
 
 // updateContent 记入编辑内容并重新计时自动保存。
@@ -172,91 +217,7 @@ export function updateContent(id, content) {
   }
 }
 
-// saveTab 立即保存；失败只标记，不重试。
-//
-// unload=true 只在关闭窗口时用：请求带 keepalive，页面卸载后仍会送出。
-export async function saveTab(id, { unload = false } = {}) {
-  const tab = findTab(id)
-  if (!tab || tab.saving) return
-  const reason = sessionUnavailableReason('workspace-write')
-  if (reason) {
-    tab.saveError = true
-    tab.saveMessage = reason
-    state.statusMessage = reason
-    return
-  }
-  clearAutosave(id)
-
-  // 写盘的是发起这一刻的内容：保存飞行期间用户可能继续输入，
-  // 那部分没有落盘，必须仍然算脏，否则下次自动保存不会把它写出去。
-  const contentToSave = tab.content
-  tab.saving = true
-  try {
-    const { resp, data, code, message } = await writeFile({
-      projectId: tab.projectId,
-      path: tab.path,
-      content: contentToSave,
-      keepalive: unload,
-    })
-    if (resp.ok) {
-      tab.savedContent = contentToSave
-      tab.dirty = tab.content !== tab.savedContent
-      tab.saveError = false
-      tab.saveMessage = ''
-      if (data && typeof data.mtime === 'number') tab.mtime = data.mtime
-      if (data && typeof data.size === 'number') tab.size = data.size
-      state.statusMessage = tab.dirty ? '已保存，新的改动待保存。' : '已保存。'
-      return
-    }
-    if (isUnauthenticated(resp, code)) setSessionState('revoked', [], SESSION_REASONS.revoked)
-    // 不重试：磁盘上可能已经有更新的内容。
-    tab.saveError = true
-    tab.saveMessage = message || `保存失败（HTTP ${resp.status}）`
-    state.statusMessage = tab.saveMessage
-  } catch (err) {
-    tab.saveError = true
-    tab.saveMessage = `保存失败：${err.message}`
-    state.statusMessage = tab.saveMessage
-  } finally {
-    tab.saving = false
-  }
-}
-
-export const saveActive = () => {
-  const tab = findTab(state.activeId)
-  return tab ? saveTab(tab.id) : Promise.resolve()
-}
-
-// saveAllDirty 保存全部脏标签；unload=true 时按关闭窗口的通道发请求。
-export const saveAllDirty = ({ unload = false } = {}) =>
-  Promise.all(
-    state.tabs.filter((tab) => tab.dirty).map((tab) => saveTab(tab.id, { unload })),
-  )
-
-// pollActiveFile 轮询当前文件：脏文件跳过，mtime 未变（304）不重绘。
-export async function pollActiveFile() {
-  const tab = findTab(state.activeId)
-  if (!tab || tab.dirty || tab.saving) return
-  if (sessionUnavailableReason('workspace-read')) return
-  try {
-    const data = await pollTabFile(tab)
-    if (!data) return
-    // 轮询期间用户可能已经开始编辑：内容只在仍然干净时替换。
-    if (tab.dirty) return
-    tab.content = data.content || ''
-    tab.savedContent = tab.content
-    tab.mtime = data.mtime || tab.mtime
-    tab.size = data.size || tab.size
-    tab.largeFile = isLargeFile(tab.content)
-  } catch (_) {
-    // 轮询失败不打扰用户：下一轮再试。
-  }
-}
-
 // retargetTabs 把 from 及其子目录下已打开的标签改到 to。
-//
-// 重命名目录时必须一起改，否则这些标签保存时会写到旧路径。uid 不变，
-// Monaco 的 model 跟着标签走，撤销栈与光标不会丢。
 export function retargetTabs(from, to) {
   if (!from || from === to) return
   const prefix = `${from}/`
@@ -274,18 +235,36 @@ export function retargetTabs(from, to) {
   if (remap.has(state.activeId)) state.activeId = remap.get(state.activeId)
 }
 
-// closeAllTabs 关掉全部标签（关闭文件夹时用）；脏标签照旧先保存。
-export async function closeAllTabs() {
+export async function closeAllTabs({ recordClosed = true } = {}) {
   for (const tab of [...state.tabs]) {
-    await closeTab(tab.id)
+    await closeTab(tab.id, { recordClosed })
+  }
+  if (!recordClosed) clearClosedTabs()
+}
+
+export async function closeOtherTabs(id) {
+  if (!findTab(id)) return
+  for (const tab of [...state.tabs]) {
+    if (tab.id !== id) await closeTab(tab.id, { recordClosed: true })
+  }
+  await activateTab(id)
+}
+
+export async function closeTabsAfter(id) {
+  const index = state.tabs.findIndex((tab) => tab.id === id)
+  if (index < 0) return
+  for (const tab of state.tabs.slice(index + 1)) {
+    await closeTab(tab.id, { recordClosed: true })
   }
 }
 
-// closeTabsUnder 关掉 path 及其子目录下已打开的标签（删除文件/目录后调用）。
 export function closeTabsUnder(path) {
   if (!path) return
   const prefix = `${path}/`
-  const gone = state.tabs.filter((tab) => tab.path === path || tab.path.startsWith(prefix))
+  const matchesPath = (p) => p === path || p.startsWith(prefix)
+  closedTabs = closedTabs.filter((item) => !matchesPath(item.path))
+  state.closedCount = closedTabs.length
+  const gone = state.tabs.filter((tab) => matchesPath(tab.path))
   if (gone.length === 0) return
   const goneIds = new Set(gone.map((tab) => tab.id))
   for (const tab of gone) clearAutosave(tab.id)
@@ -297,7 +276,13 @@ export function closeTabsUnder(path) {
   resetStatusWhenNoTabs()
 }
 
-// cycleIndent 在 空格2 / 空格4 / Tab 之间循环；缩进按标签记忆。
+// setTabLanguage 仅在当前会话内覆盖单个标签的 Monaco 语言（不落盘、不标脏，关掉标签即失效）。
+export function setTabLanguage(id, language) {
+  const tab = findTab(id)
+  if (!tab || !language) return
+  tab.language = String(language)
+}
+
 export function cycleIndent(id) {
   const tab = findTab(id)
   if (!tab) return
@@ -311,9 +296,23 @@ export function cycleIndent(id) {
 
 export function setCursor(line, column) {
   state.cursor = { line, column }
+  const tab = findTab(state.activeId)
+  if (tab) tab.cursor = { line, column }
 }
 
-// setStatusMessage 供视图层写一次性提示（跳转行号、复制路径等）。
+export function setScrollTop(scrollTop) {
+  const tab = findTab(state.activeId)
+  if (!tab) return
+  tab.scrollTop = Math.max(0, Math.round(Number(scrollTop) || 0))
+}
+
+export function tabPosition(key) {
+  const tab = state.tabs.find((item) => item.uid === key || item.id === key) || null
+  if (!tab) return null
+  const cursor = tab.cursor || { line: 1, column: 1 }
+  return { line: cursor.line, column: cursor.column, scrollTop: tab.scrollTop || 0 }
+}
+
 export function setStatusMessage(message) {
   state.statusMessage = message
 }

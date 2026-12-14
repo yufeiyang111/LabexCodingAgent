@@ -442,6 +442,14 @@ body {
   gap: 4px;
 }
 
+/* 图标 + 标签同一行：图标给「这是哪一类指标」的第一眼线索。 */
+.stat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--theme-text-muted);
+}
+
 .stat-label {
   font-size: 12px;
   color: var(--theme-text-muted);
@@ -452,6 +460,15 @@ body {
   font-weight: 700;
   line-height: 1.25;
   color: var(--theme-text);
+}
+
+/* 数值语气：只改颜色，不改字号字重（排版不变，语义变）。 */
+.stat-value.is-warn {
+  color: var(--vsc-warn-fg);
+}
+
+.stat-value.is-danger {
+  color: var(--theme-danger);
 }
 
 .stat-note {

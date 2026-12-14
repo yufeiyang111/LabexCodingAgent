@@ -1,0 +1,48 @@
+/* 工作台编辑器空态（未打开文件 / 无工作区 / 目录不存在）。
+
+   动作按钮外观直接复用 vscode-dialog.css 的 .vsc-dlg-btn / .vsc-dlg-btn-primary；
+   保持无圆角、无阴影。 */
+
+.wb-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 24px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 13px;
+  text-align: center;
+}
+
+.wb-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+  color: var(--vsc-tab-inactive-fg);
+}
+
+.wb-empty-icon.is-missing {
+  color: var(--vsc-warn-fg);
+}
+
+.wb-empty-title {
+  color: var(--vsc-editor-fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.wb-empty-hint {
+  max-width: 480px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.wb-empty-action {
+  margin-top: 6px;
+}

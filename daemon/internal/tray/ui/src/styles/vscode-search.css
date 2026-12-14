@@ -1,0 +1,230 @@
+/* Side Bar 面板切换与工作区搜索面板样式（1px 边框、无圆角、无阴影）。 */
+
+.wb-side-tabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 28px;
+  border-bottom: 1px solid var(--vsc-border);
+  background: var(--vsc-sidebar-bg);
+}
+
+.wb-side-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--vsc-tab-inactive-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wb-side-tab:hover {
+  color: var(--vsc-sidebar-fg);
+  background: var(--vsc-list-hover);
+}
+
+.wb-side-tab.is-active {
+  color: var(--vsc-sidebar-fg);
+  border-bottom-color: var(--vsc-accent);
+}
+
+.wb-search {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-search-form {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.wb-search-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.wb-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-editor-bg);
+  color: var(--vsc-editor-fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.wb-search-input:focus {
+  outline: 1px solid var(--vsc-accent);
+  outline-offset: -1px;
+}
+
+.wb-search-include {
+  flex: none;
+  width: 100%;
+}
+
+.wb-search-flag {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-editor-bg);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.wb-search-flag:hover {
+  background: var(--vsc-list-hover);
+  color: var(--vsc-sidebar-fg);
+}
+
+.wb-search-flag.is-active {
+  border-color: var(--vsc-accent);
+  background: var(--vsc-list-active);
+  color: var(--vsc-sidebar-fg);
+}
+
+.wb-search-status {
+  flex: none;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--vsc-border);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.wb-search-status.is-error {
+  color: var(--theme-danger);
+}
+
+.wb-search-status.is-warn {
+  color: var(--vsc-warn-fg);
+  background: var(--vsc-warn-bg);
+}
+
+.wb-search-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wb-search-results::-webkit-scrollbar {
+  width: var(--vsc-scrollbar-width);
+}
+
+.wb-search-results::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.wb-search-results::-webkit-scrollbar-thumb {
+  background: var(--vsc-list-hover);
+}
+
+.wb-search-results::-webkit-scrollbar-thumb:hover {
+  background: var(--vsc-tab-inactive-fg);
+}
+
+.wb-search-empty {
+  padding: 18px 12px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 12px;
+  text-align: center;
+}
+
+.wb-search-group {
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.wb-search-file {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  color: var(--vsc-sidebar-fg);
+  font-size: 12px;
+  background: var(--vsc-row-current-bg);
+}
+
+.wb-search-filename {
+  flex: none;
+  font-weight: 500;
+}
+
+.wb-search-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-search-count {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+  border: 1px solid var(--vsc-border);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.wb-search-hit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 22px;
+  padding: 0 8px 0 18px;
+  border: 0;
+  background: transparent;
+  color: var(--vsc-sidebar-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-search-hit:hover {
+  background: var(--vsc-list-hover);
+}
+
+.wb-search-line {
+  flex: none;
+  min-width: 26px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
+  text-align: right;
+}
+
+.wb-search-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,0 +1,124 @@
+/* 资源管理器：工具栏、空树提示、树行左侧指示条。
+ *
+ * 树行本体（底色、缩进、焦点环）留在 workbench.css；这里只放本轮新增的部分，
+ * workbench.css 只删不加。无圆角、1px 边框、无阴影。 */
+
+/* ===== 工具栏（24px 一行，四个 20x20 图标按钮） ===== */
+
+.wb-explorer-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--vsc-border);
+  background: var(--vsc-sidebar-bg);
+}
+
+.wb-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--vsc-sidebar-fg);
+  cursor: pointer;
+}
+
+.wb-tool-btn:hover {
+  background: var(--vsc-list-hover);
+}
+
+.wb-tool-btn:focus-visible {
+  outline: 1px solid var(--vsc-accent);
+  outline-offset: -1px;
+}
+
+.wb-tool-spacer {
+  flex: 1;
+}
+
+/* ===== 空树提示（不是树行，不参与虚拟滚动与键盘导航） ===== */
+
+.wb-tree-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 24px 12px;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.wb-tree-empty-hint {
+  font-size: 11px;
+}
+
+/* ===== 树行左侧指示条 =====
+ *
+ * 2px 宽：hover 时半透明，active 时不透明。用 ::before 而不是 border-left，
+ * 因为行宽是 100%，加边框会让文字整体右移 2px。
+ *
+ * 行本身 position 在 workbench.css 里没有设；这里补 relative，两个文件各管一段。 */
+
+.wb-tree-row {
+  position: relative;
+}
+
+.wb-tree-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--vsc-accent);
+  opacity: 0;
+  transition: opacity 80ms ease;
+}
+
+.wb-tree-row:hover::before {
+  opacity: 0.5;
+}
+
+.wb-tree-row.is-active::before {
+  opacity: 1;
+}
+
+/* 「加载更多」行不是真正的条目：它只有 hover 背景，不要指示条。 */
+.wb-tree-more::before {
+  display: none;
+}
+
+/* ===== 树多选与拖拽落点（不加边框厚度，仅背景色或 1px 虚线内描边） ===== */
+
+.wb-tree-row.is-selected {
+  background: var(--vsc-list-active);
+}
+
+.wb-tree-row.is-selected.is-blurred {
+  background: var(--vsc-list-inactive);
+}
+
+.wb-tree-row.is-dragging {
+  opacity: 0.55;
+}
+
+.wb-tree-row.is-drop-target {
+  background: var(--vsc-list-active);
+  outline: 1px dashed var(--vsc-accent);
+  outline-offset: -1px;
+}
+
+.wb-tree-viewport.is-drop-root {
+  outline: 1px dashed var(--vsc-accent);
+  outline-offset: -1px;
+}

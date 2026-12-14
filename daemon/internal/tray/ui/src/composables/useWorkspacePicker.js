@@ -7,6 +7,9 @@ import { filterWorkspaces, workspaceKey } from './useWorkspaceFilter.js'
 export function useWorkspacePicker({
   getCloud,
   getLocal,
+  getOptions,
+  isLoaded,
+  hasExtraSection,
   onSelectWorkspace,
   onLoadWorkspaces,
   onOpenDialog,
@@ -20,6 +23,25 @@ export function useWorkspacePicker({
   const filtered = computed(() => filterWorkspaces(getCloud(), getLocal(), state.query))
 
   const hasAny = computed(() => (getCloud() || []).length > 0 || (getLocal() || []).length > 0)
+
+  // 未加载完成时先按「有工作区」处理，避免冷启动轮询尚未回来时误打开管理对话框。
+  const hasWorkspaces = computed(() => {
+    if (isLoaded && !isLoaded()) return true
+    if (hasExtraSection && hasExtraSection()) return true
+    const cloudCount = (getCloud() || []).length
+    const localCount = (getLocal() || []).length
+    const optionCount = getOptions ? (getOptions() || []).length : 0
+    return cloudCount + localCount + optionCount > 0
+  })
+
+  const onHeaderClick = () => {
+    if (!hasWorkspaces.value) {
+      if (onOpenDialog) onOpenDialog()
+      return false
+    }
+    toggle()
+    return true
+  }
 
   // 只把存在的项列入键盘导航候选：目录不存在的项不可点、不参与 ↑↓。
   const selectableItems = computed(() => [
@@ -126,11 +148,13 @@ export function useWorkspacePicker({
     state,
     filtered,
     hasAny,
+    hasWorkspaces,
     selectableItems,
     activeKey,
     open,
     close,
     toggle,
+    onHeaderClick,
     setQuery,
     pickEntry,
     onKeydown,

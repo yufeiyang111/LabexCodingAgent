@@ -96,7 +96,7 @@
   padding: 0 18px 10px;
 }
 
-.vsc-dialog-body::-webkit-scrollbar { width: 10px; }
+.vsc-dialog-body::-webkit-scrollbar { width: var(--vsc-scrollbar-width); height: var(--vsc-scrollbar-width); }
 .vsc-dialog-body::-webkit-scrollbar-track { background: transparent; }
 .vsc-dialog-body::-webkit-scrollbar-thumb { background: var(--vsc-list-hover); }
 .vsc-dialog-body::-webkit-scrollbar-thumb:hover { background: var(--vsc-tab-inactive-fg); }
@@ -296,6 +296,13 @@ html[data-theme='dark'] .vsc-dlg-row-icon.is-local { color: #dcb67a; }
 }
 
 .vsc-dlg-btn:hover, .vsc-dialog-button:hover { background: var(--vsc-list-hover); }
+
+.vsc-dlg-btn:focus-visible,
+.vsc-dialog-button:focus-visible {
+  outline: 1px solid var(--vsc-accent);
+  outline-offset: -1px;
+}
+
 .vsc-dlg-btn.is-active { border-color: var(--vsc-accent); }
 .vsc-dlg-btn-ghost { border-color: transparent; color: var(--vsc-tab-inactive-fg); }
 .vsc-dlg-btn-ghost:hover { border-color: var(--vsc-border); color: var(--vsc-editor-fg); }
@@ -309,3 +316,8 @@ html[data-theme='dark'] .vsc-dlg-row-icon.is-local { color: #dcb67a; }
 .vsc-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; }
 .vsc-about-row { display: flex; gap: 12px; padding: 6px 16px; font-size: 12px; }
 .vsc-about-label { flex: none; width: 96px; color: var(--vsc-tab-inactive-fg); }
+
+/* 确认弹窗正文与危险按钮 */
+.vsc-confirm-msg { padding: 4px 18px 8px; font-size: 13px; line-height: 1.5; color: var(--vsc-editor-fg); }
+.vsc-dlg-btn-danger { border-color: var(--theme-danger); color: var(--theme-danger); }
+.vsc-dlg-btn-danger:hover { border-color: var(--theme-danger); background: var(--vsc-list-hover); color: var(--theme-danger); }

@@ -1,8 +1,11 @@
 /* 动效：全部写进 CSS，不用 JS 驱动。
  *
-   幅度小、时长短、只做位移与透明度：VS Code 自己的过渡基本在 80~150ms。
-   不弹跳、不缩放、不超过 200ms，否则会显得廉价。
-   每一条都必须在 prefers-reduced-motion 下归零。 */
+ *  幅度小、时长短、只做位移与透明度：VS Code 自己的过渡基本在 80~150ms。
+ *  不弹跳、不超过 200ms，否则会显得廉价。
+ *  唯一的 scale 在空态图标上：空态不是高频交互，不会显得廉价。
+ *  每一条都必须在 prefers-reduced-motion 下归零。 */
+
+/* ===== 树 ===== */
 
 /* 树行 hover 背景 */
 .wb-tree-row {
@@ -25,8 +28,8 @@
 }
 
 /* 子项展开只做淡入，不做高度动画：虚拟滚动下高度动画会抖。
-   is-fresh 只由 FileTree 在「刚展开某个目录」时加，过一会儿就摘掉，
-   所以滚动时新进入视口的行不会反复淡入。 */
+ *  is-fresh 只由 FileTree 在「刚展开某个目录」时加，过一会儿就摘掉，
+ *  所以滚动时新进入视口的行不会反复淡入。 */
 @keyframes wb-row-fade-in {
   from {
     opacity: 0;
@@ -41,12 +44,152 @@
   animation: wb-row-fade-in 120ms ease both;
 }
 
+/* 树行左侧指示条的 opacity 过渡在 vscode-explorer.css：
+ *  两个文件各管一段，这里不重复声明。 */
+
+/* ===== 标签 ===== */
+
 /* 标签 hover / 激活 */
 .wb-tab {
   transition:
     background-color 100ms ease,
     color 100ms ease;
 }
+
+/* 标签打开：只在「标签数量增加」时给新增的那个加 is-opening，
+ *  切换标签不加，否则每次切换都闪。 */
+@keyframes wb-tab-open {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.wb-tab.is-opening {
+  animation: wb-tab-open 100ms ease both;
+}
+
+/* ===== 浮层：菜单 / picker / 对话框 ===== */
+
+/* 菜单入场：120ms，位移 2px。 */
+@keyframes wb-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.vsc-menu-panel {
+  animation: wb-menu-in 120ms ease both;
+}
+
+.wb-menu {
+  animation: wb-menu-in 120ms ease both;
+}
+
+/* picker 挂在头部下沿，位移改 4px。 */
+@keyframes wb-picker-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.vsc-picker {
+  animation: wb-picker-in 120ms ease both;
+}
+
+/* 对话框：backdrop 100ms 淡入，dialog 120ms 位移 4px。 */
+@keyframes wb-backdrop-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wb-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.vsc-dialog-backdrop {
+  animation: wb-backdrop-in 100ms ease both;
+}
+
+.vsc-dialog {
+  animation: wb-dialog-in 120ms ease both;
+}
+
+/* 状态栏消息：只在出现时淡入。 */
+@keyframes wb-status-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.wb-status-message {
+  animation: wb-status-in 100ms ease both;
+}
+
+/* 空态卡片：150ms 淡入，图标 0.96 → 1。 */
+@keyframes wb-empty-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wb-empty-icon-in {
+  from {
+    transform: scale(0.96);
+  }
+
+  to {
+    transform: scale(1);
+  }
+}
+
+.wb-empty {
+  animation: wb-empty-in 150ms ease both;
+}
+
+.wb-empty-icon {
+  animation: wb-empty-icon-in 150ms ease both;
+}
+
+/* ===== Activity Bar 与状态栏 ===== */
 
 /* Activity Bar 图标颜色；激活指示条高度 0 → 100%。 */
 .vsc-activity-item {
@@ -66,6 +209,19 @@
 
 .vsc-activity-item.is-active::before {
   height: 100%;
+}
+
+/* Activity Bar 展开 / 折叠：网格列宽与文字标题一起过渡，150ms。
+ *  文字用 max-width + opacity 收起而不是 display，否则没有可动画的中间态。
+ *  列宽的过渡挂在 .vsc-app 上——网格容器的列宽变了，整个页面区才跟着让位。 */
+.vsc-app {
+  transition: grid-template-columns 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.vsc-activity-label {
+  transition:
+    max-width 150ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 150ms ease;
 }
 
 /* 状态栏项 hover */
@@ -89,11 +245,23 @@
 @media (prefers-reduced-motion: reduce) {
   .wb-tree-row,
   .wb-tree-row.is-active,
+  .wb-tree-row::before,
   .wb-tree-twisty,
   .wb-tree-row.is-fresh,
   .wb-tab,
+  .wb-tab.is-opening,
+  .vsc-menu-panel,
+  .wb-menu,
+  .vsc-picker,
+  .vsc-dialog-backdrop,
+  .vsc-dialog,
+  .wb-status-message,
+  .wb-empty,
+  .wb-empty-icon,
   .vsc-activity-item,
   .vsc-activity-item::before,
+  .vsc-activity-label,
+  .vsc-app,
   .vsc-status-item,
   .wb-spinner {
     transition-duration: 0ms;

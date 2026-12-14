@@ -4,6 +4,7 @@
 // 配对码原样交给后端：去连字符、转大写与 8 位校验都在 PairingClient.Pair 里，
 // 这里只做输入与错误展示，不重复实现规范化。
 import { computed, ref } from 'vue'
+import AppIcon from './icons/AppIcon.vue'
 import { sessionUnavailableReason } from '../composables/useSession.js'
 import {
   cancelUnpairConfirm,
@@ -50,7 +51,7 @@ const feedbackClass = (feedback) => ({
 <template>
   <section class="card">
     <div class="card-head">
-      <h2 class="card-title">配对</h2>
+      <h2 class="card-title"><AppIcon name="plug" /><span>配对</span></h2>
       <span class="tag-pill">{{ paired ? '已配对' : '未配对' }}</span>
     </div>
 

@@ -1,13 +1,21 @@
 <script setup>
-// Side Bar 头部工作区下拉面板（C）：快速筛选、一键切换、底栏进入管理对话框。
-import { nextTick, ref, watch } from 'vue'
+// Side Bar 头部工作区下拉面板（C）：云端项目（按需下载）、已绑定目录与最近打开、底栏管理对话框。
+import { computed, nextTick, ref, watch } from 'vue'
 import WorkspaceKindIcon from './icons/WorkspaceKindIcon.vue'
-import { pathTail, workspaceLabel } from '../composables/labels.js'
+import { formatBytes, pathTail, workspaceLabel } from '../composables/labels.js'
+import { uiAccount } from '../composables/useAccount.js'
+import {
+  isProjectTransferring,
+  openOrDownloadCloudProject,
+  uiCloudProjects,
+} from '../composables/useCloudProjects.js'
 import { openFolderDialog } from '../composables/useOpenFolder.js'
 import { workspaceKey } from '../composables/useWorkspaceFilter.js'
+import { appHost } from '../composables/workbenchBridge.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
+  loaded: { type: Boolean, default: true },
   query: { type: String, default: '' },
   cloud: { type: Array, default: () => [] },
   local: { type: Array, default: () => [] },
@@ -64,6 +72,44 @@ const onManage = () => {
   emit('close')
   openFolderDialog({ focusSearch: true })
 }
+
+const filteredCloudProjects = computed(() => {
+  const q = String(props.query || '').trim().toLowerCase()
+  const list = uiCloudProjects.projects || []
+  if (!q) return list
+  return list.filter(
+    (p) =>
+      String(p.projectName || '').toLowerCase().includes(q) ||
+      String(p.projectId || '').includes(q),
+  )
+})
+
+const hasSyncedOrLocal = computed(() => props.cloud.length > 0 || props.local.length > 0)
+
+const projectStatusLabel = (proj) => {
+  if (isProjectTransferring(proj.projectId) || proj.transferring) return '正在下载…'
+  return proj.downloaded ? '已下载' : '未下载'
+}
+
+const projectStatusClass = (proj) => ({
+  'is-transferring': isProjectTransferring(proj.projectId) || proj.transferring,
+  'is-downloaded': proj.downloaded && !isProjectTransferring(proj.projectId),
+})
+
+const onPickCloudAccount = async (proj) => {
+  if (proj.downloaded) emit('close')
+  const ok = await openOrDownloadCloudProject(proj)
+  if (ok) emit('close')
+}
+
+const onGoLogin = () => {
+  emit('close')
+  if (appHost.value && appHost.value.openAccountModal) {
+    appHost.value.openAccountModal('login')
+    return
+  }
+  if (appHost.value && appHost.value.gotoPage) appHost.value.gotoPage('settings')
+}
 </script>
 
 <template>
@@ -81,14 +127,50 @@ const onManage = () => {
     </div>
 
     <div class="vsc-picker-list">
-      <div v-if="!hasAny" class="vsc-picker-empty">还没有打开过文件夹</div>
-      <div v-else-if="cloud.length === 0 && local.length === 0" class="vsc-picker-empty">
+      <div v-if="!loaded && !hasAny" class="vsc-picker-empty">正在读取…</div>
+      <div v-else-if="!hasAny && !uiAccount.loggedIn && cloud.length === 0 && local.length === 0" class="vsc-picker-empty">
+        还没有打开过文件夹
+      </div>
+      <div v-else-if="!hasSyncedOrLocal && filteredCloudProjects.length === 0 && uiAccount.loggedIn && uiCloudProjects.loaded && !uiCloudProjects.loading && query.trim() !== ''" class="vsc-picker-empty">
         没有匹配的工作区
       </div>
 
+      <div class="vsc-picker-sec-head">
+        <span class="vsc-picker-sec-title">云端项目</span>
+        <span v-if="uiAccount.loggedIn" class="vsc-picker-count">{{ filteredCloudProjects.length }}</span>
+      </div>
+      <div v-if="!uiAccount.loggedIn" class="vsc-picker-guide">
+        <span>登录后可查看并下载云端项目</span>
+        <button type="button" class="vsc-picker-link" @click="onGoLogin">立即登录</button>
+      </div>
+      <template v-else>
+        <div v-if="uiCloudProjects.error" class="vsc-picker-error">{{ uiCloudProjects.error }}</div>
+        <div v-if="uiCloudProjects.loading && !uiCloudProjects.loaded" class="vsc-picker-empty">
+          正在读取云端项目…
+        </div>
+        <div v-else-if="uiCloudProjects.loaded && uiCloudProjects.projects.length === 0" class="vsc-picker-empty">
+          暂无云端项目
+        </div>
+        <button
+          v-for="proj in filteredCloudProjects"
+          :key="`acc-${proj.projectId}`"
+          type="button"
+          class="vsc-pick-row"
+          :class="{ 'is-disabled': isProjectTransferring(proj.projectId) }"
+          :disabled="isProjectTransferring(proj.projectId)"
+          :title="proj.localPath || proj.projectName"
+          @click="onPickCloudAccount(proj)"
+        >
+          <span class="vsc-pick-icon is-cloud"><WorkspaceKindIcon kind="cloud" :size="13" /></span>
+          <span class="vsc-pick-name">{{ proj.projectName || `项目 ${proj.projectId}` }}</span>
+          <span class="vsc-pick-meta mono">{{ proj.fileCount }} 文件 · {{ formatBytes(proj.totalSize) }}</span>
+          <span class="vsc-pick-status" :class="projectStatusClass(proj)">{{ projectStatusLabel(proj) }}</span>
+        </button>
+      </template>
+
       <template v-if="cloud.length > 0">
         <div class="vsc-picker-sec-head">
-          <span class="vsc-picker-sec-title">云端项目</span>
+          <span class="vsc-picker-sec-title">已同步目录</span>
           <span class="vsc-picker-count">{{ cloud.length }}</span>
         </div>
         <button
@@ -141,9 +223,6 @@ const onManage = () => {
 
     <div class="vsc-picker-foot">
       <button type="button" class="vsc-picker-btn vsc-picker-btn-primary" @click="onOpenFolder">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
         <span>打开文件夹…</span>
       </button>
       <button type="button" class="vsc-picker-btn" @click="onManage">管理…</button>

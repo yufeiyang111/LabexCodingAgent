@@ -15,8 +15,12 @@ const read = (rel) => readFile(path.join(srcRoot, rel), 'utf8')
 const CSS_FILES = [
   'styles/vscode-tokens.css',
   'styles/vscode-layout.css',
+  'styles/vscode-dashboard.css',
   'styles/workbench.css',
   'styles/vscode-editor.css',
+  'styles/vscode-empty.css',
+  'styles/vscode-explorer.css',
+  'styles/vscode-search.css',
   'styles/vscode-motion.css',
   'styles/vscode-menu.css',
   'styles/vscode-menubar.css',
@@ -64,8 +68,12 @@ const COLOR_VARS = [
 // 关键尺寸（来源见设计 §3 的 VS Code 常量表）。
 const SIZE_VARS = [
   ['--vsc-menubar-height', '30px'],
-  ['--vsc-activitybar-width', '48px'],
-  ['--vsc-activitybar-item-height', '48px'],
+  // Activity Bar 现在有文字标题：展开 180px，折叠成只有图标的 48px 窄条。
+  ['--vsc-activitybar-width', '180px'],
+  ['--vsc-activitybar-width-rail', '48px'],
+  ['--vsc-activitybar-label-width', '112px'],
+  ['--vsc-activitybar-icon-offset', '16px'],
+  ['--vsc-activitybar-item-height', '40px'],
   ['--vsc-sidebar-width', '300px'],
   ['--vsc-tab-height', '35px'],
   ['--vsc-statusbar-height', '22px'],
@@ -74,6 +82,7 @@ const SIZE_VARS = [
   ['--vsc-tab-font-size', '13px'],
   ['--vsc-statusbar-font-size', '12px'],
   ['--vsc-tree-indent', '8px'],
+  ['--vsc-scrollbar-width', '10px'],
 ]
 
 const blockOf = (text, selector) => {
@@ -204,5 +213,20 @@ test('样式文件都不超过 400 行', async () => {
     const text = await read(rel)
     const lines = text.split('\n').length
     assert.ok(lines <= 400, `${rel} 行数 ${lines} 超过 400`)
+  }
+})
+
+test('账户与登录弹窗样式（auth-modal.css / account-profile.css）独立启用平滑圆角与柔和聚焦，并守 400 行与动效规范', async () => {
+  const main = await read('main.js')
+  for (const rel of ['styles/auth-modal.css', 'styles/account-profile.css']) {
+    const css = await read(rel)
+    assert.match(main, new RegExp(rel.replace('/', '\\/')), `main.js 必须引入 ${rel}`)
+    const lines = css.split('\n').length
+    assert.ok(lines <= 400, `${rel} 行数 ${lines} 超过 400`)
+    assert.match(css, /border-radius:/, `${rel} 应提供圆角样式`)
+    assert.match(css, /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/, `${rel} 必须支持 reduced-motion`)
+    for (const match of css.matchAll(/(\d+)ms/g)) {
+      assert.ok(Number(match[1]) <= 200, `${rel} 过渡时间不得超过 200ms：${match[0]}`)
+    }
   }
 })

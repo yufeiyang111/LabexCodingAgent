@@ -8,6 +8,8 @@
 // 实例与 worker 都来自本地的 monacoSetup.js，不在这里再配一次环境或加载器。
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { monaco, THEME_DARK, THEME_LIGHT } from '../composables/monacoSetup.js'
+import { tabPosition } from '../composables/useEditor.js'
+import { uiEditorPrefs } from '../composables/useEditorPrefs.js'
 import { useMonacoModels } from '../composables/useMonacoModels.js'
 import { editorHost } from '../composables/workbenchBridge.js'
 
@@ -20,9 +22,10 @@ const props = defineProps({
   openTabIds: { type: Array, default: () => [] },
   tabSize: { type: Number, default: 2 },
   insertSpaces: { type: Boolean, default: true },
+  revealSeq: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['update:modelValue', 'cursor', 'save', 'blur'])
+const emit = defineEmits(['update:modelValue', 'cursor', 'save', 'blur', 'scroll'])
 
 const host = ref(null)
 let editor = null
@@ -58,8 +61,16 @@ const applyTheme = () => {
 }
 
 // Ctrl+S 在编辑器外（焦点在文件树或标签条）也要能保存，所以另挂一个全局监听。
+// 必须排除 Shift，否则会吞掉「全部保存」（Ctrl+Shift+S）。
 const onKeydown = (event) => {
-  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
+  if (
+    !(event.ctrlKey || event.metaKey) ||
+    event.shiftKey ||
+    event.altKey ||
+    event.key.toLowerCase() !== 's'
+  ) {
+    return
+  }
   event.preventDefault()
   emit('save')
 }
@@ -71,12 +82,13 @@ onMounted(() => {
     readOnly: props.readOnly,
     theme: currentTheme(),
     automaticLayout: true,
-    minimap: { enabled: false },
+    minimap: { enabled: uiEditorPrefs.minimap },
+    wordWrap: uiEditorPrefs.wordWrap,
+    renderWhitespace: uiEditorPrefs.renderWhitespace,
     scrollBeyondLastLine: false,
     fontFamily: "Consolas, 'Courier New', monospace",
-    fontSize: 14,
-    // Monaco 的 lineHeight 单位是像素：14px 字号配 1.5 倍行高。
-    lineHeight: 21,
+    fontSize: uiEditorPrefs.fontSize,
+    lineHeight: Math.round(uiEditorPrefs.fontSize * 1.5),
     tabSize: props.tabSize,
     insertSpaces: props.insertSpaces,
   })
@@ -89,7 +101,13 @@ onMounted(() => {
     emit('cursor', event.position.lineNumber, event.position.column)
   })
   editor.onDidBlurEditorText(() => emit('blur'))
+  // 滚动位置不跨重启：Monaco 的 view state 只活在实例里，落盘要靠这个事件。
+  editor.onDidScrollChange((event) => {
+    if (event.scrollTopChanged) emit('scroll', event.scrollTop)
+  })
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => emit('save'))
+
+  applyPosition(tabPosition(props.tabId))
 
   window.addEventListener('keydown', onKeydown)
   themeObserver = new MutationObserver(applyTheme)
@@ -99,21 +117,57 @@ onMounted(() => {
   })
 })
 
+// applyPosition 把给定位置落到编辑器上（不抢焦点）。
+//
+// 恢复会话时 model 是刚建出来的，view state 不存在；不显式落位，用户看到的
+// 就是一个停在第 1 行的编辑器，等于没恢复。
+//
+// 位置必须由调用方在 setModel 之前取好：setModel 会把光标重置到 1:1 并触发
+// onDidChangeCursorPosition，那个事件会把标签记下的光标覆盖成 1:1——
+// 之后再读就永远是第 1 行了（实机踩到过）。
+const applyPosition = (pending) => {
+  if (!editor || !pending) return
+  const model = editor.getModel()
+  if (!model) return
+  const line = Math.min(Math.max(1, pending.line || 1), model.getLineCount())
+  const maxColumn = model.getLineMaxColumn(line)
+  const column = Math.min(Math.max(1, pending.column || 1), maxColumn)
+  editor.setPosition({ lineNumber: line, column })
+  if (pending.scrollTop > 0) editor.setScrollTop(pending.scrollTop)
+  editor.revealPositionInCenterIfOutsideViewport({ lineNumber: line, column })
+}
+
 // 切标签：存好上一个标签的 view state，换 model，再把新标签的 view state 还原。
 // 撤销栈在 model 上，光标与滚动位置在 view state 里，两边都要跟着标签走。
+//
+// 位置要在 setModel 之前取：setModel 的重置会把它冲掉（见 applyPosition 注释）。
+// 已经有 view state 的标签（这次运行里用户自己调过）不再按落盘值覆盖。
 watch(
   () => props.tabId,
   (tabId) => {
     if (!editor || tabId === currentTabId) return
+    const pending = tabPosition(tabId)
     saveViewState(currentTabId, editor)
     currentTabId = tabId
     editor.setModel(modelFor(tabId, props.modelValue, props.language))
-    restoreViewState(tabId, editor)
+    const restored = restoreViewState(tabId, editor)
+    if (!restored) applyPosition(pending)
     // 新标签没有 view state 时 setModel 不一定触发 onDidChangeCursorPosition，
     // 状态栏的光标行列会停在上一个标签上，这里显式同步一次。
     const position = editor.getPosition()
     if (position) emit('cursor', position.lineNumber, position.column)
   },
+)
+
+// 搜索命中已打开标签时按 revealSeq 跳行：flush: 'post' 确保在 tabId watch 完成切 model 后再落位。
+watch(
+  () => props.revealSeq,
+  (seq) => {
+    if (!editor || seq <= 0) return
+    const pos = tabPosition(props.tabId)
+    if (pos) applyPosition(pos)
+  },
+  { flush: 'post' },
 )
 
 // 外部内容变化（轮询刷新）：只在内容真的变了时替换。
@@ -148,6 +202,26 @@ watch(
   () => [props.tabSize, props.insertSpaces],
   ([tabSize, insertSpaces]) => {
     if (editor) editor.updateOptions({ tabSize, insertSpaces })
+  },
+)
+
+watch(
+  () => [
+    uiEditorPrefs.wordWrap,
+    uiEditorPrefs.minimap,
+    uiEditorPrefs.fontSize,
+    uiEditorPrefs.renderWhitespace,
+  ],
+  ([wordWrap, minimap, fontSize, renderWhitespace]) => {
+    if (editor) {
+      editor.updateOptions({
+        wordWrap,
+        minimap: { enabled: minimap },
+        fontSize,
+        lineHeight: Math.round(fontSize * 1.5),
+        renderWhitespace,
+      })
+    }
   },
 )
 

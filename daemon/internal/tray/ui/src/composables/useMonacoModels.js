@@ -43,10 +43,16 @@ export function useMonacoModels() {
     viewStates.set(tabId, editor.saveViewState())
   }
 
+  // restoreViewState 还原 view state；没有记录时返回 false。
+  //
+  // 返回值是「这个标签在这次运行里有没有自己的视图状态」的判据：
+  // MonacoHost 靠它决定要不要按落盘的光标落位。
   const restoreViewState = (tabId, editor) => {
-    if (!editor) return
+    if (!editor) return false
     const state = viewStates.get(tabId)
-    if (state) editor.restoreViewState(state)
+    if (!state) return false
+    editor.restoreViewState(state)
+    return true
   }
 
   const dispose = (tabId) => {

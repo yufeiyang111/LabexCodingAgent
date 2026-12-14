@@ -31,6 +31,8 @@ const state = reactive({
   unpairFeedback: null,
   settingsSubmitting: false,
   settingsFeedback: null,
+  projectStorageSubmitting: false,
+  projectStorageFeedback: null,
   cleanConfirmKey: '',
   cleanSubmitting: false,
   cleanFeedback: null,
@@ -153,7 +155,28 @@ export const updateSettings = (update) => {
           kind: 'info',
           message: data && data.restartRequired
             ? '存储位置已写入，需要重启后台服务后生效。'
-            : '设置已保存。',
+            : (data && data.message) || '设置已保存。',
+        }
+        return loadSettings()
+      },
+    },
+  )
+}
+
+export const updateProjectStorageDir = (projectStorageDir) => {
+  if (sessionUnavailableReason('settings') || state.projectStorageSubmitting) return
+  return runSettingsAction(
+    '/api/settings',
+    { projectStorageDir },
+    {
+      flagKey: 'projectStorageSubmitting',
+      feedbackKey: 'projectStorageFeedback',
+      pendingMsg: '正在保存云端项目存储位置…',
+      prefix: '修改存储位置失败',
+      onSuccess: (data) => {
+        state.projectStorageFeedback = {
+          kind: 'info',
+          message: (data && data.message) || '云端项目存储位置已保存，仅影响之后的下载，不会迁移已下载项目。',
         }
         return loadSettings()
       },

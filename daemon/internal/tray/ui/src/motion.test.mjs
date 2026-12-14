@@ -62,6 +62,77 @@ test('prefers-reduced-motion 存在并把时长归零', async () => {
   }
 })
 
+// 每个 @keyframes 的动画类都必须在归零块里出现。
+//
+// 只查「块里有 transition-duration: 0ms」不够：新加一条动画却忘了登记，
+// 归零块照样存在，动画却仍然播。这里把 keyframes 名反查回使用它的选择器。
+const KEYFRAME_USERS = {
+  'wb-row-fade-in': '\\.wb-tree-row\\.is-fresh',
+  'wb-tab-open': '\\.wb-tab\\.is-opening',
+  'wb-menu-in': '\\.wb-menu',
+  'wb-picker-in': '\\.vsc-picker',
+  'wb-backdrop-in': '\\.vsc-dialog-backdrop',
+  'wb-dialog-in': '\\.vsc-dialog',
+  'wb-status-in': '\\.wb-status-message',
+  'wb-empty-in': '\\.wb-empty',
+  'wb-empty-icon-in': '\\.wb-empty-icon',
+  'wb-spin': '\\.wb-spinner',
+}
+
+test('每个 @keyframes 都在 reduced-motion 块里被归零', async () => {
+  const css = await read(MOTION_FILE)
+  const media = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
+
+  const declared = [...css.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1])
+  assert.ok(declared.length >= 9, `keyframes 数量不对：${declared.join(',')}`)
+  for (const name of declared) {
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(KEYFRAME_USERS, name),
+      `新增 @keyframes ${name} 必须同时在归零块登记它的选择器`,
+    )
+    assert.match(media, new RegExp(KEYFRAME_USERS[name]), `归零块必须覆盖 ${name} 的选择器`)
+  }
+})
+
+test('菜单 / picker / 对话框 / 标签 / 状态栏 / 空态都有入场动画', async () => {
+  const css = await read(MOTION_FILE)
+
+  // 菜单：120ms，opacity + translateY(-2px)。
+  assert.match(css, /@keyframes wb-menu-in[\s\S]*?translateY\(-2px\)/)
+  assert.match(blockOf(css, '\\.wb-menu'), /animation:\s*wb-menu-in 120ms/)
+  assert.match(blockOf(css, '\\.vsc-menu-panel'), /animation:\s*wb-menu-in 120ms/)
+
+  // picker：挂在头部下沿，位移 4px。
+  assert.match(css, /@keyframes wb-picker-in[\s\S]*?translateY\(-4px\)/)
+  assert.match(blockOf(css, '\\.vsc-picker'), /animation:\s*wb-picker-in 120ms/)
+
+  // 对话框：backdrop 100ms 淡入，dialog 120ms 位移。
+  assert.match(blockOf(css, '\\.vsc-dialog-backdrop'), /animation:\s*wb-backdrop-in 100ms/)
+  assert.match(blockOf(css, '\\.vsc-dialog'), /animation:\s*wb-dialog-in 120ms/)
+
+  // 标签打开：100ms，位移 4px；只在数量增加时加类（见 EditorTabs.vue）。
+  assert.match(css, /@keyframes wb-tab-open[\s\S]*?translateX\(-4px\)/)
+  assert.match(blockOf(css, '\\.wb-tab\\.is-opening'), /animation:\s*wb-tab-open 100ms/)
+
+  // 状态栏消息：100ms 淡入。
+  assert.match(blockOf(css, '\\.wb-status-message'), /animation:\s*wb-status-in 100ms/)
+
+  // 空态：150ms 淡入 + 图标 0.96 → 1（全项目唯一一处 scale）。
+  assert.match(blockOf(css, '\\.wb-empty'), /animation:\s*wb-empty-in 150ms/)
+  assert.match(css, /@keyframes wb-empty-icon-in[\s\S]*?scale\(0\.96\)/)
+  assert.match(blockOf(css, '\\.wb-empty-icon'), /animation:\s*wb-empty-icon-in 150ms/)
+  const scales = [...css.matchAll(/scale\(([\d.]+)\)/g)].map((m) => Number(m[1]))
+  assert.deepEqual(scales, [0.96, 1], 'scale 只允许出现在空态图标上')
+})
+
+test('标签打开动画只加在「数量增加」的新标签上，切换标签不加', async () => {
+  const tabs = await read('components/EditorTabs.vue')
+  assert.match(tabs, /const added = count - prevCount/)
+  assert.match(tabs, /if \(added <= 0\) return/)
+  assert.match(tabs, /openingId\.value = last\.id/)
+  assert.match(tabs, /'is-opening': tab\.id === openingId/)
+})
+
 test('所有过渡与淡入时长不超过 200ms', async () => {
   const css = await read(MOTION_FILE)
   // 加载指示器是无限旋转，不是状态过渡：800ms 一圈是合理转速，

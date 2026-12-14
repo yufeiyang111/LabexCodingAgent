@@ -4,6 +4,7 @@
 // 行派生在 composables/syncRows.js：「未知 state 绝不误报完成」是契约，
 // 组件只渲染，不重复判定。
 import { computed } from 'vue'
+import AppIcon from './icons/AppIcon.vue'
 import SyncTimeline from './SyncTimeline.vue'
 import { activeSyncRows, recentSyncRows } from '../composables/syncRows.js'
 
@@ -39,7 +40,7 @@ const recentRows = computed(() =>
 <template>
   <section class="card">
     <div class="card-head">
-      <h2 class="card-title">同步控制与运行观测</h2>
+      <h2 class="card-title"><AppIcon name="sync" /><span>同步控制与运行观测</span></h2>
       <span class="tag-pill">{{ syncStateText }}</span>
     </div>
 

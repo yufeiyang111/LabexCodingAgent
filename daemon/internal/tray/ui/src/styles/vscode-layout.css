@@ -9,8 +9,11 @@
 }
 
 .vsc-app {
+  position: relative;
   display: grid;
-  grid-template-columns: var(--vsc-activitybar-width) minmax(0, 1fr);
+  /* Activity Bar 的宽度跟着展开 / 折叠走：--vsc-activitybar-current 由下面的
+     规则按 .is-rail 覆写，网格列宽只认这一个变量，过渡才有东西可动。 */
+  grid-template-columns: var(--vsc-activitybar-current) minmax(0, 1fr);
   grid-template-rows:
     var(--vsc-menubar-height) minmax(0, 1fr) var(--vsc-statusbar-height);
   /* 根元素有 CSS zoom（菜单「查看 → 放大/缩小」）时 100vh 会被一起放大，
@@ -21,14 +24,20 @@
   color: var(--vsc-editor-fg);
 }
 
+.vsc-app.is-rail {
+  --vsc-activitybar-current: var(--vsc-activitybar-width-rail);
+}
+
 /* ===== Activity Bar ===== */
 
 .vsc-activitybar {
+  position: relative;
   grid-column: 1;
   grid-row: 2;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
   background: var(--vsc-activitybar-bg);
   border-right: 1px solid var(--vsc-border);
 }
@@ -37,13 +46,18 @@
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 10px;
+  flex: none;
   width: 100%;
   height: var(--vsc-activitybar-item-height);
-  padding: 0;
+  padding: 0 0 0 var(--vsc-activitybar-icon-offset);
   border: 0;
   background: transparent;
   color: var(--vsc-activitybar-inactive);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -53,6 +67,64 @@
 
 .vsc-activity-item.is-active {
   color: var(--vsc-activitybar-fg);
+}
+
+/* 折叠开关固定在底部：它是这一列里唯一的「非页面」项。 */
+.vsc-activity-toggle {
+  margin-top: auto;
+  color: var(--vsc-activitybar-inactive);
+}
+
+/* 拖拽右边缘调宽：命中区比 1px 边框宽，跨在边框两侧。
+   折叠态不渲染（窄条宽度固定），所以这里不写 .is-rail 分支。 */
+.vsc-activitybar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  z-index: 2;
+  width: 6px;
+  height: 100%;
+  background: transparent;
+  cursor: col-resize;
+}
+
+.vsc-activitybar-resizer:hover {
+  background: var(--vsc-list-hover);
+}
+
+/* 拖拽期间不要过渡：每帧都在改宽度，插值会让指针和边框脱节。 */
+.vsc-app.is-resizing-bar,
+.vsc-app.is-resizing-bar .vsc-activity-label {
+  transition: none;
+}
+
+/* 拖拽期间禁用整页选中，否则会拖出一片蓝色选区。 */
+.vsc-app.is-resizing-bar {
+  user-select: none;
+}
+
+/* 文字标题：折叠时收起宽度与透明度，不做 display 切换——那样没有动画。
+   overflow: hidden 保证收窄过程中文字被裁掉而不是换行。 */
+.vsc-activity-label {
+  flex: none;
+  overflow: hidden;
+  max-width: var(--vsc-activitybar-label-width);
+  opacity: 1;
+  text-overflow: ellipsis;
+  transition:
+    max-width var(--vsc-activitybar-transition),
+    opacity var(--vsc-activitybar-transition);
+}
+
+.vsc-activitybar.is-rail .vsc-activity-label {
+  max-width: 0;
+  opacity: 0;
+}
+
+/* 折叠成窄条时图标居中。 */
+.vsc-activitybar.is-rail .vsc-activity-item {
+  justify-content: center;
+  padding-left: 0;
 }
 
 /* 激活指示条：左侧 2px。高度由 vscode-motion.css 给（0 → 100% 过渡）。 */
@@ -124,16 +196,11 @@
   color: var(--vsc-editor-fg);
 }
 
-/* 区块标题：VS Code 设置分组样式——13px、侧栏前景色、下方 1px 分隔。 */
+/* 区块标题：VS Code 设置分组样式——13px、侧栏前景色、下方 1px 分隔。
+   图标行与看板的运行概况在 vscode-dashboard.css（本文件守 400 行门禁）。 */
 .vsc-page .card-head {
   padding-bottom: 6px;
   border-bottom: 1px solid var(--vsc-border);
-}
-
-.vsc-page .card-title {
-  color: var(--vsc-sidebar-fg);
-  font-size: 13px;
-  font-weight: 600;
 }
 
 .vsc-page .section-subtitle {

@@ -60,6 +60,37 @@ export const formatTime = (iso) => {
   return Number.isNaN(d.getTime()) ? '-' : d.toLocaleTimeString()
 }
 
+// formatClock 把 ISO 时间戳显示成「时:分」：看板上的「上次同步」不需要秒。
+export const formatClock = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+// relativeFromISO 把 ISO 时间戳转成相对时间；空值或非法值返回空串。
+//
+// formatRelativeTime 吃的是 Unix 秒，而 /api/status 的 recordedAt 是 ISO 串，
+// 转换只在这里做一次，视图层不用各自 new Date()。
+export const relativeFromISO = (iso) => {
+  if (!iso) return ''
+  const ms = new Date(iso).getTime()
+  if (!Number.isFinite(ms)) return ''
+  return formatRelativeTime(Math.floor(ms / 1000))
+}
+
+// formatDuration 把毫秒显示成便于扫读的时长：不足 1 秒显示毫秒，超过 1 分钟显示分秒。
+export const formatDuration = (ms) => {
+  const value = Number(ms)
+  if (!Number.isFinite(value) || value <= 0) return '—'
+  if (value < 1000) return `${Math.round(value)} ms`
+  const seconds = value / 1000
+  if (seconds < 60) return `${seconds.toFixed(1)} 秒`
+  const minutes = Math.floor(seconds / 60)
+  return `${minutes} 分 ${Math.round(seconds % 60)} 秒`
+}
+
 // formatBytes 把字节数显示成便于阅读的大小；非法或非正数一律显示 0 B。
 export const formatBytes = (bytes) => {
   const value = Number(bytes)

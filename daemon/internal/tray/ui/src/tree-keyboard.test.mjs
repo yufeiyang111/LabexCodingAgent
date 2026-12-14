@@ -67,6 +67,22 @@ test('焦点模型是容器 tabindex=0 + aria-activedescendant，行不加 tabin
   )
 })
 
+test('空树提示不进 visibleRows，也不参与键盘导航', async () => {
+  const tree = await read('components/FileTree.vue')
+  const keyboard = await read('composables/useTreeKeyboard.js')
+
+  // 提示是树行容器的兄弟节点（v-else-if），不是 FileTreeRow。
+  assert.match(tree, /v-else-if="showEmptyHint"/)
+  assert.match(tree, /class="wb-tree-empty"/)
+  // 焦点行只从 rows（visibleRows）取：空树时长度为 0，导航函数拿不到提示。
+  assert.match(tree, /const rows = computed\(\(\) => visibleRows\.value\)/)
+  assert.match(keyboard, /const rows = \(\) => getRows\(\) \|\| \[\]/)
+  assert.match(keyboard, /if \(total === 0\) return 0/)
+  // 提示本身不可聚焦、不可点（pointer-events: none），右键由视口接管。
+  assert.match(tree, /@contextmenu="onViewportContextMenu"/)
+  assert.equal(/data-row-index/.test(tree.split('wb-tree-empty')[1] || ''), false)
+})
+
 test('键盘移动时同步更新 aria-selected', async () => {
   const row = await read('components/FileTreeRow.vue')
   assert.match(row, /role="treeitem"/)
@@ -90,8 +106,9 @@ test('焦点行有独立的 focus ring，与 hover / active 区分', async () =>
   assert.match(focused[1], /outline-offset:\s*-1px/)
 })
 
-test('全局快捷键：Ctrl+W / Ctrl+Tab / Ctrl+B / Ctrl+1..9 / Ctrl+P / Escape', async () => {
+test('全局快捷键：Ctrl+N / Ctrl+Shift+N / Ctrl+W / Ctrl+Tab / Ctrl+B / Ctrl+1..9 / Ctrl+P / Escape', async () => {
   const shortcuts = await read('composables/useWorkbenchShortcuts.js')
+  assert.match(shortcuts, /key === 'n'/, 'Ctrl+N / Ctrl+Shift+N 新建文件或文件夹')
   assert.match(shortcuts, /key === 'w'/, 'Ctrl+W 关闭当前标签')
   assert.match(shortcuts, /key === 'b'/, 'Ctrl+B 折叠侧栏')
   assert.match(shortcuts, /key === 'p'/, 'Ctrl+P 快速打开')

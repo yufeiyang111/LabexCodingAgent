@@ -2,13 +2,14 @@
 // 顶部菜单栏：文件(F) 编辑(E) 选择(S) 查看(V) 转到(G) 帮助(H)。
 //
 // 不做「运行」「终端」菜单：这两件事本项目没有能力实现，摆空菜单比没有菜单更糟。
+// 遵循 VS Code 风格，菜单项不画图标；右侧展示真有监听的快捷键或子菜单箭头。
 //
 // 面板是 position: fixed 浮层，坐标来自标题的 getBoundingClientRect 并除以
 // currentZoom()：根元素有 CSS zoom 时固定定位的 left/top 会被放大。
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { itemsOf, menuActionId, MENU_TITLES } from '../composables/useMenuItems.js'
 import { useMenuBar } from '../composables/useMenuBar.js'
-import { runMenuAction } from '../composables/useMenuActions.js'
+import { isMenuItemChecked, runMenuAction } from '../composables/useMenuActions.js'
 import { loadWorkspaces, recentFolders, selectWorkspace } from '../composables/useOpenFolder.js'
 import { currentZoom } from '../composables/uiZoom.js'
 
@@ -93,6 +94,12 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', menu.onKeydown)
   document.removeEventListener('mousedown', menu.onDocumentMouseDown)
 })
+
+const hasToggleInMenu = computed(() =>
+  itemsOf(menu.state.openId).some((item) => Boolean(item.toggle)),
+)
+
+defineExpose({ close: menu.close })
 </script>
 
 <template>
@@ -121,12 +128,20 @@ onBeforeUnmount(() => {
           type="button"
           class="vsc-menu-item"
           :class="{ 'is-active': index === menu.state.index }"
-          role="menuitem"
+          :role="item.toggle ? 'menuitemcheckbox' : 'menuitem'"
+          :aria-checked="item.toggle ? (isMenuItemChecked(menu.state.openId, item.id) ? 'true' : 'false') : undefined"
           :disabled="Boolean(item.disabled)"
           @click="onItemClick(item)"
           @mouseenter="onItemEnter(index)"
         >
-          {{ item.label }}
+          <span class="vsc-menu-main">
+            <span v-if="hasToggleInMenu" class="vsc-menu-check" aria-hidden="true">{{
+              item.toggle && isMenuItemChecked(menu.state.openId, item.id) ? '✓' : ''
+            }}</span>
+            <span class="vsc-menu-label">{{ item.label }}</span>
+          </span>
+          <span v-if="item.accelerator" class="vsc-menu-accel mono">{{ item.accelerator }}</span>
+          <span v-else-if="item.submenu" class="vsc-menu-arrow" aria-hidden="true">›</span>
         </button>
       </template>
     </div>
@@ -144,7 +159,7 @@ onBeforeUnmount(() => {
         :disabled="item.disabled"
         @click="onItemClick(item)"
       >
-        {{ item.label }}
+        <span class="vsc-menu-label">{{ item.label }}</span>
       </button>
     </div>
   </div>

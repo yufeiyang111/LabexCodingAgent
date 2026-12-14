@@ -7,6 +7,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WorkspaceKindIcon from './icons/WorkspaceKindIcon.vue'
 import WorkspacePicker from './WorkspacePicker.vue'
 import { workspaceLabel } from '../composables/labels.js'
+import { uiAccount } from '../composables/useAccount.js'
+import { loadCloudProjects } from '../composables/useCloudProjects.js'
 import {
   currentKey,
   loadWorkspaces,
@@ -27,8 +29,8 @@ const btnRef = ref(null)
 const currentEntry = computed(
   () => props.options.find((item) => item.id === props.projectId) || null,
 )
-const hasWorkspaces = computed(
-  () => props.options.length > 0 || uiOpenFolder.cloud.length > 0 || uiOpenFolder.local.length > 0,
+const currentMissing = computed(
+  () => Boolean(currentEntry.value && currentEntry.value.exists === false),
 )
 const headerLabel = computed(() =>
   currentEntry.value ? workspaceLabel(currentEntry.value) : '工作台',
@@ -41,18 +43,18 @@ const headerTitle = computed(() =>
 const picker = useWorkspacePicker({
   getCloud: () => uiOpenFolder.cloud,
   getLocal: () => uiOpenFolder.local,
+  getOptions: () => props.options,
+  isLoaded: () => uiOpenFolder.loaded,
+  hasExtraSection: () => Boolean(uiAccount.loggedIn),
   onSelectWorkspace: (id, kind) => selectWorkspace(id, kind),
-  onLoadWorkspaces: () => loadWorkspaces(),
+  onLoadWorkspaces: () => {
+    loadWorkspaces()
+    if (uiAccount.loggedIn) loadCloudProjects()
+  },
   onOpenDialog: (opts) => emit('open', opts),
 })
 
-const onButtonClick = () => {
-  if (!hasWorkspaces.value) {
-    emit('open')
-    return
-  }
-  picker.toggle()
-}
+const hasWorkspaces = picker.hasWorkspaces
 
 const onWindowKeydown = (event) => {
   if (picker.state.open && event.key === 'Escape') {
@@ -73,6 +75,7 @@ watch(
 onMounted(() => {
   document.addEventListener('mousedown', picker.onDocumentMouseDown)
   window.addEventListener('keydown', onWindowKeydown, true)
+  if (uiAccount.loggedIn) loadCloudProjects()
 })
 
 onBeforeUnmount(() => {
@@ -87,10 +90,10 @@ onBeforeUnmount(() => {
       ref="btnRef"
       type="button"
       class="vsc-proj-btn"
-      :class="{ 'is-open': picker.state.open }"
+      :class="{ 'is-open': picker.state.open, 'is-missing': currentMissing }"
       :title="headerTitle"
       :aria-expanded="hasWorkspaces ? picker.state.open : undefined"
-      @click="onButtonClick"
+      @click="picker.onHeaderClick"
     >
       <span class="vsc-proj-icon">
         <WorkspaceKindIcon :kind="headerKind" :size="14" />
@@ -105,6 +108,7 @@ onBeforeUnmount(() => {
 
     <WorkspacePicker
       :open="picker.state.open"
+      :loaded="uiOpenFolder.loaded"
       :query="picker.state.query"
       :cloud="picker.filtered.value.cloud"
       :local="picker.filtered.value.local"

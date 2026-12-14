@@ -1,6 +1,6 @@
 // 工作台全局快捷键与标签导航。
 //
-// Ctrl+W / Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+B / Ctrl+1..9 / Ctrl+P / Escape。
+// Ctrl+N / Ctrl+Shift+N / Ctrl+W / Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+B / Ctrl+1..9 / Ctrl+P / Escape。
 // Ctrl+S 不在这里：MonacoHost 已经挂了编辑器命令与全局监听，重复实现会双发。
 //
 // Escape 只在焦点在编辑器里时把焦点交回文件树；在输入框里按 Escape 由输入框自己处理。
@@ -26,7 +26,15 @@ export const closeActiveTab = () => {
   if (activeTab.value) closeTab(activeTab.value.id)
 }
 
-export function useWorkbenchShortcuts({ onToggleSidebar, onQuickOpen, onEscape }) {
+export function useWorkbenchShortcuts({
+  onToggleSidebar,
+  onSearch,
+  onQuickOpen,
+  onNewFile,
+  onNewFolder,
+  onReopenTab,
+  onEscape,
+}) {
   const onKeydown = (event) => {
     if (event.key === 'Escape') {
       if (onEscape && onEscape()) event.preventDefault()
@@ -35,17 +43,37 @@ export function useWorkbenchShortcuts({ onToggleSidebar, onQuickOpen, onEscape }
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return
     const key = String(event.key || '').toLowerCase()
 
-    if (key === 'w') {
+    if (key === 'f' && event.shiftKey) {
+      event.preventDefault()
+      if (onSearch) onSearch()
+      return
+    }
+
+    if (key === 'n') {
+      event.preventDefault()
+      if (event.shiftKey) {
+        if (onNewFolder) onNewFolder()
+      } else if (onNewFile) {
+        onNewFile()
+      }
+      return
+    }
+    if (key === 'w' && !event.shiftKey) {
       event.preventDefault()
       closeActiveTab()
       return
     }
-    if (key === 'b') {
+    if (key === 't' && event.shiftKey) {
+      event.preventDefault()
+      if (onReopenTab) onReopenTab()
+      return
+    }
+    if (key === 'b' && !event.shiftKey) {
       event.preventDefault()
       if (onToggleSidebar) onToggleSidebar()
       return
     }
-    if (key === 'p') {
+    if (key === 'p' && !event.shiftKey) {
       event.preventDefault()
       if (onQuickOpen) onQuickOpen()
       return
@@ -55,7 +83,7 @@ export function useWorkbenchShortcuts({ onToggleSidebar, onQuickOpen, onEscape }
       stepTab(event.shiftKey ? -1 : 1)
       return
     }
-    if (/^[1-9]$/.test(key)) {
+    if (/^[1-9]$/.test(key) && !event.shiftKey) {
       event.preventDefault()
       activateIndex(Number(key) - 1)
     }

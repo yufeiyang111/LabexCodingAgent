@@ -121,10 +121,13 @@ test('方向键跳过分隔线，停在第一个可执行项', () => {
   const menu = newMenu()
   menu.toggle('file')
   menu.onKeydown(keyEvent({ key: 'ArrowDown' }))
-  assert.equal(menu.state.index, 0, '第一项是「打开文件夹…」')
-  // 文件菜单第 2 项是子菜单入口：右移展开子菜单。
+  assert.equal(menu.state.index, 0, '第一项是「新建文件」')
   menu.onKeydown(keyEvent({ key: 'ArrowDown' }))
-  assert.equal(menu.state.index, 1)
+  assert.equal(menu.state.index, 1, '第二项是「新建文件夹」')
+  menu.onKeydown(keyEvent({ key: 'ArrowDown' }))
+  assert.equal(menu.state.index, 3, '跳过分隔线，停在「打开文件夹…」')
+  menu.onKeydown(keyEvent({ key: 'ArrowDown' }))
+  assert.equal(menu.state.index, 4, '第五项是子菜单「最近打开」')
   menu.onKeydown(keyEvent({ key: 'ArrowRight' }))
   assert.equal(menu.state.submenu, 'recent')
   // 左移收回到父菜单。
@@ -157,4 +160,47 @@ test('MenuBar.vue 渲染六个标题与面板，并把窗口按键与外部点�
   assert.match(bar, /addEventListener\('mousedown'/)
   assert.match(bar, /currentZoom/, 'fixed 面板的坐标必须除以 zoom')
   assert.match(bar, /@mouseenter="onTitleEnter/)
+  assert.match(bar, /class="vsc-menu-accel mono"/)
+  assert.equal(/<AppIcon\b/.test(bar), false, 'VS Code 菜单元图标：不得给菜单加图标')
+})
+
+test('文件菜单重组后无占位项，accelerator 只出现在有监听的项上', () => {
+  const fileIds = itemsOf('file').filter((x) => !x.separator).map((x) => x.id)
+  assert.deepEqual(fileIds, [
+    'newFile',
+    'newFolder',
+    'openFolder',
+    'recent',
+    'save',
+    'saveAll',
+    'revert',
+    'closeEditor',
+    'reopenEditor',
+    'closeFolder',
+  ])
+  const all = MENU_TITLES.flatMap((t) => itemsOf(t.id)).filter((x) => !x.separator && !x.submenu)
+  for (const item of all) {
+    if (
+      [
+        'openFolder',
+        'revert',
+        'closeFolder',
+        'theme',
+        'zoomIn',
+        'zoomOut',
+        'zoomReset',
+        'wordWrap',
+        'minimap',
+        'renderWhitespace',
+        'editorFontSizeUp',
+        'editorFontSizeDown',
+        'editorFontSizeReset',
+        'gotoLine',
+        'about',
+        'download',
+      ].includes(item.id)
+    ) {
+      assert.equal(item.accelerator, undefined, `${item.id} 未接通快捷键，不得展示 accelerator`)
+    }
+  }
 })

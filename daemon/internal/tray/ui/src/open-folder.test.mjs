@@ -37,8 +37,10 @@ test('loadWorkspaces 拉云端与本地两分区，最近打开取前 5 条', as
     },
   })
   const m = await freshModule()
+  assert.equal(m.uiOpenFolder.loaded, false, '初始 loaded 为 false')
 
   assert.equal(await m.loadWorkspaces(), true)
+  assert.equal(m.uiOpenFolder.loaded, true)
   assert.equal(m.uiOpenFolder.cloud.length, 1)
   assert.equal(m.uiOpenFolder.local.length, 6)
   assert.equal(m.recentFolders.value.length, 5, '「最近打开」子菜单只列 5 条')
@@ -145,6 +147,7 @@ test('缺少权限不发请求；会话被撤销后不再信任本地能力', as
   const { fetchCalls } = installGlobals({ fetchImpl: async () => json(200, {}) })
   const m = await freshModule()
   assert.equal(await m.loadWorkspaces(), false)
+  assert.equal(m.uiOpenFolder.loaded, true, '缺权限失败后也应置为 loaded=true，不能永远等待')
   assert.equal(fetchCalls.length, 0)
   assert.match(m.uiOpenFolder.error, /workspace-read/)
 
@@ -154,6 +157,20 @@ test('缺少权限不发请求；会话被撤销后不再信任本地能力', as
   })
   assert.equal(await m.loadWorkspaces(), false)
   assert.equal(uiSession.mode, 'revoked')
+  assert.equal(m.uiOpenFolder.loaded, true)
+})
+
+test('会话仍在 exchanging 时 loadWorkspaces 不提前置 loaded=true，避免冷启动误判为空工作区', async () => {
+  setSessionState('exchanging', [])
+  installGlobals({ fetchImpl: async () => json(200, { cloud: [], local: [] }) })
+  const m = await freshModule()
+  assert.equal(await m.loadWorkspaces(), false)
+  assert.equal(m.uiOpenFolder.loaded, false)
+
+  setSessionState('ready', ['workspace-read'])
+  installGlobals({ fetchImpl: async () => json(500, { message: 'boom' }) })
+  assert.equal(await m.loadWorkspaces(), false)
+  assert.equal(m.uiOpenFolder.loaded, true, '接口返回 500 失败后也置 loaded=true')
 })
 
 test('只有 Windows 提供系统目录选择器', async () => {

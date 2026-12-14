@@ -14,6 +14,7 @@ import {
   sessionUnavailableReason,
   setSessionState,
   startJSONPost,
+  uiSession,
 } from './useSession.js'
 import { workspaceKey } from './useWorkspaceFilter.js'
 import { workbenchHost } from './workbenchBridge.js'
@@ -24,6 +25,7 @@ export const WORKSPACE_KEY = 'labex-workbench-workspace'
 const state = reactive({
   open: false,
   focusSearch: false,
+  loaded: false,
   loading: false,
   // 系统目录选择器开着：请求会挂到用户选完，前端只显示「等待选择…」。
   picking: false,
@@ -122,6 +124,7 @@ export async function loadWorkspaces() {
   const reason = sessionUnavailableReason('workspace-read')
   if (reason) {
     state.error = reason
+    if (uiSession.mode !== 'exchanging') state.loaded = true
     return false
   }
   state.loading = true
@@ -141,6 +144,7 @@ export async function loadWorkspaces() {
     return false
   } finally {
     state.loading = false
+    state.loaded = true
   }
 }
 

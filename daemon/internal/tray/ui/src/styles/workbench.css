@@ -72,7 +72,8 @@
   background: var(--vsc-list-inactive);
 }
 
-/* 焦点行：1px 内描边。与 hover（灰底）、active（蓝底）三种态在视觉上都能分开。 */
+/* 焦点行：1px 内描边 + 左侧 2px 实心条（左侧那条在 vscode-explorer.css）。
+   与 hover（灰底 + 半透明条）、active（蓝底 + 实心条）三种态在视觉上都能分开。 */
 .wb-tree-row.is-focused {
   outline: 1px solid var(--vsc-tab-active-border-top);
   outline-offset: -1px;
@@ -179,15 +180,28 @@
   align-items: center;
   gap: 6px;
   height: 100%;
-  padding: 0 4px 0 12px;
+  padding: 0 4px 0 11px;
   border: 0;
   border-top: 1px solid transparent;
+  border-left: 1px solid transparent;
   border-right: 1px solid var(--vsc-border);
   background: transparent;
   color: var(--vsc-tab-inactive-fg);
   font-size: var(--vsc-tab-font-size);
   white-space: nowrap;
   cursor: pointer;
+}
+
+.wb-tab.is-dragging {
+  opacity: 0.6;
+}
+
+.wb-tab.is-drop-before {
+  border-left-color: var(--vsc-tab-active-border-top);
+}
+
+.wb-tab.is-drop-after {
+  border-right-color: var(--vsc-tab-active-border-top);
 }
 
 /* 激活标签：顶部 1px 蓝线 + 编辑器底色，与下方编辑器连成一片。 */
@@ -331,13 +345,14 @@
 
 /* ===== 滚动条 ===== */
 
-/* 宽 10px，thumb 用 --vsc-list-hover，hover 时用 --vsc-tab-inactive-fg，track 透明。
+/* 宽度统一走 --vsc-scrollbar-width（树、picker、对话框三处一致），
+    thumb 用 --vsc-list-hover，hover 时用 --vsc-tab-inactive-fg，track 透明。
    变量跟着主题走，所以深色主题下滚动条就是深色的。 */
 .wb-tree-viewport::-webkit-scrollbar,
 .wb-tabs::-webkit-scrollbar,
 .vsc-page::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--vsc-scrollbar-width);
+  height: var(--vsc-scrollbar-width);
 }
 
 .wb-tree-viewport::-webkit-scrollbar-track,

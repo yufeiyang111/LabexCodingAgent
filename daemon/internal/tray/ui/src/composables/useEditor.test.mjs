@@ -263,3 +263,37 @@ test('缺少 workspace-write 权限时保存不写盘并标红', async () => {
   assert.equal(m.activeTab.value.saveError, true)
   assert.match(m.activeTab.value.saveMessage, /workspace-write/)
 })
+
+test('revertTab 重新从磁盘读取并丢弃未保存编辑', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read', 'workspace-write'])
+  let diskContent = 'v1\n'
+  let diskMtime = 100
+  installEditor({
+    get: async () => makeJSONResponse(200, filePayload('a.txt', diskContent, { mtime: diskMtime })),
+  })
+
+  await m.openFile({ projectId: 42, path: 'a.txt' })
+  m.updateContent(m.activeTab.value.id, 'dirty draft\n')
+  assert.equal(m.activeTab.value.dirty, true)
+
+  diskContent = 'v2 on disk\n'
+  diskMtime = 200
+  assert.equal(await m.revertTab(m.activeTab.value.id), true)
+  assert.equal(m.activeTab.value.content, 'v2 on disk\n')
+  assert.equal(m.activeTab.value.mtime, 200)
+  assert.equal(m.activeTab.value.dirty, false)
+})
+
+test('已打开标签再次以 pendingPosition 调用 openFile 会更新光标与 revealSeq', async () => {
+  const m = await freshModule()
+  setSessionState('ready', ['workspace-read', 'workspace-write'])
+  installEditor({ get: getByPath({ 'a.txt': filePayload('a.txt', '1\n2\n3\n') }) })
+
+  await m.openFile({ projectId: 42, path: 'a.txt' })
+  assert.equal(m.activeTab.value.revealSeq, 0)
+
+  await m.openFile({ projectId: 42, path: 'a.txt', pendingPosition: { line: 3, column: 2 } })
+  assert.deepEqual(m.activeTab.value.cursor, { line: 3, column: 2 })
+  assert.equal(m.activeTab.value.revealSeq, 1)
+})

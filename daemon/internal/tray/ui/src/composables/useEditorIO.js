@@ -37,6 +37,17 @@ export async function pollTabFile(tab) {
   return data
 }
 
+// fetchFreshFile 无条件从磁盘读取最新内容，并统一处理 401 会话失效。
+export async function fetchFreshFile(projectId, path) {
+  const { resp, data } = await fetchFile(projectId, path, '')
+  const code = data && data.code ? String(data.code) : ''
+  if (!resp.ok || !data) {
+    if (isUnauthenticated(resp, code)) setSessionState('revoked', [], SESSION_REASONS.revoked)
+    return { data: null, error: (data && data.message) || `HTTP ${resp.status}` }
+  }
+  return { data, error: '' }
+}
+
 // writeFile 写（或新建）一个文件。
 //
 // create=true 时后端在目标已存在时回 409 file_exists，不静默覆盖；
@@ -59,5 +70,12 @@ export const makeDir = ({ projectId, path }) =>
 export const renamePath = ({ projectId, from, to }) =>
   postWorkspaceAction('/api/workspace/rename', { projectId, from, to })
 
+export const movePath = ({ projectId, from, to }) =>
+  postWorkspaceAction('/api/workspace/move', { projectId, from, to })
+
 export const deletePath = ({ projectId, path }) =>
   postWorkspaceAction('/api/workspace/delete', { projectId, path })
+
+// revealPath 在系统文件管理器里打开工作区里的某个路径；path 为空串表示工作区根。
+export const revealPath = ({ projectId, path }) =>
+  postWorkspaceAction('/api/workspace/reveal', { projectId, path })

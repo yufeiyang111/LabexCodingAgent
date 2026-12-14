@@ -1,16 +1,27 @@
 <script setup>
-// 文件树右键菜单：新建文件 / 新建文件夹 / 重命名 / 删除 / 复制相对路径。
+// 文件树右键菜单：新建文件 / 新建文件夹 / 重命名 / 三种复制 / 在资源管理器中显示 / 折叠全部 / 删除。
 //
 // 菜单本体绝对定位、1px 边框、无圆角无阴影（与外壳一致）。删除用就地确认条，
 // 不用 window.confirm——WebView2 里那个框很丑，而且会阻塞事件循环。
 // Escape 由 WorkbenchView 的全局快捷键统一处理，这里只管点击外部关闭。
+//
+// 根目录（isRoot）上不渲染重命名与删除：对根做这两件事没有意义。
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { COPY_MODES } from '../composables/useTreeContextMenu.js'
 
 const props = defineProps({
   state: { type: Object, required: true },
 })
 
-const emit = defineEmits(['start', 'cancel', 'submit', 'copy', 'close'])
+const emit = defineEmits([
+  'start',
+  'cancel',
+  'submit',
+  'copy',
+  'reveal',
+  'collapse-all',
+  'close',
+])
 
 const rootEl = ref(null)
 const inputEl = ref(null)
@@ -68,20 +79,40 @@ const onInputKeydown = (event) => {
       <button type="button" class="wb-menu-item" role="menuitem" @click="emit('start', 'newFolder')">
         新建文件夹
       </button>
-      <button type="button" class="wb-menu-item" role="menuitem" @click="emit('start', 'rename')">
+      <button
+        v-if="!props.state.target || !props.state.target.isRoot"
+        type="button"
+        class="wb-menu-item"
+        role="menuitem"
+        @click="emit('start', 'rename')"
+      >
         重命名
       </button>
-      <button type="button" class="wb-menu-item" role="menuitem" @click="emit('copy')">
-        复制相对路径
+      <button
+        v-for="item in COPY_MODES"
+        :key="item.mode"
+        type="button"
+        class="wb-menu-item"
+        role="menuitem"
+        @click="emit('copy', item.mode)"
+      >
+        {{ item.label }}
+      </button>
+      <button type="button" class="wb-menu-item" role="menuitem" @click="emit('reveal')">
+        在资源管理器中显示
       </button>
       <div class="wb-menu-sep" role="separator"></div>
+      <button type="button" class="wb-menu-item" role="menuitem" @click="emit('collapse-all')">
+        折叠全部
+      </button>
       <button
+        v-if="!props.state.target || !props.state.target.isRoot"
         type="button"
         class="wb-menu-item is-danger"
         role="menuitem"
         @click="emit('start', 'delete')"
       >
-        删除
+        {{ props.state.selectedCount > 1 ? `删除 (${props.state.selectedCount} 项)` : '删除' }}
       </button>
     </template>
 

@@ -4,6 +4,7 @@
 // deviceId 的三态判定是契约：空 ID 不等于「未配对」，只有确认无凭据
 // （pairedKnown && !paired）才是未配对；状态未知时显示「状态未知」。
 import { computed } from 'vue'
+import AppIcon from './icons/AppIcon.vue'
 import { RELEASE_DOWNLOAD_URL } from '../constants.js'
 
 const props = defineProps({
@@ -39,7 +40,7 @@ const pendingText = computed(() => {
 <template>
   <section class="card">
     <div class="card-head">
-      <h2 class="card-title">设备与连接</h2>
+      <h2 class="card-title"><AppIcon name="device" /><span>设备与连接</span></h2>
       <div class="action-bar">
         <span class="tag-pill mono">{{ platformBadge }}</span>
         <button type="button" class="btn" :disabled="shuttingDown || refreshing" @click="emit('refresh')">

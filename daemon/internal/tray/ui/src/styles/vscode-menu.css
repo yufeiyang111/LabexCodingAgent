@@ -34,6 +34,11 @@
   background: var(--vsc-list-hover);
 }
 
+.wb-menu-item:focus-visible {
+  outline: 1px solid var(--vsc-accent);
+  outline-offset: -1px;
+}
+
 .wb-menu-item.is-danger {
   color: var(--theme-danger);
 }
@@ -149,4 +154,34 @@
   padding: 6px 8px;
   color: var(--vsc-tab-inactive-fg);
   font-size: 12px;
+}
+
+/* 命令面板挂在应用根顶部（菜单栏正下方），全局页面均可用。 */
+.wb-quickopen-palette {
+  position: absolute;
+  top: calc(var(--vsc-menubar-height) + 4px);
+  z-index: 45;
+  width: min(560px, 86%);
+  max-height: 360px;
+}
+
+.wb-quickopen-group {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--vsc-border);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.wb-quickopen-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-quickopen-kbd {
+  flex: none;
+  margin-left: auto;
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
 }

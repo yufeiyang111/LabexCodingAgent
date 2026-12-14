@@ -70,27 +70,64 @@
   color: var(--vsc-tab-inactive-fg);
 }
 
-/* ===== 空态 ===== */
+/* ===== 状态栏语言模式弹出列表 ===== */
 
-.wb-empty {
-  flex: 1;
+.wb-lang-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+}
+
+.wb-lang-picker {
+  position: fixed;
+  z-index: 45;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 0;
-  padding: 0 24px;
-  color: var(--vsc-tab-inactive-fg);
-  font-size: 13px;
-  text-align: center;
-}
-
-.wb-empty-title {
-  color: var(--vsc-editor-fg);
-  font-size: 14px;
-}
-
-.wb-empty-hint {
+  width: 220px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--vsc-border);
+  border-radius: 0;
+  background: var(--vsc-sidebar-bg);
+  color: var(--vsc-sidebar-fg);
   font-size: 12px;
+}
+
+.wb-lang-note {
+  padding: 4px 10px 6px;
+  border-bottom: 1px solid var(--vsc-border);
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.wb-lang-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-lang-item:hover {
+  background: var(--vsc-list-hover);
+}
+
+.wb-lang-item.is-active {
+  background: var(--vsc-list-active);
+  color: var(--vsc-tab-active-fg);
+}
+
+.wb-lang-id {
+  color: var(--vsc-tab-inactive-fg);
+  font-size: 11px;
 }

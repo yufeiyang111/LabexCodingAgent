@@ -1,12 +1,11 @@
 <script setup>
-// 编辑器状态项：光标行列、缩进、编码、文件大小、脏标记与最近一次保存提示。
+// 编辑器状态项：光标行列、缩进、编码、语言模式（仅当前标签会话内有效）、文件大小、脏标记与保存提示。
 //
-// 由 WorkbenchView Teleport 进 App.vue 的通栏状态栏右侧，不是工作台页自己的底栏。
-//
-// 可点击项：行列 → 就地输入行号跳转；缩进 → 在 空格2 / 空格4 / Tab 之间循环。
-// 编码保持只读展示：本轮不做转码。
-import { nextTick, ref } from 'vue'
+// 由 WorkbenchView Teleport 进 App.vue 的通栏状态栏右侧。
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatBytes } from '../composables/labels.js'
+import { LANGUAGE_OPTIONS, languageLabel } from '../composables/languages.js'
+import { currentZoom } from '../composables/uiZoom.js'
 
 const props = defineProps({
   cursor: { type: Object, default: () => ({ line: 1, column: 1 }) },
@@ -16,13 +15,19 @@ const props = defineProps({
   largeFile: { type: Boolean, default: false },
   message: { type: String, default: '' },
   indentLabel: { type: String, default: '' },
+  language: { type: String, default: '' },
 })
 
-const emit = defineEmits(['goto-line', 'cycle-indent'])
+const emit = defineEmits(['goto-line', 'cycle-indent', 'change-language'])
 
 const editing = ref(false)
 const draft = ref('')
 const inputEl = ref(null)
+
+const langOpen = ref(false)
+const langBtn = ref(null)
+const langMenu = ref(null)
+const pickerStyle = ref({})
 
 const startEdit = () => {
   editing.value = true
@@ -52,7 +57,47 @@ const onKeydown = (event) => {
   }
 }
 
-// 菜单「转到 → 转到行…」复用这个输入：暴露 startEdit 给持有它的页面。
+const toggleLanguageMenu = () => {
+  langOpen.value = !langOpen.value
+  if (!langOpen.value || !langBtn.value) return
+  const rect = langBtn.value.getBoundingClientRect()
+  const zoom = currentZoom()
+  const width = 220
+  const left = Math.max(8, (rect.right / zoom) - width)
+  const bottom = Math.max(22, (window.innerHeight - rect.top) / zoom)
+  pickerStyle.value = { left: `${left}px`, bottom: `${bottom}px` }
+}
+
+const pickLanguage = (id) => {
+  langOpen.value = false
+  emit('change-language', id)
+}
+
+const onDocMouseDown = (event) => {
+  if (!langOpen.value) return
+  if (langMenu.value && langMenu.value.contains(event.target)) return
+  if (langBtn.value && langBtn.value.contains(event.target)) return
+  langOpen.value = false
+}
+
+const onWindowKeydown = (event) => {
+  if (langOpen.value && event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    langOpen.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', onDocMouseDown)
+  window.addEventListener('keydown', onWindowKeydown, true)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocMouseDown)
+  window.removeEventListener('keydown', onWindowKeydown, true)
+})
+
 defineExpose({ startEdit })
 </script>
 
@@ -90,6 +135,41 @@ defineExpose({ startEdit })
       {{ props.indentLabel }}
     </button>
     <span class="wb-status-item">UTF-8</span>
+    <div v-if="props.language" class="wb-lang-wrap">
+      <button
+        ref="langBtn"
+        type="button"
+        class="wb-status-item wb-status-clickable"
+        title="点击切换语言模式（仅当前会话有效，关闭标签即失效）"
+        :aria-expanded="langOpen ? 'true' : 'false'"
+        @click="toggleLanguageMenu"
+      >
+        {{ languageLabel(props.language) }}
+      </button>
+      <div
+        v-if="langOpen"
+        ref="langMenu"
+        class="wb-lang-picker"
+        :style="pickerStyle"
+        role="listbox"
+        aria-label="选择语言模式"
+      >
+        <div class="wb-lang-note">仅本次会话覆盖当前标签，关闭标签即失效</div>
+        <button
+          v-for="item in LANGUAGE_OPTIONS"
+          :key="item.id"
+          type="button"
+          class="wb-lang-item"
+          :class="{ 'is-active': item.id === props.language }"
+          role="option"
+          :aria-selected="item.id === props.language ? 'true' : 'false'"
+          @click="pickLanguage(item.id)"
+        >
+          <span>{{ item.label }}</span>
+          <span class="wb-lang-id mono">{{ item.id }}</span>
+        </button>
+      </div>
+    </div>
     <span class="wb-status-item mono">{{ formatBytes(props.size) }}</span>
     <span
       class="wb-status-item"

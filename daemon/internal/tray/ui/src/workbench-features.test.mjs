@@ -22,7 +22,7 @@ const stripComments = (text) =>
 test('加载态被渲染：树行旋转指示器、根目录读取文案、编辑器打开文案、标签保存中', async () => {
   const row = await read('components/FileTreeRow.vue')
   const tree = await read('components/FileTree.vue')
-  const view = await read('views/WorkbenchView.vue')
+  const pane = await read('components/WorkbenchEditorPane.vue')
   const tabs = await read('components/EditorTabs.vue')
   const workspace = await read('composables/useWorkspace.js')
 
@@ -36,9 +36,9 @@ test('加载态被渲染：树行旋转指示器、根目录读取文案、编�
   assert.match(tree, /rootLoading/)
   assert.match(tree, /正在读取…/)
 
-  // 编辑器：打开文件期间不留空白。
-  assert.match(view, /uiEditor\.loading/)
-  assert.match(view, /正在打开文件…/)
+  // 编辑器：打开文件期间不留空白（编辑器区在 WorkbenchEditorPane）。
+  assert.match(pane, /uiEditor\.loading/)
+  assert.match(pane, /正在打开文件…/)
 
   // 标签：保存中显示 spinner。
   assert.match(tabs, /tab\.saving/)
@@ -67,10 +67,14 @@ test('文件树右键菜单存在，且删除用就地确认而不是 window.con
   const view = await read('views/WorkbenchView.vue')
 
   assert.match(view, /TreeContextMenu/)
-  assert.match(view, /useTreeContextMenu/)
+  assert.match(view, /useWorkbenchMenus/)
   assert.match(menu, /class="wb-menu"/)
-  for (const label of ['新建文件', '新建文件夹', '重命名', '复制相对路径', '删除']) {
+  for (const label of ['新建文件', '新建文件夹', '重命名', '删除']) {
     assert.ok(menu.includes(label), `菜单必须包含「${label}」`)
+  }
+  // 复制从「复制相对路径」扩成三项（相对 / 绝对 / 文件名），标签在 COPY_MODES 里。
+  for (const label of ['复制相对路径', '复制绝对路径', '复制文件名']) {
+    assert.ok(composable.includes(label), `菜单必须包含「${label}」`)
   }
   assert.match(menu, /is-danger/, '删除项必须用危险色')
   assert.match(composable, /state\.mode === 'delete'/)
@@ -84,41 +88,68 @@ test('文件树右键菜单存在，且删除用就地确认而不是 window.con
   assert.match(menu, /emit\('close'\)/)
 })
 
-test('右键菜单的四个动作全部走后端接口，路径拼接只在本地做', async () => {
+test('右键菜单的动作全部走后端接口，路径拼接只在本地做', async () => {
   const composable = await read('composables/useTreeContextMenu.js')
   assert.match(composable, /writeFile\(\{ projectId, path, content: '', create: true \}\)/)
   assert.match(composable, /makeDir\(\{ projectId, path \}\)/)
   assert.match(composable, /renamePath\(\{ projectId, from: target\.path, to \}\)/)
   assert.match(composable, /deletePath\(\{ projectId, path: target\.path \}\)/)
+  assert.match(composable, /revealPath\(\{ projectId, path: target\.path \}\)/)
   assert.match(composable, /navigator\.clipboard\.writeText/)
   // 重命名目录后必须把打开的标签一起改路径，否则保存会写到旧路径。
-  const view = await read('views/WorkbenchView.vue')
-  assert.match(view, /retargetTabs\(from, to\)/)
-  assert.match(view, /closeTabsUnder\(path\)/)
+  // 接线搬到了 useWorkbenchMenus.js（WorkbenchView 要守 400 行门禁）。
+  const menus = await read('composables/useWorkbenchMenus.js')
+  assert.match(menus, /retargetTabs\(from, to\)/)
+  assert.match(menus, /closeTabsUnder\(path\)/)
 })
 
 test('新建文件夹不把它当文件打开，新建文件才打开', async () => {
-  const view = await read('views/WorkbenchView.vue')
   const composable = await read('composables/useTreeContextMenu.js')
+  const menus = await read('composables/useWorkbenchMenus.js')
 
   // 两个动作都要告诉调用方新建的是文件还是目录。
   assert.match(composable, /onCreated\(path, false\)/)
   assert.match(composable, /onCreated\(path, true\)/)
   // 打开目录会得到后端的「path 不是文件」。
-  assert.match(view, /if \(!isDir\) await openFile/)
+  assert.match(menus, /if \(isDir\) \{/)
+  assert.match(menus, /await openFile\(\{ projectId: getProjectId\(\), path \}\)/)
   // 提示必须等 openFile 结束再写：openFile 成功会清掉 statusMessage。
-  assert.match(view, /await openFile\(\{ projectId: projectId\.value, path \}\)/)
-  assert.match(view, /setStatusMessage\(isDir \?/)
+  assert.match(menus, /status\(isDir \?/)
+})
+
+test('新建文件夹后展开并聚焦它，新建文件后把焦点交给编辑器', async () => {
+  const menus = await read('composables/useWorkbenchMenus.js')
+  const pane = await read('components/WorkbenchEditorPane.vue')
+  const view = await read('views/WorkbenchView.vue')
+
+  // 目录：展开 + 聚焦，下一次新建的默认目录就是它。
+  const dirBranch = menus.slice(menus.indexOf('if (isDir) {'), menus.indexOf('} else {'))
+  assert.match(dirBranch, /await toggleDir\(path\)/)
+  assert.match(dirBranch, /onFocusPath\(path\)/)
+
+  // 文件：打开之后把焦点给编辑器，用户可以直接打字。
+  const fileBranch = menus.slice(menus.indexOf('} else {'), menus.indexOf('status(isDir ?'))
+  assert.match(fileBranch, /await openFile/)
+  assert.match(fileBranch, /await onFocusEditor\(\)/)
+
+  // 焦点由编辑器区暴露：等 MonacoHost 真的挂上再 focus。
+  assert.match(pane, /const focusEditor = async \(\) =>/)
+  assert.match(pane, /await nextTick\(\)/)
+  assert.match(pane, /monacoRef\.value\.focusEditor\(\)/)
+  assert.match(pane, /defineExpose\(\{ revealLine, indentLabel, focusEditor \}\)/)
+  assert.match(view, /onFocusEditor: \(\) => \(editorRef\.value \? editorRef\.value\.focusEditor\(\) : undefined\)/)
 })
 
 test('面包屑组件存在，点目录段只在树里定位', async () => {
   const crumbs = await read('components/WorkspaceBreadcrumbs.vue')
   const view = await read('views/WorkbenchView.vue')
+  const pane = await read('components/WorkbenchEditorPane.vue')
   const workspace = await read('composables/useWorkspace.js')
 
   assert.match(crumbs, /class="wb-breadcrumbs"/)
   assert.match(crumbs, /emit\('reveal', segment\.path, segment\.isLast\)/)
-  assert.match(view, /WorkspaceBreadcrumbs/)
+  // 面包屑渲染在编辑器区，定位逻辑在 WorkbenchView（树在那里）。
+  assert.match(pane, /WorkspaceBreadcrumbs/)
   assert.match(view, /expandTo\(path, \{ includeLast: !isLast \}\)/)
   assert.match(workspace, /export async function expandTo/)
 })
@@ -161,15 +192,18 @@ test('深色主题下滚动条是深色的：thumb 走主题变量', async () =>
   assert.match(track[1], /background:\s*transparent/)
   const width = /\.wb-tree-viewport::-webkit-scrollbar,[\s\S]*?\{([^}]*)\}/.exec(css)
   assert.ok(width, '必须定义滚动条宽度')
-  assert.match(width[1], /width:\s*10px/)
+  // 宽度走统一变量：树、picker、对话框三处必须一致。
+  assert.match(width[1], /width:\s*var\(--vsc-scrollbar-width\)/)
 })
 
 test('编辑器空态是图标 + 两行文字 + 快捷键提示', async () => {
-  const view = await read('views/WorkbenchView.vue')
-  assert.match(view, /尚未打开文件/)
-  assert.match(view, /Ctrl\+P 快速打开 · 从左侧资源管理器选择文件/)
-  assert.match(view, /wb-empty-title/)
-  assert.match(view, /wb-empty-hint/)
+  const pane = await read('components/WorkbenchEditorPane.vue')
+  const empty = await read('components/WorkbenchEmpty.vue')
+  assert.match(pane, /<WorkbenchEmpty\b/)
+  assert.match(empty, /尚未打开文件/)
+  assert.match(empty, /Ctrl\+P 快速打开 · 从左侧资源管理器选择文件/)
+  assert.match(empty, /wb-empty-title/)
+  assert.match(empty, /wb-empty-hint/)
 })
 
 test('状态栏的行列与缩进可点击，编码保持只读', async () => {
@@ -187,17 +221,21 @@ test('快速打开只在已加载节点里匹配，不新增后端接口', async
   const quick = await read('composables/useQuickOpen.js')
   const panel = await read('components/QuickOpenPanel.vue')
   const view = await read('views/WorkbenchView.vue')
+  const pane = await read('components/WorkbenchEditorPane.vue')
 
   assert.match(quick, /export function scorePath/)
   assert.match(quick, /getRows/)
   assert.equal(/\bfetch\(/.test(quick), false, '快速打开不得发请求')
   assert.match(panel, /class="wb-quickopen"/)
-  assert.match(view, /QuickOpenPanel/)
+  // 浮层渲染在编辑器区；实例与全局快捷键在 WorkbenchView。
+  assert.match(pane, /QuickOpenPanel/)
   assert.match(view, /useQuickOpen/)
 })
 
 test('看板与设置页不再有圆角和阴影，标题改成设置分组样式', async () => {
   const layout = await read('styles/vscode-layout.css')
+  // 标题样式随看板区块一起拆到了 vscode-dashboard.css（layout 守 400 行门禁）。
+  const dashboard = await read('styles/vscode-dashboard.css')
   const cards = /\.vsc-page \.card,\s*\.vsc-page \.stat-card,[\s\S]*?\n\}/.exec(layout)
   assert.ok(cards, '必须定义 .vsc-page 下的卡片扁平化规则')
   assert.match(cards[0], /border:\s*1px solid var\(--vsc-border\)/)
@@ -213,10 +251,13 @@ test('看板与设置页不再有圆角和阴影，标题改成设置分组样�
   assert.ok(head, '必须定义 .vsc-page .card-head')
   assert.match(head[1], /border-bottom:\s*1px solid var\(--vsc-border\)/)
 
-  const title = /\.vsc-page \.card-title\s*\{([^}]*)\}/.exec(layout)
+  const title = /\.vsc-page \.card-title\s*\{([^}]*)\}/.exec(dashboard)
   assert.ok(title, '必须定义 .vsc-page .card-title')
   assert.match(title[1], /font-size:\s*13px/)
   assert.match(title[1], /color:\s*var\(--vsc-sidebar-fg\)/)
+  // 标题带图标：flex + gap，图标与文字同一行。
+  assert.match(title[1], /display:\s*flex/)
+  assert.match(title[1], /gap:\s*6px/)
 
   // theme.css 的 --theme-* 变量体系必须保留。
   const main = await read('main.js')

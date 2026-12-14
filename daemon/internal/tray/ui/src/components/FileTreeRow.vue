@@ -1,7 +1,6 @@
 <script setup>
-// 文件树单行：twisty / 类型图标 / 名称 / 大小或加载指示器 / 焦点态。
+// 文件树单行：twisty / 类型图标 / 名称 / 大小或加载指示器 / 焦点 / 多选 / 拖拽态。
 //
-// 从 FileTree.vue 拆出来：单行渲染的类名与属性一多，FileTree 就要超 400 行。
 // 行本身不加 tabindex：焦点模型是「容器 tabindex=0 + aria-activedescendant」。
 import FileIcon from './icons/FileIcon.vue'
 import FolderIcon from './icons/FolderIcon.vue'
@@ -13,15 +12,27 @@ const props = defineProps({
   rowIndex: { type: Number, required: true },
   domId: { type: String, required: true },
   active: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false },
   focused: { type: Boolean, default: false },
   blurred: { type: Boolean, default: false },
   fresh: { type: Boolean, default: false },
+  dragging: { type: Boolean, default: false },
+  dropTarget: { type: Boolean, default: false },
   rowHeight: { type: Number, required: true },
   basePadding: { type: Number, required: true },
   indent: { type: Number, required: true },
 })
 
-const emit = defineEmits(['select', 'contextmenu', 'more'])
+const emit = defineEmits([
+  'select',
+  'contextmenu',
+  'more',
+  'dragstart',
+  'dragover',
+  'dragleave',
+  'drop',
+  'dragend',
+])
 </script>
 
 <template>
@@ -48,11 +59,15 @@ const emit = defineEmits(['select', 'contextmenu', 'more'])
     class="wb-tree-row"
     :class="{
       'is-active': props.active,
+      'is-selected': props.selected,
       'is-focused': props.focused,
       'is-blurred': props.blurred,
       'is-expanded': props.row.isDir && props.row.expanded,
       'is-fresh': props.fresh,
+      'is-dragging': props.dragging,
+      'is-drop-target': props.dropTarget,
     }"
+    draggable="true"
     role="treeitem"
     :aria-selected="props.focused ? 'true' : 'false'"
     :aria-expanded="props.row.isDir ? (props.row.expanded ? 'true' : 'false') : undefined"
@@ -62,8 +77,13 @@ const emit = defineEmits(['select', 'contextmenu', 'more'])
       paddingLeft: `${props.basePadding + props.row.depth * props.indent}px`,
     }"
     :title="props.row.path"
-    @click="emit('select', props.row)"
+    @click="emit('select', props.row, $event)"
     @contextmenu="emit('contextmenu', $event, props.row)"
+    @dragstart="emit('dragstart', $event, props.row)"
+    @dragover="emit('dragover', $event, props.row)"
+    @dragleave="emit('dragleave', $event, props.row)"
+    @drop="emit('drop', $event, props.row)"
+    @dragend="emit('dragend', $event)"
   >
     <span class="wb-tree-twisty" aria-hidden="true">{{ props.row.isDir ? '▸' : '' }}</span>
     <FolderIcon v-if="props.row.isDir" :open="Boolean(props.row.expanded)" />
