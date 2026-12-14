@@ -104,7 +104,12 @@ class LabexNativeToolBatchExecutorTest {
         ToolResult approval = ToolResult.commandApprovalRequired(
                 "approval needed", "approval-1", "npm install", "medium", "mutating", "2099-01-01T00:00:00");
         CountDownLatch secondStarted = new CountDownLatch(1);
-        when(delegate.execute(first)).thenReturn(LabexNativeToolBatchExecutor.CallExecution.completed(approval));
+        when(delegate.execute(first)).thenAnswer(invocation -> {
+            assertThat(secondStarted.await(5, TimeUnit.SECONDS))
+                    .as("second tool must start concurrently before first returns approval terminal")
+                    .isTrue();
+            return LabexNativeToolBatchExecutor.CallExecution.completed(approval);
+        });
         // 第二个工具已并发开始但长时间不返回：首个终态（等待审批）应中断它并标记 skipped。
         when(delegate.execute(second)).thenAnswer(invocation -> {
             secondStarted.countDown();
