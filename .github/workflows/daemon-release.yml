@@ -237,7 +237,7 @@ jobs:
           go test ./internal/routing -count=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
-          go test ./internal/... ./cmd/labex-daemon ./cmd/labex-gui -count=1
+          go test -p 2 ./internal/... ./cmd/labex-daemon ./cmd/labex-gui -count=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
