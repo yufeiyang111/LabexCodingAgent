@@ -83,6 +83,19 @@ jobs:
 
       # 门禁 1.2：Go daemon 单测（含同一份向量的 Go 侧断言）。
       # 没有它，向量只能保证 JS 侧没变，保证不了 Go 侧跟得上。
+      # go:embed all:ui/dist 在 dist/ 不存在时编译失败，因此 Go 检查前必须先构建 tray UI。
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+
+      - name: Build Tray UI
+        working-directory: daemon/internal/tray/ui
+        run: |
+          npm ci
+          npm run build
+
       - name: Gate - Daemon Tests
         run: |
           cd daemon
