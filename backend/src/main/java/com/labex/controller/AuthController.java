@@ -104,6 +104,7 @@ public class AuthController {
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("inviteCodeEnabled", authApplicationService.isInviteCodeEnabled());
         config.put("oauthProviders", oauthApplicationService.enabledProviders());
+        config.put("desktopOAuthSupported", true);
         return Result.success(config);
     }
 
@@ -130,13 +131,22 @@ public class AuthController {
         return Result.success(oauthApplicationService.enabledProviders());
     }
 
+    public ResponseEntity<Void> oauthAuthorize(String provider,
+                                               HttpServletRequest request,
+                                               HttpServletResponse response) {
+        return oauthAuthorize(provider, null, null, request, response);
+    }
+
     @GetMapping("/oauth/{provider}/authorize")
     public ResponseEntity<Void> oauthAuthorize(@PathVariable String provider,
+                                                @RequestParam(value = "desktop_callback", required = false) String desktopCallback,
+                                                @RequestParam(value = "desktop_state", required = false) String desktopState,
                                                 HttpServletRequest request,
                                                 HttpServletResponse response) {
         noStore(response);
         try {
-            OAuthApplicationService.AuthorizationRequest authorization = oauthApplicationService.authorizationUrl(provider);
+            OAuthApplicationService.AuthorizationRequest authorization =
+                    oauthApplicationService.authorizationUrl(provider, desktopCallback, desktopState);
             response.setHeader(HttpHeaders.SET_COOKIE, oauthStateCookie(authorization.state(), request, false));
             return redirect(authorization.url());
         } catch (Exception failure) {
@@ -200,6 +210,11 @@ public class AuthController {
             }
             response.setHeader(HttpHeaders.SET_COOKIE, oauthStateCookie("", request, true));
             return redirect(oauthApplicationService.callback(provider, state, code));
+        } catch (OAuthApplicationService.DesktopOAuthCallbackException desktopFailure) {
+            log.warn("Desktop OAuth callback failed provider={} errorType={}", provider,
+                    desktopFailure.getCause() == null ? "unknown" : desktopFailure.getCause().getClass().getSimpleName());
+            response.setHeader(HttpHeaders.SET_COOKIE, oauthStateCookie("", request, true));
+            return redirect(desktopFailure.getRedirectUrl());
         } catch (Exception failure) {
             log.warn("OAuth callback failed provider={} errorCode={} errorType={}", provider, oauthErrorCode(failure), failure.getClass().getSimpleName());
             response.setHeader(HttpHeaders.SET_COOKIE, oauthStateCookie("", request, true));

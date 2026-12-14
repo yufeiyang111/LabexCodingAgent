@@ -18,6 +18,8 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -28,6 +30,11 @@ public class OAuthApplicationService {
     private static final String PURPOSE_LOGIN = "LOGIN";
     private static final String PURPOSE_BIND = "BIND";
     private static final List<String> SUPPORTED_PROVIDERS = List.of("github", "google");
+    private static final Pattern DESKTOP_CALLBACK_PATTERN = Pattern
+            .compile("^http://127\\.0\\.0\\.1:(\\d{4,5})/api/account/oauth/callback$");
+    private static final Pattern DESKTOP_STATE_PATTERN = Pattern.compile("^[A-Za-z0-9._~-]{16,128}$");
+    private static final int MIN_LOOPBACK_PORT = 1024;
+    private static final int MAX_LOOPBACK_PORT = 65535;
 
     private final SecureRandom random = new SecureRandom();
     private final OAuthProviderRegistry registry;
@@ -53,7 +60,14 @@ public class OAuthApplicationService {
     }
 
     public AuthorizationRequest authorizationUrl(String provider) {
-        return authorizationUrl(provider, PURPOSE_LOGIN, null);
+        return authorizationUrl(provider, null, null);
+    }
+
+    /** 发起 OAuth 登录授权；若传入经过严格校验的桌面端本机回调，则授权后回跳本地 loopback。 */
+    public AuthorizationRequest authorizationUrl(String provider, String desktopCallback, String desktopState) {
+        String cleanCallback = validateDesktopCallback(desktopCallback, desktopState);
+        String cleanState = cleanCallback == null ? null : desktopState.trim();
+        return authorizationUrl(provider, PURPOSE_LOGIN, null, cleanCallback, cleanState);
     }
 
     public AuthorizationRequest bindingAuthorizationUrl(String provider, Integer userId) {
@@ -64,13 +78,15 @@ public class OAuthApplicationService {
         if (findBindingByUserProvider(userId, normalizedProvider) != null) {
             throw new AuthException(AuthErrorCode.OAUTH_PROVIDER_ALREADY_BOUND, "该登录方式已经绑定");
         }
-        return authorizationUrl(normalizedProvider, PURPOSE_BIND, userId);
+        return authorizationUrl(normalizedProvider, PURPOSE_BIND, userId, null, null);
     }
 
-    private AuthorizationRequest authorizationUrl(String provider, String purpose, Integer userId) {
+    private AuthorizationRequest authorizationUrl(String provider, String purpose, Integer userId,
+            String desktopCallback, String desktopState) {
         OAuthProviderClient client = registry.require(provider);
         String state = randomToken(24);
-        OAuthStatePayload payload = new OAuthStatePayload(purpose, client.provider(), userId);
+        OAuthStatePayload payload = new OAuthStatePayload(purpose, client.provider(), userId,
+                desktopCallback, desktopState);
         saveState(state, payload);
         return new AuthorizationRequest(state, client.authorizationUrl(state, callbackUri(client.provider())));
     }
@@ -82,18 +98,32 @@ public class OAuthApplicationService {
             throw new AuthException(AuthErrorCode.OAUTH_CODE_INVALID, "第三方授权参数不完整，请重试");
         }
         OAuthStatePayload statePayload = consumeState(state, client.provider());
-        OAuthIdentity identity = client.exchange(code, callbackUri(client.provider()));
-        if (PURPOSE_BIND.equals(statePayload.purpose())) {
-            if (statePayload.userId() == null) {
-                throw new AuthException(AuthErrorCode.OAUTH_BIND_STATE_INVALID, "第三方绑定状态无效，请重新发起");
+        try {
+            OAuthIdentity identity = client.exchange(code, callbackUri(client.provider()));
+            if (PURPOSE_BIND.equals(statePayload.purpose())) {
+                if (statePayload.userId() == null) {
+                    throw new AuthException(AuthErrorCode.OAUTH_BIND_STATE_INVALID, "第三方绑定状态无效，请重新发起");
+                }
+                bindIdentity(statePayload.userId(), identity);
+                return redirectWithQuery(bindingFrontendCallback(),
+                        "oauth_bound", identity.provider(), null);
             }
-            bindIdentity(statePayload.userId(), identity);
-            return redirectWithQuery(bindingFrontendCallback(),
-                    "oauth_bound", identity.provider(), null);
+            String oauthCode = randomToken(24);
+            saveCode(codeKey(oauthCode), identity);
+            if (StringUtils.hasText(statePayload.desktopCallback())) {
+                return appendDesktopResult(statePayload.desktopCallback(), "oauth_code", oauthCode,
+                        statePayload.desktopState());
+            }
+            return redirectWithQuery(properties.getOauthFrontendCallback(), "oauth_code", oauthCode, null);
+        } catch (Exception failure) {
+            if (StringUtils.hasText(statePayload.desktopCallback())) {
+                throw new DesktopOAuthCallbackException(
+                        appendDesktopResult(statePayload.desktopCallback(), "oauth_error", errorCodeString(failure),
+                                statePayload.desktopState()),
+                        failure);
+            }
+            throw failure;
         }
-        String oauthCode = randomToken(24);
-        saveCode(codeKey(oauthCode), identity);
-        return redirectWithQuery(properties.getOauthFrontendCallback(), "oauth_code", oauthCode, null);
     }
 
     @Transactional
@@ -153,12 +183,58 @@ public class OAuthApplicationService {
         return Map.of("provider", normalizedProvider, "bound", false);
     }
     public String errorRedirect(Exception failure) {
-        String code = failure instanceof AuthException auth ? String.valueOf(auth.getCode())
-                : failure instanceof com.labex.auth.redis.AuthRedisUnavailableException
-                ? String.valueOf(AuthErrorCode.REDIS_UNAVAILABLE) : "-1";
+        if (failure instanceof DesktopOAuthCallbackException desktopFailure) {
+            return desktopFailure.getRedirectUrl();
+        }
+        String code = errorCodeString(failure);
         String base = isBindingFailure(failure)
                 ? bindingFrontendCallback() : properties.getOauthFrontendCallback();
         return base + (base.contains("?") ? "&" : "?") + "oauth_error=" + OAuthHttpClient.encode(code);
+    }
+
+    private String errorCodeString(Exception failure) {
+        if (failure instanceof AuthException auth) {
+            return String.valueOf(auth.getCode());
+        }
+        return failure instanceof com.labex.auth.redis.AuthRedisUnavailableException
+                ? String.valueOf(AuthErrorCode.REDIS_UNAVAILABLE) : "-1";
+    }
+
+    private String validateDesktopCallback(String desktopCallback, String desktopState) {
+        boolean hasCallback = StringUtils.hasText(desktopCallback);
+        boolean hasState = StringUtils.hasText(desktopState);
+        if (!hasCallback && !hasState) {
+            return null;
+        }
+        if (!hasCallback || !hasState) {
+            throw new AuthException(AuthErrorCode.VALIDATION_FAILED, "桌面端授权回调参数不完整");
+        }
+        String trimmedCallback = desktopCallback.trim();
+        Matcher matcher = DESKTOP_CALLBACK_PATTERN.matcher(trimmedCallback);
+        if (!matcher.matches()) {
+            throw new AuthException(AuthErrorCode.VALIDATION_FAILED, "仅允许本机 127.0.0.1 桌面端回调地址");
+        }
+        int port;
+        try {
+            port = Integer.parseInt(matcher.group(1));
+        } catch (NumberFormatException ex) {
+            throw new AuthException(AuthErrorCode.VALIDATION_FAILED, "桌面端回调端口无效");
+        }
+        if (port < MIN_LOOPBACK_PORT || port > MAX_LOOPBACK_PORT) {
+            throw new AuthException(AuthErrorCode.VALIDATION_FAILED, "桌面端回调端口超出允许范围");
+        }
+        if (!DESKTOP_STATE_PATTERN.matcher(desktopState.trim()).matches()) {
+            throw new AuthException(AuthErrorCode.VALIDATION_FAILED, "桌面端授权状态格式无效");
+        }
+        return trimmedCallback;
+    }
+
+    private String appendDesktopResult(String callbackBase, String name, String value, String desktopState) {
+        String url = redirectWithQuery(callbackBase, name, value, null);
+        if (StringUtils.hasText(desktopState)) {
+            url += "&desktop_state=" + OAuthHttpClient.encode(desktopState);
+        }
+        return url;
     }
 
     private boolean isBindingFailure(Exception failure) {
@@ -333,7 +409,22 @@ public class OAuthApplicationService {
     public record AuthorizationRequest(String state, String url) {
     }
 
-    private record OAuthStatePayload(String purpose, String provider, Integer userId) {
+    private record OAuthStatePayload(String purpose, String provider, Integer userId,
+            String desktopCallback, String desktopState) {
+    }
+
+    /** 携带已校验的桌面端本地回跳地址的包装异常，确保桌面授权失败时同样回到客户端界面。 */
+    public static final class DesktopOAuthCallbackException extends RuntimeException {
+        private final String redirectUrl;
+
+        DesktopOAuthCallbackException(String redirectUrl, Throwable cause) {
+            super(cause == null ? "desktop oauth failed" : cause.getMessage(), cause);
+            this.redirectUrl = redirectUrl;
+        }
+
+        public String getRedirectUrl() {
+            return redirectUrl;
+        }
     }
 
     private String stateKey(String state) {

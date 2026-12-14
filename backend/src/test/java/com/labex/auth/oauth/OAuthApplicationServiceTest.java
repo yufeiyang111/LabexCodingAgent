@@ -2,8 +2,12 @@ package com.labex.auth.oauth;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -80,5 +84,46 @@ class OAuthApplicationServiceTest {
 
         assertEquals("https://labexagent.123845.xyz/projects?oauth_error=-1001",
                 configuredService.errorRedirect(new AuthException(AuthErrorCode.INVALID_CREDENTIALS, "请先登录本地账号")));
+    }
+
+    @Test
+    void desktopLoopbackCallbackRejectsNonLoopbackOrForeignHostAndRedirectsValidatedCode() {
+        OAuthProviderClient client = mock(OAuthProviderClient.class);
+        when(client.provider()).thenReturn("github");
+        when(client.authorizationUrl(anyString(), anyString()))
+                .thenAnswer(inv -> "https://github.com/login/oauth/authorize?state=" + inv.getArgument(0));
+        when(client.exchange(eq("gh-code"), anyString()))
+                .thenReturn(new OAuthIdentity("github", "sub-99", "d@example.com", "Desktop", null));
+        when(registry.require("github")).thenReturn(client);
+
+        AuthException invalidHost = assertThrows(AuthException.class, () -> service.authorizationUrl(
+                "github", "https://evil.example.com/api/account/oauth/callback", "valid-desktop-state-0123456"));
+        assertEquals(AuthErrorCode.VALIDATION_FAILED, invalidHost.getCode());
+
+        AuthException localhostAlias = assertThrows(AuthException.class, () -> service.authorizationUrl(
+                "github", "http://localhost:43210/api/account/oauth/callback", "valid-desktop-state-0123456"));
+        assertEquals(AuthErrorCode.VALIDATION_FAILED, localhostAlias.getCode());
+
+        AuthException badState = assertThrows(AuthException.class, () -> service.authorizationUrl(
+                "github", "http://127.0.0.1:43210/api/account/oauth/callback", "short"));
+        assertEquals(AuthErrorCode.VALIDATION_FAILED, badState.getCode());
+
+        java.util.concurrent.atomic.AtomicReference<String> storedStateJson = new java.util.concurrent.atomic.AtomicReference<>();
+        doAnswer(inv -> {
+            String key = inv.getArgument(0);
+            if (key.startsWith("labex:auth:oauth-state:")) {
+                storedStateJson.set(inv.getArgument(1));
+            }
+            return null;
+        }).when(redis).put(anyString(), anyString(), any());
+
+        OAuthApplicationService.AuthorizationRequest req = service.authorizationUrl(
+                "github", "http://127.0.0.1:43210/api/account/oauth/callback", "desktop-state-token-0123456");
+        assertTrue(req.url().contains("github.com"));
+
+        when(redis.consume("labex:auth:oauth-state:" + req.state())).thenReturn(storedStateJson.get());
+        String redirect = service.callback("github", req.state(), "gh-code");
+        assertTrue(redirect.startsWith("http://127.0.0.1:43210/api/account/oauth/callback?oauth_code="));
+        assertTrue(redirect.contains("desktop_state=desktop-state-token-0123456"));
     }
 }
