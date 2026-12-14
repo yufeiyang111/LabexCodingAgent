@@ -23,6 +23,34 @@ type Config struct {
 	LocalFolders []LocalFolder `json:"localFolders,omitempty"`
 	// AutoSync 是同步档位（L1 手动 / L2 自动）。
 	AutoSync bool `json:"autoSync"`
+	// ProjectStorageDir 是云端项目下载到本地后的存储根目录（空表示 <stateDir>/projects）。
+	ProjectStorageDir string `json:"projectStorageDir,omitempty"`
+	// CloudProjects 记录已下载到本地的云端项目映射（键为十进制 projectId）。
+	CloudProjects map[string]CloudProjectRecord `json:"cloudProjects,omitempty"`
+}
+
+// CloudProjectRecord 记录单个已物化到本地工作区的云端项目与关联本地文件夹。
+type CloudProjectRecord struct {
+	Dir            string `json:"dir"`
+	LocalFolderID  int    `json:"localFolderId"`
+	MaterializedAt string `json:"materializedAt"`
+}
+
+// DefaultProjectStorageDir 返回云端项目的默认存储目录（<stateDir>/projects）。
+func DefaultProjectStorageDir(stateDir string) string {
+	dir := stateDir
+	if dir == "" {
+		dir = DefaultStateDir()
+	}
+	return filepath.Join(dir, "projects")
+}
+
+// ResolveProjectStorageDir 返回当前生效的云端项目存储目录。
+func ResolveProjectStorageDir(stateDir string, cfg Config) string {
+	if cfg.ProjectStorageDir != "" {
+		return cfg.ProjectStorageDir
+	}
+	return DefaultProjectStorageDir(stateDir)
 }
 
 // LocalFolder 是用户手工打开的本地目录。

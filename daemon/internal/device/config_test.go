@@ -77,3 +77,34 @@ func TestConfigLocalFolderIDsStayNegative(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigProjectStorageAndCloudProjectsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	want := Config{
+		ProjectStorageDir: filepath.Join(dir, "custom-projects"),
+		CloudProjects: map[string]CloudProjectRecord{
+			"42": {
+				Dir:            filepath.Join(dir, "custom-projects", "42-demo"),
+				LocalFolderID:  -3,
+				MaterializedAt: "2026-12-14T00:00:00Z",
+			},
+		},
+	}
+	if err := SaveConfig(path, want); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	got, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cloudProjects 往返不一致：got=%+v want=%+v", got, want)
+	}
+	if def := ResolveProjectStorageDir(dir, Config{}); def != DefaultProjectStorageDir(dir) {
+		t.Fatalf("空配置应回落默认存储目录，得到 %q", def)
+	}
+	if custom := ResolveProjectStorageDir(dir, got); custom != want.ProjectStorageDir {
+		t.Fatalf("自定义配置未生效：got=%q want=%q", custom, want.ProjectStorageDir)
+	}
+}

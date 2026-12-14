@@ -40,6 +40,8 @@ const DEFAULT_TARGETS = [
   'daemon/cmd/labex-daemon',
   // G6 Windows WebView2 GUI 宿主与启动器：保持单文件可控体积。
   'daemon/cmd/labex-gui',
+  // 桌面端账号凭据与认证代理：保持单文件可控体积。
+  'daemon/internal/account',
   // G7 Linux Chrome/Chromium app-mode 宿主、CDP 与环境预检：保持单文件可控体积。
   'daemon/internal/linuxui'
 ]

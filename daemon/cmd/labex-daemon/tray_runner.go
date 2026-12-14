@@ -244,6 +244,7 @@ func runChannelWithTray(ctx context.Context, cancel context.CancelFunc, channel 
 	trayRunner := &tray.Runner{
 		Host: openTrayHost(openOnStart),
 		UIOptions: &tray.UIServerOptions{
+			Port:     tray.DefaultUIPort,
 			Sessions: sessions,
 			Stats:    stats,
 			OnSync: func(syncCtx context.Context) error {

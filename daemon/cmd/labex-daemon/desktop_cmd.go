@@ -122,6 +122,7 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 		store = openCredentialStore()
 	}
 	service := newDesktopService(store, stateDir, opts.openWindow, opts.interval)
+	tray.CleanupCloudProjectTemps(stateDir)
 	if opts.uiSessions != nil {
 		service.sessions = opts.uiSessions
 	}
@@ -251,6 +252,7 @@ func runDesktopServiceWithOptions(parentCtx context.Context, args []string, opts
 
 	// supervisor 在 IPC 就绪后启动：即使第一轮加载失败，端点也已可查询。
 	service.startSupervisor(ctx)
+	go service.verifyAccountOnStartup(ctx)
 
 	fmt.Printf("desktop-service 已就绪（%s）\n", server.Endpoint())
 	var exitErr error

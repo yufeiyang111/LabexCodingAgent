@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
 )
 
 // 状态目录里的分项目录名（设计 §7.1）。
@@ -52,26 +54,32 @@ type StorageUsage struct {
 
 // SettingsSnapshot 是 GET /api/settings 的响应。
 type SettingsSnapshot struct {
-	StateDir           string       `json:"stateDir"`
-	AutoStart          bool         `json:"autoStart"`
-	AutoStartSupported bool         `json:"autoStartSupported"`
-	StateDirSupported  bool         `json:"stateDirSupported"`
-	Usage              StorageUsage `json:"usage"`
+	StateDir                 string       `json:"stateDir"`
+	AutoStart                bool         `json:"autoStart"`
+	AutoStartSupported       bool         `json:"autoStartSupported"`
+	StateDirSupported        bool         `json:"stateDirSupported"`
+	ProjectStorageDir        string       `json:"projectStorageDir"`
+	DefaultProjectStorageDir string       `json:"defaultProjectStorageDir"`
+	ProjectStorageIsDefault  bool         `json:"projectStorageIsDefault"`
+	Usage                    StorageUsage `json:"usage"`
 }
 
 // SettingsUpdate 是 POST /api/settings 的请求体；nil 字段表示不改。
 type SettingsUpdate struct {
-	AutoStart *bool   `json:"autoStart,omitempty"`
-	StateDir  *string `json:"stateDir,omitempty"`
+	AutoStart         *bool   `json:"autoStart,omitempty"`
+	StateDir          *string `json:"stateDir,omitempty"`
+	ProjectStorageDir *string `json:"projectStorageDir,omitempty"`
 }
 
 // SettingsUpdateResult 是写设置的结果；改存储位置必须提示重启。
 type SettingsUpdateResult struct {
-	AutoStart       bool   `json:"autoStart"`
-	StateDir        string `json:"stateDir"`
-	PendingStateDir string `json:"pendingStateDir,omitempty"`
-	RestartRequired bool   `json:"restartRequired"`
-	Message         string `json:"message,omitempty"`
+	AutoStart               bool   `json:"autoStart"`
+	StateDir                string `json:"stateDir"`
+	PendingStateDir         string `json:"pendingStateDir,omitempty"`
+	RestartRequired         bool   `json:"restartRequired"`
+	ProjectStorageDir       string `json:"projectStorageDir"`
+	ProjectStorageIsDefault bool   `json:"projectStorageIsDefault"`
+	Message                 string `json:"message,omitempty"`
 }
 
 // StorageCleanRequest 是 POST /api/storage/clean 的请求体。
@@ -136,18 +144,28 @@ func ReadSettings(stateDir string) (SettingsSnapshot, error) {
 		log.Printf("[settings] 读取开机自启失败：%v", err)
 		return SettingsSnapshot{}, &ActionError{StatusCode: http.StatusInternalServerError, Code: "settings_failed", Message: "读取开机自启状态失败"}
 	}
+	cfg, cfgErr := device.LoadConfig(configPathForStateDir(stateDir))
+	if cfgErr != nil {
+		log.Printf("[settings] 读取配置文件失败：%v", cfgErr)
+		return SettingsSnapshot{}, &ActionError{StatusCode: http.StatusInternalServerError, Code: "settings_failed", Message: "读取项目存储设置失败"}
+	}
+	defaultProjDir := device.DefaultProjectStorageDir(stateDir)
+	effectiveProjDir := device.ResolveProjectStorageDir(stateDir, cfg)
 	return SettingsSnapshot{
-		StateDir:           stateDir,
-		AutoStart:          autoStart,
-		AutoStartSupported: autoStartSupported,
-		StateDirSupported:  stateDirSupported,
-		Usage:              usage,
+		StateDir:                 stateDir,
+		AutoStart:                autoStart,
+		AutoStartSupported:       autoStartSupported,
+		StateDirSupported:        stateDirSupported,
+		ProjectStorageDir:        effectiveProjDir,
+		DefaultProjectStorageDir: defaultProjDir,
+		ProjectStorageIsDefault:  strings.TrimSpace(cfg.ProjectStorageDir) == "",
+		Usage:                    usage,
 	}, nil
 }
 
-// ApplySettings 写自启与存储位置；存储位置只写注册表并要求重启。
+// ApplySettings 写自启、状态存储位置或云端项目存储位置（仅写 config.json，不写注册表）。
 func ApplySettings(stateDir string, update SettingsUpdate) (SettingsUpdateResult, error) {
-	if update.AutoStart == nil && update.StateDir == nil {
+	if update.AutoStart == nil && update.StateDir == nil && update.ProjectStorageDir == nil {
 		return SettingsUpdateResult{}, &ActionError{StatusCode: http.StatusBadRequest, Code: "invalid_request", Message: "设置请求必须至少包含一项"}
 	}
 	result := SettingsUpdateResult{StateDir: stateDir}
@@ -169,6 +187,27 @@ func ApplySettings(stateDir string, update SettingsUpdate) (SettingsUpdateResult
 	}
 	result.AutoStart = autoStart
 
+	cfgPath := configPathForStateDir(stateDir)
+	cfg, cfgErr := device.LoadConfig(cfgPath)
+	if cfgErr != nil {
+		log.Printf("[settings] 读取配置失败：%v", cfgErr)
+		return SettingsUpdateResult{}, &ActionError{StatusCode: http.StatusInternalServerError, Code: "settings_failed", Message: "读取配置失败"}
+	}
+	if update.ProjectStorageDir != nil {
+		validated, valErr := validateProjectStorageDir(*update.ProjectStorageDir)
+		if valErr != nil {
+			return SettingsUpdateResult{}, valErr
+		}
+		cfg.ProjectStorageDir = validated
+		if saveErr := device.SaveConfig(cfgPath, cfg); saveErr != nil {
+			log.Printf("[settings] 写入项目存储位置失败：%v", saveErr)
+			return SettingsUpdateResult{}, &ActionError{StatusCode: http.StatusInternalServerError, Code: "settings_failed", Message: "写入项目存储位置失败"}
+		}
+		result.Message = "云端项目存储位置已更新，仅影响之后的下载，不会迁移已下载项目"
+	}
+	result.ProjectStorageDir = device.ResolveProjectStorageDir(stateDir, cfg)
+	result.ProjectStorageIsDefault = strings.TrimSpace(cfg.ProjectStorageDir) == ""
+
 	if update.StateDir != nil {
 		dir := strings.TrimSpace(*update.StateDir)
 		if !filepath.IsAbs(dir) {
@@ -187,6 +226,32 @@ func ApplySettings(stateDir string, update SettingsUpdate) (SettingsUpdateResult
 		result.Message = "存储位置已写入，重启后台服务后生效"
 	}
 	return result, nil
+}
+
+func configPathForStateDir(stateDir string) string {
+	if strings.TrimSpace(stateDir) != "" {
+		return filepath.Join(stateDir, "config.json")
+	}
+	return device.DefaultConfigPath()
+}
+
+func validateProjectStorageDir(raw string) (string, *ActionError) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\r\n\x00") {
+		return "", &ActionError{StatusCode: http.StatusBadRequest, Code: "invalid_request", Message: "路径包含非法控制字符"}
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", &ActionError{StatusCode: http.StatusBadRequest, Code: "invalid_request", Message: "项目存储路径不得包含 .."}
+		}
+	}
+	if !filepath.IsAbs(trimmed) {
+		return "", &ActionError{StatusCode: http.StatusBadRequest, Code: "invalid_request", Message: "项目存储位置必须是绝对路径"}
+	}
+	return filepath.Clean(trimmed), nil
 }
 
 // CleanStorage 清理统计历史或 UI 缓存，并返回重新统计的占用。

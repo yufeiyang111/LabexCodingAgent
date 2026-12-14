@@ -12,6 +12,11 @@ import (
 
 type osSecretBackend struct{}
 
+// DefaultSecretBackend 返回当前平台的系统凭据库后端。
+func DefaultSecretBackend() SecretBackend {
+	return osSecretBackend{}
+}
+
 func (osSecretBackend) Get(service, account string) (string, error) {
 	secret, err := keyring.Get(service, account)
 	if errors.Is(err, keyring.ErrNotFound) {

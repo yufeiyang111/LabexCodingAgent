@@ -8,6 +8,28 @@ import (
 	"strings"
 )
 
+// PairRequest 是 POST /api/pair 的请求体。
+//
+// 配对码原样透传给 device.PairingClient.Pair：去连字符、转大写与 8 位校验都在那里，
+// UI 与 handler 都不要再实现一遍。
+type PairRequest struct {
+	ServerURL string `json:"serverUrl"`
+	Code      string `json:"code"`
+}
+
+// PairResult 是配对成功的脱敏结果（绝不含 refreshToken）。
+type PairResult struct {
+	Paired     bool   `json:"paired"`
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
+	ServerURL  string `json:"serverUrl,omitempty"`
+}
+
+// UnpairResult 是解除配对的结果。
+type UnpairResult struct {
+	Paired bool `json:"paired"`
+}
+
 // serveStats 返回累计统计与耗时分布。
 //
 // 匿名可读（与 /api/status 同级）：响应只有聚合数字，不含凭据、token 或任何路径。

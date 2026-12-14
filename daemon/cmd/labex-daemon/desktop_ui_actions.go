@@ -32,6 +32,8 @@ func (s *desktopService) uiServerOptions(onShutdown func()) tray.UIServerOptions
 	stats := s.stats
 	s.mu.Unlock()
 	return tray.UIServerOptions{
+		// 固定端口让页面 Origin 稳定：localStorage 里的本机偏好要跨重启读回。
+		Port:            tray.DefaultUIPort,
 		Sessions:        s.sessions,
 		OnSync:          s.triggerSyncFromUI,
 		BeforeShutdown:  s.tryStopAccepting,
@@ -42,6 +44,7 @@ func (s *desktopService) uiServerOptions(onShutdown func()) tray.UIServerOptions
 		OnReadSettings:  s.uiReadSettings,
 		OnWriteSettings: s.uiWriteSettings,
 		OnCleanStorage:  s.uiCleanStorage,
+		Account:         s.accountHandlers(),
 	}
 }
 

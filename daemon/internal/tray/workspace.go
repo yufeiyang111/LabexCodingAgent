@@ -144,6 +144,11 @@ func routeWorkspace(w http.ResponseWriter, r *http.Request, hub *StateHub, opts 
 			return
 		}
 		serveWorkspaceTree(w, r, hub, opts)
+	case r.URL.Path == "/api/workspace/find":
+		if !requireHTTPMethod(w, r, http.MethodGet) {
+			return
+		}
+		serveWorkspaceFind(w, r, hub, opts)
 	case r.URL.Path == "/api/workspace/file" && r.Method == http.MethodGet:
 		serveWorkspaceFile(w, r, hub, opts)
 	case r.URL.Path == "/api/workspace/file" && r.Method == http.MethodPost:
@@ -154,6 +159,7 @@ func routeWorkspace(w http.ResponseWriter, r *http.Request, hub *StateHub, opts 
 		serveWorkspaceFileWrite(w, r, hub, opts)
 	case r.URL.Path == "/api/workspace/mkdir",
 		r.URL.Path == "/api/workspace/rename",
+		r.URL.Path == "/api/workspace/move",
 		r.URL.Path == "/api/workspace/delete":
 		if !hasOrigin {
 			writeAPIError(w, http.StatusForbidden, "forbidden_origin", "状态变更请求必须携带精确的本机 Origin")

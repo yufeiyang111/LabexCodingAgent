@@ -27,6 +27,8 @@ func routeWorkspaceManage(w http.ResponseWriter, r *http.Request, hub *StateHub,
 		serveWorkspaceMkdir(w, r, hub, opts)
 	case "/api/workspace/rename":
 		serveWorkspaceRename(w, r, hub, opts)
+	case "/api/workspace/move":
+		serveWorkspaceMove(w, r, hub, opts)
 	case "/api/workspace/delete":
 		serveWorkspaceDelete(w, r, hub, opts)
 	default:

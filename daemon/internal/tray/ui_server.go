@@ -39,6 +39,11 @@ func (e *ActionError) Error() string {
 
 // UIServerOptions 配置本地 UI HTTP 服务的会话管理器与动作回调。
 type UIServerOptions struct {
+	// Port 是优先监听的固定端口；0 表示随机端口。
+	//
+	// 固定端口的唯一目的是让页面 Origin 稳定，localStorage 里的本机偏好
+	// （主题、侧栏宽度、上次打开的标签与光标）才能跨重启读回。
+	Port           int
 	Sessions       *UISessionManager
 	OnSync         func(ctx context.Context) error
 	BeforeShutdown func() bool
@@ -51,28 +56,10 @@ type UIServerOptions struct {
 	OnReadSettings  func(ctx context.Context) (SettingsSnapshot, *ActionError)
 	OnWriteSettings func(ctx context.Context, update SettingsUpdate) (SettingsUpdateResult, *ActionError)
 	OnCleanStorage  func(ctx context.Context, req StorageCleanRequest) (StorageCleanResult, *ActionError)
-}
-
-// PairRequest 是 POST /api/pair 的请求体。
-//
-// 配对码原样透传给 device.PairingClient.Pair：去连字符、转大写与 8 位校验都在那里，
-// UI 与 handler 都不要再实现一遍。
-type PairRequest struct {
-	ServerURL string `json:"serverUrl"`
-	Code      string `json:"code"`
-}
-
-// PairResult 是配对成功的脱敏结果（绝不含 refreshToken）。
-type PairResult struct {
-	Paired     bool   `json:"paired"`
-	DeviceID   string `json:"deviceId,omitempty"`
-	DeviceName string `json:"deviceName,omitempty"`
-	ServerURL  string `json:"serverUrl,omitempty"`
-}
-
-// UnpairResult 是解除配对的结果。
-type UnpairResult struct {
-	Paired bool `json:"paired"`
+	// 账号认证代理（批次二，复用 CapabilitySettings）：nil 时返回 503。
+	Account *AccountHandlers
+	// OpenURL 用于第三方登录时拉起系统默认浏览器；nil 回落 OSLauncher。
+	OpenURL func(string) error
 }
 
 // UIServer 托管内嵌静态界面、只读 /api/status 以及受会话保护的动作接口。
@@ -96,7 +83,7 @@ func StartUIServer(hub *StateHub) (*UIServer, error) {
 
 // StartUIServerWithOptions 启动带会话与动作回调的本地 HTTP UI。
 func StartUIServerWithOptions(hub *StateHub, opts UIServerOptions) (*UIServer, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := listenUISocket(opts.Port)
 	if err != nil {
 		return nil, fmt.Errorf("listen local ui: %w", err)
 	}
@@ -169,6 +156,8 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 	expectedHost := "127.0.0.1:" + port
 	expectedOrigin := "http://" + expectedHost
 	fileServer := http.FileServer(http.FS(staticFS))
+	captchaCache := newCaptchaImageCache()
+	oauthStore := newOAuthFlowStore()
 	var shutdownOnce sync.Once
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +165,19 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 
 		if !validHostHeader(r, expectedHost) {
 			writeAPIError(w, http.StatusForbidden, "forbidden_host", "非法的 Host 请求头")
+			return
+		}
+		rawPath := r.URL.Path
+		if rawPath == "/api/account/oauth/callback" {
+			if len(r.Header.Values("Origin")) > 0 {
+				writeAPIError(w, http.StatusForbidden, "forbidden_origin", "回调请求不得携带跨域 Origin")
+				return
+			}
+			if hub != nil && !hub.AcceptingRequests() {
+				writeAPIError(w, http.StatusServiceUnavailable, "service_stopping", "service is shutting down")
+				return
+			}
+			serveAccountOAuthCallback(w, r, hub, opts, oauthStore)
 			return
 		}
 		hasOrigin, ok := validOptionalOriginAndFetchSite(r, expectedOrigin)
@@ -192,7 +194,6 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 			return
 		}
 
-		rawPath := r.URL.Path
 		cleanPath := path.Clean("/" + rawPath)
 		switch rawPath {
 		case "/api/status":
@@ -248,13 +249,19 @@ func newUIServerHandler(listenAddr string, hub *StateHub, staticFS fs.FS, opts U
 				return
 			}
 			serveStorageClean(w, r, opts)
-		case "/api/workspace/tree", "/api/workspace/file",
-			"/api/workspace/mkdir", "/api/workspace/rename", "/api/workspace/delete":
+		case "/api/workspace/tree", "/api/workspace/find", "/api/workspace/file",
+			"/api/workspace/mkdir", "/api/workspace/rename", "/api/workspace/move", "/api/workspace/delete":
 			routeWorkspace(w, r, hub, opts, hasOrigin)
+		case "/api/workspace/reveal":
+			serveWorkspaceReveal(w, r, hub, opts, hasOrigin)
 		case "/api/workspaces", "/api/workspaces/pick",
 			"/api/workspaces/local/add", "/api/workspaces/local/touch", "/api/workspaces/local/remove":
 			routeWorkspaces(w, r, hub, opts, hasOrigin)
 		default:
+			if strings.HasPrefix(rawPath, "/api/account/") {
+				routeAccount(w, r, hub, opts, captchaCache, oauthStore, hasOrigin)
+				return
+			}
 			if strings.HasPrefix(rawPath, "/api") || strings.HasPrefix(cleanPath, "/api") {
 				writeAPIError(w, http.StatusNotFound, "not_found", "接口不存在")
 				return

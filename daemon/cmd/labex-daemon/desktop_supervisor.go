@@ -6,6 +6,7 @@ import (
 	stdsync "sync"
 	"time"
 
+	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/account"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/desktop"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/device"
 	"github.com/yufeiyang111/LabexCodingAgent/daemon/internal/tray"
@@ -56,6 +57,8 @@ func identityOf(creds device.Credentials) credentialIdentity {
 // 收敛在 pairedRuntime 里；本结构只负责决定何时 materialize / close。
 type desktopService struct {
 	store    *device.CredentialStore
+	account  *account.Service
+	projects *tray.CloudProjectManager
 	endpoint string
 	stateDir string
 	hub      *tray.StateHub
@@ -113,8 +116,15 @@ func newDesktopService(store *device.CredentialStore, stateDir string, openWindo
 	if interval <= 0 {
 		interval = credentialPollInterval
 	}
+	var accountBackend device.SecretBackend
+	if store != nil {
+		accountBackend = store.Backend
+	}
+	accountSvc := account.NewService(&account.Store{Backend: accountBackend, StateDir: stateDir}, nil)
 	return &desktopService{
 		store:         store,
+		account:       accountSvc,
+		projects:      tray.NewCloudProjectManager(stateDir, accountSvc, nil),
 		endpoint:      desktop.Endpoint(stateDir),
 		stateDir:      stateDir,
 		sessions:      tray.NewUISessionManager(tray.UISessionConfig{}),

@@ -30,6 +30,13 @@ const (
 	workspaceTreePageLimit    = 200
 	workspaceBinaryProbeBytes = 8000
 
+	// 工作区搜索（第 8 轮批次 A）集中可调参数与硬上限。
+	workspaceFindDefaultLimit    = 200
+	workspaceFindMaxLimit        = 500
+	workspaceFindMaxScannedFiles = 10000
+	workspaceFindMaxDuration     = 3 * time.Second
+	workspaceFindLineMaxRunes    = 200
+
 	// workspaceMaxFileBytes 单文件上限，读写共用。
 	//
 	// 对齐 Monaco 的分层行为（textModel.js: LARGE_FILE_SIZE_THRESHOLD = 20 MB、
@@ -58,6 +65,40 @@ const (
 
 	// DefaultStatsBusyTimeout 统计库遇到写锁时的等待上限，避免并发读写报 database is locked。
 	DefaultStatsBusyTimeout = 5 * time.Second
+
+	// 账号代理（批次二）可调参数。
+	DefaultAccountActionTimeout = 20 * time.Second
+	accountCaptchaCacheLimit    = 16
+	accountCaptchaMaxAge        = 3 * time.Minute
+	accountCaptchaMaxImageBytes = 256 << 10
+	accountAvatarFileName       = "account-avatar.bin"
+	accountAvatarMaxBytes       = 2 << 20
+	accountOAuthAttemptMaxAge   = 5 * time.Minute
+	accountOAuthMaxPending      = 16
+
+	// 云端项目列表与首次下载解压（批次三）集中可调参数与上限。
+	cloudProjectTempZipPrefix     = ".download-"
+	cloudProjectTempZipSuffix     = ".zip.tmp"
+	cloudProjectTempExtractPrefix = ".extract-"
+	DefaultCloudProjectTimeout    = 3 * time.Minute
+	cloudProjectMaxArchiveBytes   = 500 << 20
+	cloudProjectMaxExtractedBytes = 2 << 30
+	cloudProjectMaxEntryBytes     = 256 << 20
+	cloudProjectMaxExtractedFiles = 50000
+	cloudProjectSlugMaxRunes      = 64
+	cloudProjectMaxMetaBytes      = 4 << 20
+	// cloudProjectRenameAttempts / cloudProjectRenameBackoff 控制解压目录挪位的重试次数与退避基数。
+	// Windows 上目标名被安全软件瞬时占用时改名会返回 ACCESS_DENIED，退避后重试即可成功。
+	cloudProjectRenameAttempts = 6
+	cloudProjectRenameBackoff  = 40 * time.Millisecond
+
+	// DefaultUIPort 是本机 UI 服务优先监听的固定端口。
+	//
+	// 页面 Origin 决定 localStorage 的隔离域：端口每次随机，主题、侧栏宽度、
+	// 上次打开的工作区与标签状态下次就一个都读不到。固定端口让这些本机偏好
+	// 能跨重启保留。认证边界不在这里——会话 cookie（HttpOnly + SameSite=Strict）、
+	// 一次性 bootstrap、精确 Host/Origin 校验都照旧。
+	DefaultUIPort = 43210
 
 	// SessionCookieName 本机 UI 会话 cookie 名称（仅作协议常量，只定义一次）。
 	SessionCookieName = "labex_ui_session"

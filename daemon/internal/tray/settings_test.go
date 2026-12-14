@@ -70,7 +70,11 @@ func newStateDirWithoutStats(t *testing.T) string {
 	writeFileWithSize(t, filepath.Join(stateDir, "journal", "43.jsonl"), 40)
 	writeFileWithSize(t, filepath.Join(stateDir, "ui-profile", "EBWebView", "cache.bin"), 500)
 	writeFileWithSize(t, filepath.Join(stateDir, "locks", "daemon.lock"), 10)
-	writeFileWithSize(t, filepath.Join(stateDir, "config.json"), 60)
+	// 保持精确 60 字节（满足 940 totalBytes 统计断言）同时作为合法 JSON。
+	configPadding := `{"autoSync":false}` + strings.Repeat(" ", 60-len(`{"autoSync":false}`))
+	if err := os.WriteFile(filepath.Join(stateDir, "config.json"), []byte(configPadding), 0o600); err != nil {
+		t.Fatalf("WriteFile config.json: %v", err)
+	}
 	return stateDir
 }
 
@@ -312,5 +316,46 @@ func TestCleanStorageNeverDeletesJournal(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(stateDir, "journal", "42.jsonl")); statErr != nil {
 		t.Fatalf("journal 必须原样保留：%v", statErr)
+	}
+}
+
+func TestSettingsProjectStorageDirValidationAndConfigOnly(t *testing.T) {
+	fake := &fakeSettingsRegistry{}
+	useFakeSettingsRegistry(t, fake)
+	stateDir := newStateDirWithoutStats(t)
+
+	// 初始读取应给出默认 <stateDir>/projects 且标记 isDefault=true
+	snap, err := ReadSettings(stateDir)
+	if err != nil {
+		t.Fatalf("ReadSettings: %v", err)
+	}
+	if !snap.ProjectStorageIsDefault || snap.ProjectStorageDir != filepath.Join(stateDir, "projects") {
+		t.Fatalf("默认项目目录不符合预期：%+v", snap)
+	}
+
+	// 含 .. 或相对路径必须拒绝，且不写注册表也不写 config
+	for _, bad := range []string{"relative\\projects", stateDir + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "escape"} {
+		_, err := ApplySettings(stateDir, SettingsUpdate{ProjectStorageDir: &bad})
+		var actionErr *ActionError
+		if !errors.As(err, &actionErr) || actionErr.StatusCode != 400 {
+			t.Fatalf("非法项目路径 %q 必须返回 400，实际 %v", bad, err)
+		}
+	}
+
+	// 合法绝对路径写 config.json、绝不写注册表、也不要求重启
+	custom := filepath.Join(t.TempDir(), "cloud-work")
+	res, err := ApplySettings(stateDir, SettingsUpdate{ProjectStorageDir: &custom})
+	if err != nil {
+		t.Fatalf("ApplySettings valid ProjectStorageDir: %v", err)
+	}
+	if res.ProjectStorageIsDefault || res.ProjectStorageDir != custom || res.RestartRequired {
+		t.Fatalf("更新后状态不对：%+v", res)
+	}
+	if len(fake.stateDirWrite) != 0 {
+		t.Fatalf("projectStorageDir 不得写注册表：%+v", fake.stateDirWrite)
+	}
+	snapAfter, err := ReadSettings(stateDir)
+	if err != nil || snapAfter.ProjectStorageIsDefault || snapAfter.ProjectStorageDir != custom {
+		t.Fatalf("ReadSettings 未反映新目录：err=%v snap=%+v", err, snapAfter)
 	}
 }
