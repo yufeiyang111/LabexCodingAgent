@@ -92,6 +92,8 @@ jobs:
 
       - name: Build Tray UI
         working-directory: daemon/internal/tray/ui
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           npm ci
           npm run build
@@ -119,6 +121,8 @@ jobs:
 
       # 门禁 2：前端生产构建（npm run build 内含 check-chunk-budget 体积预算检查）
       - name: Gate - Frontend Build & Chunk Budget
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           cd frontend
           npm run build
