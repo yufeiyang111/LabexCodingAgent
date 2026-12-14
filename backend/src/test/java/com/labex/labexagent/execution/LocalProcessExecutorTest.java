@@ -3,8 +3,11 @@ package com.labex.labexagent.execution;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.labex.labexagent.runtime.CancellationToken;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -104,12 +107,17 @@ class LocalProcessExecutorTest {
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         scheduler.execute(() -> {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-            while (!Files.exists(childPidFile) && System.nanoTime() < deadline) {
+            while (System.nanoTime() < deadline) {
                 try {
+                    if (Files.exists(childPidFile) && !Files.readString(childPidFile).trim().isEmpty()) {
+                        break;
+                    }
                     Thread.sleep(25);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
+                } catch (IOException ignored) {
+                    // 文件可能正由子进程替换写入，下一轮重试。
                 }
             }
             cancelled.set(true);
@@ -219,7 +227,15 @@ class LocalProcessExecutorTest {
                             "sleep",
                             "10000")
                             .start();
-                    Files.writeString(Path.of(args[1]), Long.toString(child.pid()));
+                    Path target = Path.of(args[1]);
+                    Path staging = target.resolveSibling(target.getFileName() + ".tmp");
+                    Files.writeString(staging, Long.toString(child.pid()));
+                    try {
+                        Files.move(staging, target,
+                                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (AtomicMoveNotSupportedException fallback) {
+                        Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
                     Thread.sleep(10000);
                 }
                 default -> throw new IllegalArgumentException("Unknown fixture mode: " + args[0]);

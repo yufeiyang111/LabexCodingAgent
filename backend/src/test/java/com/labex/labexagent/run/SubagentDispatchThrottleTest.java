@@ -1,6 +1,7 @@
 package com.labex.labexagent.run;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 class SubagentDispatchThrottleTest {
@@ -48,12 +50,18 @@ class SubagentDispatchThrottleTest {
         SubagentDispatchThrottle throttle = new SubagentDispatchThrottle(properties);
         throttle.acquire(71L, "child-1");
 
-        Thread waiter = new Thread(() -> throttle.acquire(71L, "child-2"));
+        AtomicBoolean interrupted = new AtomicBoolean();
+        Thread waiter = new Thread(() -> {
+            assertThrows(IllegalStateException.class, () -> throttle.acquire(71L, "child-2"));
+            interrupted.set(Thread.currentThread().isInterrupted());
+        });
         waiter.setDaemon(true);
         waiter.start();
         Thread.sleep(100);
         waiter.interrupt();
         waiter.join(5_000);
+        assertFalse(waiter.isAlive(), "interrupted waiter must finish");
+        assertTrue(interrupted.get(), "interrupted flag must remain set after fail-fast acquire");
 
         throttle.release(71L);
         // 被打断的等待不占槽：释放一个后下一次派发立即可行。

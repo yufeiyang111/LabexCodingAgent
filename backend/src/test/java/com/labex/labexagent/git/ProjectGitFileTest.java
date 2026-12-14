@@ -114,7 +114,9 @@ class ProjectGitFileTest {
 
     private void commitProjectFile(Path workspace, Path gitDir, String message) throws Exception {
         git.git(workspace, gitDir, 60, List.of("add", "--all", "--", "."));
-        git.git(workspace, gitDir, 60, List.of("commit", "-m", message));
+        git.git(workspace, gitDir, 60, List.of(
+                "-c", "user.name=project", "-c", "user.email=p@local",
+                "commit", "-m", message));
     }
 
     private String runGit(Path directory, String... args) throws Exception {
