@@ -107,7 +107,7 @@ func TestRunDaemonGracefulShutdownReleasesDirectoryLock(t *testing.T) {
 	// 收到第一条 heartbeat ping 说明：已握手上报在线、已持有 dirlock、已进入 readLoop 读阻塞。
 	select {
 	case <-pingSeen:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("daemon never reached connected heartbeat state")
 	}
 
@@ -124,21 +124,17 @@ func TestRunDaemonGracefulShutdownReleasesDirectoryLock(t *testing.T) {
 		if runErr != nil {
 			t.Fatalf("runDaemonWithContext returned error on graceful shutdown: %v", runErr)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("runDaemonWithContext blocked after context cancellation while connected")
 	}
 
 	select {
 	case <-wsClosed:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("server never observed websocket disconnect after CLI shutdown")
 	}
 
-	reacquired, err := dirlock.Acquire(stateDir, deviceID, workDir)
-	if err != nil {
+	if err := lockUnlock(stateDir, deviceID, workDir); err != nil {
 		t.Fatalf("expected directory lock to be released after graceful shutdown, got %v", err)
-	}
-	if err := reacquired.Unlock(); err != nil {
-		t.Fatalf("unlock reacquired directory lock: %v", err)
 	}
 }

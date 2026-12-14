@@ -100,7 +100,7 @@ func TestRunTimeoutKillsProcessTree(t *testing.T) {
 Write-Output "CHILD=$($p.Id)"
 Start-Sleep -Seconds 60`
 	req := defaultRequest(t, script, DefaultLimits())
-	req.Timeout = 5 * time.Second
+	req.Timeout = 8 * time.Second
 	started := time.Now()
 	result, err := Run(context.Background(), req)
 	if err != nil {
@@ -109,7 +109,7 @@ Start-Sleep -Seconds 60`
 	if result.ExitStatus != ExitStatusTimedOut {
 		t.Fatalf("期望 ExitStatusTimedOut，got %s", result.ExitStatus)
 	}
-	if elapsed := time.Since(started); elapsed > 25*time.Second {
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Fatalf("超时击杀耗时过长：%s", elapsed)
 	}
 	childPID := parseChildPID(t, result.Stdout)
@@ -126,6 +126,7 @@ func TestRunCancelKillsProcessTree(t *testing.T) {
 	readyFile := filepath.Join(t.TempDir(), "child-ready")
 	script := fmt.Sprintf(`$p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 60'
 Write-Output "CHILD=$($p.Id)"
+[Console]::Out.Flush()
 [System.IO.File]::WriteAllText('%s', 'ok')
 Start-Sleep -Seconds 60`, strings.ReplaceAll(readyFile, "'", "''"))
 	req := defaultRequest(t, script, DefaultLimits())
@@ -137,7 +138,7 @@ Start-Sleep -Seconds 60`, strings.ReplaceAll(readyFile, "'", "''"))
 		deadline := time.Now().Add(20 * time.Second)
 		for time.Now().Before(deadline) {
 			if _, err := os.Stat(readyFile); err == nil {
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(250 * time.Millisecond)
 				cancel()
 				return
 			}

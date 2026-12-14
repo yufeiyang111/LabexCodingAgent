@@ -127,13 +127,22 @@ func TestStaleFatalCallbackDoesNotOverwriteUnpaired(t *testing.T) {
 	}
 }
 
-// lockUnlock 确认目录锁可取得后立刻释放，避免测试自己长期占用锁文件。
+// lockUnlock 确认目录锁可取得后立刻释放，避免测试自己长期占用锁文件；
+// 在 Windows 上允许短暂轮询以避开 Defender 对刚关闭锁文件的扫描窗口。
 func lockUnlock(stateDir, deviceID, workDir string) error {
-	lock, err := dirlock.Acquire(stateDir, deviceID, workDir)
-	if err != nil {
-		return err
+	deadline := time.Now().Add(2 * time.Second)
+	var lastErr error
+	for {
+		lock, err := dirlock.Acquire(stateDir, deviceID, workDir)
+		if err == nil {
+			return lock.Unlock()
+		}
+		lastErr = err
+		if !time.Now().Before(deadline) {
+			return lastErr
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return lock.Unlock()
 }
 
 // TestCredentialFailureKeepsKnownPairedState 验证「已配对并正常运行后凭据库

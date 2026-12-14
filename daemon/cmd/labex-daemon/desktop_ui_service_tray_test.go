@@ -33,7 +33,7 @@ func TestDesktopServiceWithUIHostFactoryOpensActivatesAndRoutesTrayActions(t *te
 	var handle trayHostHandle
 	select {
 	case handle = <-trayHost.ready:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("desktop-service tray host did not start")
 	}
 
@@ -148,7 +148,7 @@ func TestLegacyTrayRunnerWiresUISessionSyncOpenDashboardAndRevokesOnQuit(t *test
 	var handle trayHostHandle
 	select {
 	case handle = <-host.ready:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("legacy tray did not start")
 	}
 

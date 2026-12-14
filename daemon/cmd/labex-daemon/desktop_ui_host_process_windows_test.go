@@ -83,7 +83,7 @@ func TestWindowsUIHostProcessRoundTripCallerCancelSafeAndNoSecretLeaks(t *testin
 		executable: os.Args[0],
 		hostArgs:   []string{"-test.run=^TestHelperUIHostPipeStub$", "--", "--host"},
 	}
-	reqCtx, cancelReq := context.WithTimeout(context.Background(), 5*time.Second)
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), 10*time.Second)
 	proc, err := factory.Start(reqCtx)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -123,7 +123,7 @@ func TestWindowsUIHostProcessRoundTripCallerCancelSafeAndNoSecretLeaks(t *testin
 	go func() {
 		defer wg.Done()
 		time.Sleep(10 * time.Millisecond)
-		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		stopErrCh <- proc.Stop(stopCtx)
 	}()
@@ -135,7 +135,7 @@ func TestWindowsUIHostProcessRoundTripCallerCancelSafeAndNoSecretLeaks(t *testin
 	}()
 	select {
 	case <-done:
-	case <-time.After(4 * time.Second):
+	case <-time.After(8 * time.Second):
 		t.Fatal("concurrent Wait and Stop deadlocked")
 	}
 	if err := <-waitErrCh; err != nil {

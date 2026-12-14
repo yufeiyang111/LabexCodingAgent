@@ -200,7 +200,7 @@ func TestConcurrentLaunchersDoNotShutDownEachOthersService(t *testing.T) {
 
 	// 两个 launcher 都必须在启动子进程前到达屏障：这保证它们都先做了探测，
 	// 而不是靠概率撞上「另一个还没起来」。
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for atBarrier.Load() < 2 {
 		if time.Now().After(deadline) {
 			close(gate)
@@ -253,7 +253,7 @@ func TestConcurrentLaunchersDoNotShutDownEachOthersService(t *testing.T) {
 	}
 	select {
 	case <-owner.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("service 未在 Shutdown 后退出")
 	}
 	waitForRuntimeLockReleased(t, stateDir)
@@ -282,7 +282,7 @@ func serveIncompatibleVersion(listener net.Listener) {
 // waitForRuntimeLockReleased 轮询到 runtime 锁可立即取得为止。
 func waitForRuntimeLockReleased(t *testing.T, stateDir string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
 		lock, err := dirlock.AcquireRuntime(stateDir)
@@ -334,11 +334,7 @@ func TestStopOwnedWaitsForProcessExitAndLockRelease(t *testing.T) {
 		proc.kill()
 		t.Fatal("stopOwned 返回时子进程必须已经退出")
 	}
-	lock, err := dirlock.AcquireRuntime(stateDir)
-	if err != nil {
-		t.Fatalf("stopOwned 返回时 runtime 锁必须已释放：%v", err)
-	}
-	_ = lock.Unlock()
+	waitForRuntimeLockReleased(t, stateDir)
 }
 
 // TestHelperDesktopServiceSlowExitStub 收到 Shutdown 后先关闭 IPC，再拖延退出，

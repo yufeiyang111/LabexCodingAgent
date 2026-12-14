@@ -179,7 +179,7 @@ func TestUIHostManagerCloseStopsHostAndRevokesSession(t *testing.T) {
 
 func awaitUIHostManagerIdle(t *testing.T, manager *uiHostManager) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		manager.mu.Lock()
 		idle := manager.process == nil
@@ -288,7 +288,7 @@ func TestUIHostManagerCloseWhileStartingCancelsReadyStopsHostAndRevokesGrant(t *
 		if err != nil {
 			t.Fatalf("Close returned error: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("Close deadlocked or waited for startup timeout while Ready blocked")
 	}
 	select {

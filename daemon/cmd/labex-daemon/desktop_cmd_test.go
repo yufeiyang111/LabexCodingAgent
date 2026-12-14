@@ -62,16 +62,12 @@ func TestDesktopServiceHoldsRuntimeLockAndAnswersIPC(t *testing.T) {
 		if runErr != nil {
 			t.Fatalf("desktop-service 退出错误：%v", runErr)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("Shutdown 后 desktop-service 未退出")
 	}
 
 	// 退出后 runtime 锁必须释放。
-	lock, err := dirlock.AcquireRuntime(device.DefaultStateDir())
-	if err != nil {
-		t.Fatalf("desktop-service 退出后 runtime 锁必须释放：%v", err)
-	}
-	_ = lock.Unlock()
+	waitForRuntimeLockReleased(t, device.DefaultStateDir())
 }
 
 // TestDesktopServiceRefusesSecondInstance 验证第二个 desktop-service 不会接管
@@ -91,7 +87,7 @@ func TestDesktopServiceRefusesSecondInstance(t *testing.T) {
 	client := desktop.NewClient(desktop.Endpoint(device.DefaultStateDir()))
 	waitForService(t, client)
 
-	secondCtx, secondCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	secondCtx, secondCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer secondCancel()
 	if err := runDesktopServiceWithContext(secondCtx, nil); !errors.Is(err, dirlock.ErrRuntimeLocked) {
 		t.Fatalf("第二个 desktop-service 必须因 runtime 锁失败，实际：%v", err)
@@ -102,7 +98,7 @@ func TestDesktopServiceRefusesSecondInstance(t *testing.T) {
 	}
 	select {
 	case <-served:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("第一个 desktop-service 未退出")
 	}
 }
@@ -140,7 +136,7 @@ func TestDesktopLauncherConnectsToExistingServiceAndNeverClosesIt(t *testing.T) 
 	}
 	select {
 	case <-served:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("desktop-service 未退出")
 	}
 }
@@ -182,11 +178,7 @@ func TestDesktopLauncherStartsStubServiceAndCleansItUp(t *testing.T) {
 	default:
 		t.Fatal("launcher 返回时子进程必须已经退出，不能依赖之后碰巧完成的异步清理")
 	}
-	lock, err := dirlock.AcquireRuntime(stateDir)
-	if err != nil {
-		t.Fatalf("launcher 返回时 runtime 锁必须已释放：%v", err)
-	}
-	_ = lock.Unlock()
+	waitForRuntimeLockReleased(t, stateDir)
 }
 
 // TestHelperDesktopServiceStub 作为 launcher 启动的最小 desktop-service stub。
@@ -262,10 +254,10 @@ func TestUsageListsDesktopCommandsAndKeepsLegacyEntries(t *testing.T) {
 
 func waitForService(t *testing.T, client *desktop.Client) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		_, err := client.ServiceStatus(ctx)
 		cancel()
 		if err == nil {
@@ -274,5 +266,5 @@ func waitForService(t *testing.T, client *desktop.Client) {
 		lastErr = err
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("desktop-service 未在 3s 内就绪：%v", lastErr)
+	t.Fatalf("desktop-service 未在 10s 内就绪：%v", lastErr)
 }

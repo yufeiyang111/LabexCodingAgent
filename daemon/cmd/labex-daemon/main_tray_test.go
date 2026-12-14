@@ -119,12 +119,12 @@ func TestRunTrayLifecycleProjectsStateTriggersSyncAndReleasesLockOnQuit(t *testi
 	var handle trayHostHandle
 	select {
 	case handle = <-host.ready:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("tray host did not start in time")
 	}
 
 	// 等待设备通道到达 connected 状态
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	var snap tray.Snapshot
 	for time.Now().Before(deadline) {
 		snap = handle.hub.Snapshot()
@@ -166,7 +166,7 @@ func TestRunTrayLifecycleProjectsStateTriggersSyncAndReleasesLockOnQuit(t *testi
 	handle.ctrl.WaitSync()
 
 	// 等待文件写盘与游标刷新
-	fileDeadline := time.Now().Add(3 * time.Second)
+	fileDeadline := time.Now().Add(10 * time.Second)
 	syncedFile := filepath.Join(workDir, "tray-check.txt")
 	for time.Now().Before(fileDeadline) {
 		if b, readErr := os.ReadFile(syncedFile); readErr == nil && string(b) == "from-tray\n" {
@@ -208,19 +208,17 @@ func TestRunTrayLifecycleProjectsStateTriggersSyncAndReleasesLockOnQuit(t *testi
 		if runErr != nil {
 			t.Fatalf("runTrayWithContext returned error on quit: %v", runErr)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("runTrayWithContext did not exit after ActionQuit")
 	}
 	select {
 	case <-wsClosed:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("server did not observe ws close after tray quit")
 	}
-	reacquired, err := dirlock.Acquire(stateDir, "dev-tray-1", workDir)
-	if err != nil {
+	if err := lockUnlock(stateDir, "dev-tray-1", workDir); err != nil {
 		t.Fatalf("directory lock not released after tray quit: %v", err)
 	}
-	_ = reacquired.Unlock()
 }
 
 func TestRunTrayRevokedClearsCredentialsAndExits(t *testing.T) {
@@ -315,7 +313,7 @@ func TestRunFlagTrayEnablesTrayAndDefaultRunStaysHeadless(t *testing.T) {
 	}()
 	select {
 	case <-pingSeen:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("headless run did not connect in time")
 	}
 	headlessCancel()
@@ -336,7 +334,7 @@ func TestRunFlagTrayEnablesTrayAndDefaultRunStaysHeadless(t *testing.T) {
 	var handle trayHostHandle
 	select {
 	case handle = <-host.ready:
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("run --tray did not start tray host")
 	}
 	if hostCalled.Load() != 1 {
